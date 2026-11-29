@@ -2,6 +2,24 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.8.0](https://github.com/thalesgmartins/midas/compare/v0.7.0...v0.8.0) (2026-11-29)
+
+
+### Features
+
+* **b3:** adicionar pipeline resiliente de cotacoes, feriados e importador xlsx da B3 ([f47ec42](https://github.com/thalesgmartins/midas/commit/f47ec42c11e92724e3e625bc3b12cd7dc025013a))
+* **ui:** renovar identidade visual, dropdowns em portal e fluxo web HTMX ([b9b6b42](https://github.com/thalesgmartins/midas/commit/b9b6b428923ef65150b8d6900841b98c142dedbf))
+
+
+### Bug Fixes
+
+* **calculos:** endurecer motor de aportes, risco, valuation e portfolio ([551ee38](https://github.com/thalesgmartins/midas/commit/551ee3872d2ecc8eed2f8b23932d2c8fab621e59))
+
+
+### Documentation
+
+* **analise:** adicionar relatorio aprofundado e mapa de melhorias ([3199069](https://github.com/thalesgmartins/midas/commit/31990694a5ba5c5f706a51ccf31d487c42d8dbd9))
+
 ## [0.7.0](https://github.com/thalesgmartins/midas/compare/v0.6.0...v0.7.0) (2026-11-25)
 
 
