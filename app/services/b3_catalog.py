@@ -1,14 +1,19 @@
 """Sincronização automática de ativos líquidos listados na B3 via brapi.dev."""
 
-import json
 import logging
 import re
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+import orjson
+
+from app.core import config
+
 logger = logging.getLogger(__name__)
 
-BRAPI_LIST_URL = "https://brapi.dev/api/quote/list?sortBy=volume&sortOrder=desc&limit=400"
+BRAPI_LIST_URL = (
+    "https://brapi.dev/api/quote/list?sortBy=volume&sortOrder=desc&limit=400"
+)
 MIN_DAILY_VOLUME = 500_000  # filtra ativos sem liquidez
 MAX_STOCKS = 50
 MAX_FIIS = 25
@@ -57,12 +62,17 @@ def fetch_b3_liquid_universe(timeout: int = 15) -> list[tuple[str, str, str, boo
         Lista de tuplas ``(ticker, class_name, segment, is_perennial)``.
         Retorna lista vazia se a API estiver indisponível.
     """
-    req = Request(BRAPI_LIST_URL, headers={"User-Agent": "Midas/1.0"})
+    headers = {"Accept": "application/json", "User-Agent": "Midas/1.0"}
+    if config.BRAPI_TOKEN:
+        headers["Authorization"] = f"Bearer {config.BRAPI_TOKEN}"
+    req = Request(BRAPI_LIST_URL, headers=headers)
     try:
         with urlopen(req, timeout=timeout) as resp:  # noqa: S310
-            payload = json.loads(resp.read().decode("utf-8"))
+            payload = orjson.loads(resp.read())
     except (URLError, TimeoutError, ValueError, OSError):
-        logger.warning("Não foi possível consultar catálogo B3 na brapi.dev; mantendo lista atual.")
+        logger.warning(
+            "Não foi possível consultar catálogo B3 na brapi.dev; mantendo lista atual."
+        )
         return []
 
     raw_items = payload.get("stocks") or []
@@ -80,7 +90,11 @@ def fetch_b3_liquid_universe(timeout: int = 15) -> list[tuple[str, str, str, boo
         if asset_type == "fund" and _FII_RE.match(ticker) and len(fiis) < MAX_FIIS:
             seg, perennial = _map_sector(item.get("sector"), asset_type)
             fiis.append((ticker, "FIIs", seg, perennial))
-        elif asset_type == "stock" and _STOCK_RE.match(ticker) and len(stocks) < MAX_STOCKS:
+        elif (
+            asset_type == "stock"
+            and _STOCK_RE.match(ticker)
+            and len(stocks) < MAX_STOCKS
+        ):
             seg, perennial = _map_sector(item.get("sector"), asset_type)
             stocks.append((ticker, "Ações", seg, perennial))
 

@@ -17,16 +17,19 @@ from app.services.events import (
 
 
 def test_parse_cvm_ipe_csv_filtra_ativos_e_categorias() -> None:
+    """Valida: Parse cvm ipe csv filtra ativos e categorias."""
     today = date.today().isoformat()
     csv_sample = (
-        "CNPJ_Companhia;Nome_Companhia;Data_Referencia;Categoria;Tipo;Especie;Assunto;"
-        "Data_Entrega;Link_Download;Protocolo_Entrega\n"
-        f"00.000.000/0001-91;BANCO DO BRASIL S.A.;{today};Fato Relevante;Fato Relevante;;"
-        f"Revisao de guidance 2026;{today};https://cvm.gov.br/doc1.pdf;PROT-001\n"
+        "CNPJ_Companhia;Nome_Companhia;Data_Referencia;Categoria;Tipo;Especie;"
+        "Assunto;Data_Entrega;Link_Download;Protocolo_Entrega\n"
+        f"00.000.000/0001-91;BANCO DO BRASIL S.A.;{today};Fato Relevante;"
+        f"Fato Relevante;;Revisao de guidance 2026;{today};"
+        f"https://cvm.gov.br/doc1.pdf;PROT-001\n"
         f"00.000.000/0001-91;BANCO DO BRASIL S.A.;{today};Calendario de Eventos;;;"
         f"Calendario anual;{today};https://cvm.gov.br/doc2.pdf;PROT-002\n"
-        f"99.999.999/0001-00;EMPRESA QUALQUER S.A.;{today};Fato Relevante;Fato Relevante;;"
-        f"Nao monitorada;{today};https://cvm.gov.br/doc3.pdf;PROT-003\n"
+        f"99.999.999/0001-00;EMPRESA QUALQUER S.A.;{today};Fato Relevante;"
+        f"Fato Relevante;;Nao monitorada;{today};"
+        f"https://cvm.gov.br/doc3.pdf;PROT-003\n"
     )
     items = parse_cvm_ipe_csv(csv_sample, {"BBAS3", "EGIE3"}, days_back=30)
     assert len(items) == 1
@@ -36,6 +39,7 @@ def test_parse_cvm_ipe_csv_filtra_ativos_e_categorias() -> None:
 
 
 def test_sync_cvm_events_deduplica_e_marca_lido() -> None:
+    """Valida: Sync cvm events deduplica e marca lido."""
     today = date.today().isoformat()
     csv_sample = (
         "CNPJ_Companhia;Nome_Companhia;Data_Referencia;Categoria;Tipo;Especie;Assunto;"
@@ -50,10 +54,14 @@ def test_sync_cvm_events_deduplica_e_marca_lido() -> None:
         session.refresh(cls)
         assert cls.id is not None
 
-        session.add(Asset(ticker="EGIE3", asset_class_id=cls.id, quantity=6, current_price=25.0))
+        session.add(
+            Asset(ticker="EGIE3", asset_class_id=cls.id, quantity=6, current_price=25.0)
+        )
         session.commit()
 
-        with patch("app.services.events._download_cvm_ipe_csv", return_value=csv_sample):
+        with patch(
+            "app.services.events._download_cvm_ipe_csv", return_value=csv_sample
+        ):
             created_1, _ = sync_cvm_events(session)
             created_2, _ = sync_cvm_events(session)
 
@@ -73,6 +81,7 @@ def test_sync_cvm_events_deduplica_e_marca_lido() -> None:
 
 
 def test_parse_fnet_payload_filtra_documentos_fii() -> None:
+    """Valida: Parse fnet payload filtra documentos fii."""
     payload: dict[str, object] = {
         "data": [
             {

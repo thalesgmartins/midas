@@ -1,8 +1,7 @@
-"""Monitor de Fatos Relevantes da CVM (IPE), alertas Telegram e resumo opcional por IA."""
+"""Monitor de Fatos Relevantes da CVM (IPE), alertas Telegram e resumo por IA."""
 
 import csv
 import io
-import json
 import logging
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -12,16 +11,24 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+import orjson
 from sqlmodel import Session, col, select
 
-from app.core.config import GEMINI_API_KEY, GEMINI_MODEL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+from app.core.config import (
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    TELEGRAM_BOT_TOKEN,
+    TELEGRAM_CHAT_ID,
+)
 from app.database.models import Asset, MarketEvent, WatchlistAsset
 
 logger = logging.getLogger(__name__)
 
-CVM_IPE_URL = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/IPE/DADOS/ipe_cia_aberta_{year}.zip"
-FNET_SEARCH_URL = "https://fnet.bmfbovespa.com.br/fnet/publico/pesquisarGerenciadorDocumentosDados"
-FNET_DOC_URL = "https://fnet.bmfbovespa.com.br/fnet/publico/exibirDocumento?id={doc_id}"
+CVM_IPE_BASE_URL = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/IPE/DADOS"
+FNET_SEARCH_URL = (
+    "https://fnet.bmfbovespa.com.br/fnet/publico/pesquisarGerenciadorDocumentosDados"
+)
+FNET_DOC_BASE_URL = "https://fnet.bmfbovespa.com.br/fnet/publico/exibirDocumento"
 
 # CNPJs oficiais verificados na CVM/B3 para consulta rápida no Fundos.NET
 FII_TICKER_CNPJ: dict[str, str] = {
@@ -121,7 +128,7 @@ def _is_relevant_category(category: str) -> bool:
 def parse_cvm_ipe_csv(
     csv_text: str, tracked_tickers: set[str], days_back: int = 90
 ) -> list[MarketEvent]:
-    """Filtra o CSV oficial CVM IPE para os tickers monitorados nos últimos ``days_back`` dias.
+    """Filtra o CSV oficial CVM IPE para tickers monitorados nos últimos dias.
 
     Args:
         csv_text: Conteúdo CSV (delimitado por ``;``).
@@ -146,7 +153,9 @@ def parse_cvm_ipe_csv(
         if ticker is None:
             continue
 
-        raw_date = (row.get("Data_Entrega") or row.get("Data_Referencia") or "").strip()[:10]
+        raw_date = (
+            row.get("Data_Entrega") or row.get("Data_Referencia") or ""
+        ).strip()[:10]
         try:
             pub_date = date.fromisoformat(raw_date)
         except ValueError:
@@ -176,7 +185,7 @@ def parse_cvm_ipe_csv(
 
 
 def _download_cvm_ipe_csv(year: int, timeout: int = 30) -> str | None:
-    url = CVM_IPE_URL.format(year=year)
+    url = f"{CVM_IPE_BASE_URL}/ipe_cia_aberta_{year}.zip"
     req = Request(url, headers={"User-Agent": "Midas/1.0"})
     try:
         with urlopen(req, timeout=timeout) as resp:  # noqa: S310
@@ -192,7 +201,13 @@ def _download_cvm_ipe_csv(year: int, timeout: int = 30) -> str | None:
 
 
 def notify_telegram(event: MarketEvent) -> bool:
-    """Envia alerta de evento relevante via Telegram (se configurado no ``.env``)."""
+    """Envia alerta de evento relevante via Telegram (se configurado no ``.env``).
+
+    Args:
+        event: Evento de mercado a processar.
+    Returns:
+        Resultado da operação.
+    """
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return False
 
@@ -205,9 +220,11 @@ def notify_telegram(event: MarketEvent) -> bool:
         lines.append(f"Resumo: {event.ai_summary}")
     lines.append(f"Documento CVM: {event.document_url}")
 
-    payload = json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": "\n".join(lines)}).encode("utf-8")
+    payload = orjson.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": "\n".join(lines)})
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    req = Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    req = Request(
+        url, data=payload, headers={"Content-Type": "application/json"}, method="POST"
+    )
     try:
         with urlopen(req, timeout=10) as resp:  # noqa: S310
             return int(resp.status) == 200
@@ -220,38 +237,53 @@ def summarize_event_with_ai(event: MarketEvent) -> tuple[str, str] | None:
     """Gera resumo objetivo e sentimento via Gemini REST API (opcional).
 
     Returns:
-        Tupla ``(sentimento, resumo)`` ou ``None`` se ``GEMINI_API_KEY`` não estiver configurada.
+        Tupla ``(sentimento, resumo)`` ou ``None`` sem ``GEMINI_API_KEY``.
+
+    Args:
+        event: Evento de mercado a processar.
     """
     if not GEMINI_API_KEY:
         return None
 
     prompt = (
-        "Você é um analista fundamentalista objetivo. Analise o cabeçalho deste documento "
-        "oficial da CVM e responda APENAS em JSON com as chaves "
-        '"sentiment" ("positivo", "neutro" ou "negativo") e "summary" (máximo 2 frases curtas '
-        "em português explicando o possível impacto para o acionista de longo prazo).\n\n"
+        "Você é um analista fundamentalista objetivo. Analise o cabeçalho deste "
+        "documento oficial da CVM e responda APENAS em JSON com as chaves "
+        '"sentiment" ("positivo", "neutro" ou "negativo") e "summary" '
+        "(máximo 2 frases curtas em português explicando o possível impacto "
+        "para o acionista de longo prazo).\n\n"
         f"Ticker: {event.ticker}\n"
         f"Companhia: {event.company_name}\n"
         f"Categoria: {event.category}\n"
         f"Assunto: {event.subject}\n"
         f"Data: {event.published_at.isoformat()}"
     )
-    body = json.dumps(
+    body = orjson.dumps(
         {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.2,
+            },
         }
-    ).encode("utf-8")
+    )
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+        f"{GEMINI_MODEL}:generateContent"
     )
-    req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    req = Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_API_KEY,
+        },
+        method="POST",
+    )
     try:
         with urlopen(req, timeout=20) as resp:  # noqa: S310
-            data = json.loads(resp.read().decode("utf-8"))
+            data = orjson.loads(resp.read())
         text = data["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(text)
+        parsed = orjson.loads(text)
         sentiment = str(parsed.get("sentiment", "neutro")).lower().strip()
         if sentiment not in ("positivo", "neutro", "negativo"):
             sentiment = "neutro"
@@ -263,7 +295,14 @@ def summarize_event_with_ai(event: MarketEvent) -> tuple[str, str] | None:
 
 
 def parse_fnet_payload(ticker: str, payload: dict[str, object]) -> list[MarketEvent]:
-    """Converte a resposta JSON do Fundos.NET (B3) em ``MarketEvent`` relevantes."""
+    """Converte a resposta JSON do Fundos.NET (B3) em ``MarketEvent`` relevantes.
+
+    Args:
+        ticker: Código de negociação do ativo na B3.
+        payload: Parâmetro ``payload``.
+    Returns:
+        Resultado da operação.
+    """
     rows = payload.get("data")
     if not isinstance(rows, list):
         return []
@@ -298,14 +337,16 @@ def parse_fnet_payload(ticker: str, payload: dict[str, object]) -> list[MarketEv
                 category=label_cat,
                 subject=subject,
                 published_at=pub_date,
-                document_url=FNET_DOC_URL.format(doc_id=doc_id),
+                document_url=f"{FNET_DOC_BASE_URL}?id={doc_id}",
                 created_at=now,
             )
         )
     return out
 
 
-def _fetch_fii_fnet_events(ticker: str, cnpj: str, days_back: int = 90) -> list[MarketEvent]:
+def _fetch_fii_fnet_events(
+    ticker: str, cnpj: str, days_back: int = 90
+) -> list[MarketEvent]:
     ini = (date.today() - timedelta(days=days_back)).strftime("%d/%m/%Y")
     fim = date.today().strftime("%d/%m/%Y")
     params = urlencode(
@@ -331,7 +372,7 @@ def _fetch_fii_fnet_events(ticker: str, cnpj: str, days_back: int = 90) -> list[
     )
     try:
         with urlopen(req, timeout=12) as resp:  # noqa: S310
-            payload = json.loads(resp.read().decode("utf-8"))
+            payload = orjson.loads(resp.read())
         return parse_fnet_payload(ticker, payload)
     except (URLError, TimeoutError, ValueError, OSError):
         logger.warning("Falha ao consultar Fundos.NET para %s.", ticker)
@@ -339,7 +380,7 @@ def _fetch_fii_fnet_events(ticker: str, cnpj: str, days_back: int = 90) -> list[
 
 
 def sync_cvm_events(session: Session, days_back: int = 90) -> tuple[int, int]:
-    """Baixa documentos da CVM (ações) e do Fundos.NET/B3 (FIIs), persiste novos e alerta.
+    """Baixa documentos da CVM e Fundos.NET/B3, persiste novos e envia alertas.
 
     Args:
         session: Sessão do banco.
@@ -373,7 +414,8 @@ def sync_cvm_events(session: Session, days_back: int = 90) -> tuple[int, int]:
     if fii_targets:
         with ThreadPoolExecutor(max_workers=min(3, len(fii_targets))) as pool:
             futures = [
-                pool.submit(_fetch_fii_fnet_events, tk, cnpj, days_back) for tk, cnpj in fii_targets
+                pool.submit(_fetch_fii_fnet_events, tk, cnpj, days_back)
+                for tk, cnpj in fii_targets
             ]
             for fut in as_completed(futures):
                 parsed.extend(fut.result())
@@ -381,7 +423,9 @@ def sync_cvm_events(session: Session, days_back: int = 90) -> tuple[int, int]:
     if not parsed:
         return 0, 0
 
-    existing_protocols = {row for row in session.exec(select(MarketEvent.protocol)).all()}
+    existing_protocols = {
+        row for row in session.exec(select(MarketEvent.protocol)).all()
+    }
 
     created = 0
     notified = 0
@@ -410,7 +454,16 @@ def events_report(
     category_filter: str = "",
     only_unread: bool = False,
 ) -> EventsReport:
-    """Retorna o feed de eventos filtrado e contadores para a tela ``/eventos``."""
+    """Retorna o feed de eventos filtrado e contadores para a tela ``/eventos``.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        ticker_filter: Filtro opcional por ticker.
+        category_filter: Filtro opcional por categoria.
+        only_unread: Quando True, retorna apenas não lidos.
+    Returns:
+        Resultado da operação.
+    """
     all_events = list(
         session.exec(
             select(MarketEvent).order_by(
@@ -426,7 +479,9 @@ def events_report(
     if ticker_filter:
         filtered = [e for e in filtered if e.ticker == ticker_filter]
     if category_filter:
-        filtered = [e for e in filtered if category_filter.lower() in e.category.lower()]
+        filtered = [
+            e for e in filtered if category_filter.lower() in e.category.lower()
+        ]
     if only_unread:
         filtered = [e for e in filtered if not e.is_read]
 
@@ -441,7 +496,14 @@ def events_report(
 
 
 def toggle_read(session: Session, event_id: int) -> MarketEvent | None:
-    """Alterna o status de lido de um evento."""
+    """Alterna o status de lido de um evento.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        event_id: Identificador único do evento.
+    Returns:
+        Resultado da operação.
+    """
     ev = session.get(MarketEvent, event_id)
     if ev is None:
         return None
@@ -453,7 +515,14 @@ def toggle_read(session: Session, event_id: int) -> MarketEvent | None:
 
 
 def summarize_by_id(session: Session, event_id: int) -> MarketEvent | None:
-    """Gera e persiste o resumo por IA sob demanda para um evento salvo."""
+    """Gera e persiste o resumo por IA sob demanda para um evento salvo.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        event_id: Identificador único do evento.
+    Returns:
+        Resultado da operação.
+    """
     ev = session.get(MarketEvent, event_id)
     if ev is None:
         return None
