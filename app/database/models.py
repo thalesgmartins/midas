@@ -24,7 +24,7 @@ class BandMode(StrEnum):
 
 
 class AssetClass(SQLModel, table=True):
-    """Classe de ativo (Ações, FIIs, ETFs, Renda Fixa...) com meta e banda de tolerância."""
+    """Classe de ativo (Ações, FIIs, Renda Fixa) com meta e banda de tolerância."""
 
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(index=True, unique=True)
@@ -33,7 +33,9 @@ class AssetClass(SQLModel, table=True):
     band_mode: BandMode = Field(
         default=BandMode.PP,
         sa_column=Column(
-            SAEnum(BandMode, values_callable=lambda enum: [member.value for member in enum]),
+            SAEnum(
+                BandMode, values_callable=lambda enum: [member.value for member in enum]
+            ),
             nullable=False,
             server_default=BandMode.PP.value,
         ),
@@ -44,7 +46,7 @@ class AssetClass(SQLModel, table=True):
 
 
 class Asset(SQLModel, table=True):
-    """Posição em um ativo. Ativos divisíveis (renda fixa) usam ``balance`` em vez de cotas."""
+    """Posição em ativo. Ativos divisíveis usam ``balance`` em vez de cotas."""
 
     id: int | None = Field(default=None, primary_key=True)
     ticker: str = Field(index=True, unique=True)
@@ -72,17 +74,29 @@ class Asset(SQLModel, table=True):
 
     @property
     def value(self) -> float:
-        """Valor de mercado atual da posição."""
+        """Valor de mercado atual da posição.
+
+        Returns:
+            Resultado da operação.
+        """
         return self.balance if self.divisible else self.quantity * self.current_price
 
     @property
     def cost(self) -> float:
-        """Custo de aquisição da posição (quantidade x preço médio)."""
+        """Custo de aquisição da posição (quantidade x preço médio).
+
+        Returns:
+            Resultado da operação.
+        """
         return self.balance if self.divisible else self.quantity * self.avg_price
 
     @property
     def variation_pct(self) -> float | None:
-        """Variação do preço atual sobre o preço médio, em %."""
+        """Variação do preço atual sobre o preço médio, em %.
+
+        Returns:
+            Resultado da operação.
+        """
         if self.divisible or not self.avg_price:
             return None
         return (self.current_price / self.avg_price - 1) * 100
@@ -98,7 +112,9 @@ class AssetFundamentals(SQLModel, table=True):
     vpa: float | None = None  # Valor patrimonial por ação/cota
     pl: float | None = None  # Preço / Lucro
     pvp: float | None = None  # Preço / Valor Patrimonial
-    roe: float | None = None  # Retorno sobre patrimônio líquido (decimal, ex: 0.20 = 20%)
+    roe: float | None = (
+        None  # Retorno sobre patrimônio líquido (decimal, ex: 0.20 = 20%)
+    )
     payout: float | None = None  # Payout (decimal, ex: 0.40 = 40%)
     div_12m: float | None = None  # Proventos por cota nos últimos 12 meses (R$)
     div_avg_5y: float | None = None  # Média anual de proventos até 5 anos (R$)
@@ -129,14 +145,18 @@ class WatchlistAsset(SQLModel, table=True):
     div_avg_5y: float | None = None
     profit_margin: float | None = None  # Margem líquida (decimal, ex: 0.15 = 15%)
     debt_to_equity: float | None = None  # Dívida / PL em % (ex: 120.0 = 120%)
-    drawdown_52w: float | None = None  # Queda desde a máxima de 52 semanas em % (negativo)
+    drawdown_52w: float | None = (
+        None  # Queda desde a máxima de 52 semanas em % (negativo)
+    )
     updated_at: datetime | None = None
 
 
 class PricePoint(SQLModel, table=True):
     """Fechamento diário histórico usado para volatilidade, correlação e cenários."""
 
-    __table_args__ = (UniqueConstraint("ticker", "ref_date", name="uq_pricepoint_ticker_date"),)
+    __table_args__ = (
+        UniqueConstraint("ticker", "ref_date", name="uq_pricepoint_ticker_date"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     ticker: str = Field(index=True)

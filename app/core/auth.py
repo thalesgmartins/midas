@@ -3,7 +3,6 @@
 import base64
 import hashlib
 import hmac
-import json
 import logging
 import secrets
 import time
@@ -11,6 +10,8 @@ from dataclasses import dataclass
 from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+import orjson
 
 from app.core import config
 
@@ -43,20 +44,32 @@ def _sign(payload_b64: str) -> str:
 
 
 def create_session_token(user: SessionUser) -> str:
-    """Cria token assinado contendo e-mail, nome e expiração."""
+    """Cria token assinado contendo e-mail, nome e expiração.
+
+    Args:
+        user: Usuário autenticado da sessão.
+    Returns:
+        Resultado da operação.
+    """
     payload = {
         "email": user.email.lower(),
         "name": user.name,
         "picture": user.picture,
         "exp": int(time.time()) + config.SESSION_MAX_AGE_SECONDS,
     }
-    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    raw = orjson.dumps(payload)
     b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     return f"{b64}.{_sign(b64)}"
 
 
 def verify_session_token(token: str | None) -> SessionUser | None:
-    """Valida assinatura, expiração e allowlist de e-mail do token de sessão."""
+    """Valida assinatura, expiração e allowlist de e-mail do token de sessão.
+
+    Args:
+        token: Token assinado do cookie de sessão.
+    Returns:
+        Resultado da operação.
+    """
     if not token or "." not in token:
         return None
     b64, sig = token.split(".", 1)
@@ -64,7 +77,7 @@ def verify_session_token(token: str | None) -> SessionUser | None:
         return None
     try:
         padded = b64 + "=" * (-len(b64) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        payload = orjson.loads(base64.urlsafe_b64decode(padded))
     except (ValueError, KeyError):
         return None
 
@@ -84,7 +97,11 @@ def verify_session_token(token: str | None) -> SessionUser | None:
 
 
 def build_google_login_url() -> tuple[str, str]:
-    """Gera a URL de redirecionamento do Google OAuth 2.0 e o token CSRF ``state``."""
+    """Gera a URL de redirecionamento do Google OAuth 2.0 e o token CSRF ``state``.
+
+    Returns:
+        Resultado da operação.
+    """
     state = secrets.token_urlsafe(24)
     params = urlencode(
         {
@@ -100,7 +117,13 @@ def build_google_login_url() -> tuple[str, str]:
 
 
 def exchange_google_code(code: str) -> SessionUser | None:
-    """Troca o ``code`` do Google por ``access_token`` e valida o perfil autorizado."""
+    """Troca o ``code`` do Google por ``access_token`` e valida o perfil autorizado.
+
+    Args:
+        code: Código de autorização retornado pelo Google.
+    Returns:
+        Resultado da operação.
+    """
     body = urlencode(
         {
             "code": code,
@@ -118,7 +141,7 @@ def exchange_google_code(code: str) -> SessionUser | None:
     )
     try:
         with urlopen(token_req, timeout=15) as resp:  # noqa: S310
-            token_data = json.loads(resp.read().decode("utf-8"))
+            token_data = orjson.loads(resp.read())
         access_token = token_data.get("access_token")
         if not access_token:
             return None
@@ -128,7 +151,7 @@ def exchange_google_code(code: str) -> SessionUser | None:
             headers={"Authorization": f"Bearer {access_token}"},
         )
         with urlopen(user_req, timeout=15) as resp:  # noqa: S310
-            profile = json.loads(resp.read().decode("utf-8"))
+            profile = orjson.loads(resp.read())
     except (URLError, TimeoutError, ValueError, OSError):
         logger.error("Falha na troca de token com o Google OAuth.")
         return None

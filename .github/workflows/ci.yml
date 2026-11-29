@@ -26,7 +26,7 @@ jobs:
           ruff format --check .
 
       - name: Type check (mypy)
-        run: mypy app
+        run: mypy --strict app
 
       - name: Testes (pytest)
         run: pytest -q

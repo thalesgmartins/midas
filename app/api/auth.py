@@ -14,7 +14,9 @@ templates = Jinja2Templates(directory=config.BASE_DIR / "app" / "web" / "templat
 _ERROR_MESSAGES: dict[str, str] = {
     "acesso_negado": "Esta conta Google não tem permissão para acessar este cofre.",
     "estado_invalido": "Sessão de login expirada ou inválida. Tente novamente.",
-    "oauth_nao_configurado": "Configure GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no .env.",
+    "oauth_nao_configurado": (
+        "Configure GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no .env."
+    ),
     "falha_google": "Não foi possível validar sua conta com o Google. Tente novamente.",
 }
 
@@ -25,17 +27,30 @@ def _use_secure_cookie() -> bool:
 
 @router.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, erro: str = "") -> HTMLResponse:
-    """Tela de login split-screen em Dark Mode."""
+    """Tela de login split-screen em Dark Mode.
+
+    Args:
+        request: Requisição HTTP recebida.
+        erro: Código opcional de erro de autenticação.
+    Returns:
+        Resultado da operação.
+    """
     context = {
         "error_message": _ERROR_MESSAGES.get(erro, ""),
-        "oauth_configured": bool(config.GOOGLE_CLIENT_ID and config.GOOGLE_CLIENT_SECRET),
+        "oauth_configured": bool(
+            config.GOOGLE_CLIENT_ID and config.GOOGLE_CLIENT_SECRET
+        ),
     }
     return templates.TemplateResponse(request, "login.html", context)
 
 
 @router.get("/auth/google")
 def auth_google_start() -> RedirectResponse:
-    """Redireciona o navegador para o consentimento do Google OAuth 2.0."""
+    """Redireciona o navegador para o consentimento do Google OAuth 2.0.
+
+    Returns:
+        Resultado da operação.
+    """
     if not (config.GOOGLE_CLIENT_ID and config.GOOGLE_CLIENT_SECRET):
         return RedirectResponse("/login?erro=oauth_nao_configurado", status_code=303)
 
@@ -53,8 +68,18 @@ def auth_google_start() -> RedirectResponse:
 
 
 @router.get("/auth/google/callback")
-def auth_google_callback(request: Request, code: str = "", state: str = "") -> RedirectResponse:
-    """Valida CSRF state, troca o código no Google e libera apenas o e-mail autorizado."""
+def auth_google_callback(
+    request: Request, code: str = "", state: str = ""
+) -> RedirectResponse:
+    """Valida CSRF state, troca o código no Google e libera e-mail autorizado.
+
+    Args:
+        request: Requisição HTTP recebida.
+        code: Código de autorização retornado pelo Google.
+        state: Token CSRF state para validação OAuth.
+    Returns:
+        Resultado da operação.
+    """
     expected_state = request.cookies.get(auth.OAUTH_STATE_COOKIE, "")
     if (
         not code
@@ -90,7 +115,11 @@ def auth_google_callback(request: Request, code: str = "", state: str = "") -> R
 @router.get("/logout")
 @router.post("/logout")
 def logout() -> RedirectResponse:
-    """Encerra a sessão removendo o cookie assinado."""
+    """Encerra a sessão removendo o cookie assinado.
+
+    Returns:
+        Resultado da operação.
+    """
     resp = RedirectResponse("/login", status_code=303)
     resp.delete_cookie(auth.SESSION_COOKIE_NAME)
     return resp

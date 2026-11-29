@@ -36,7 +36,9 @@ def upgrade() -> None:
     )
     op.create_index("ix_marketevent_protocol", "marketevent", ["protocol"], unique=True)
     op.create_index("ix_marketevent_ticker", "marketevent", ["ticker"], unique=False)
-    op.create_index("ix_marketevent_published_at", "marketevent", ["published_at"], unique=False)
+    op.create_index(
+        "ix_marketevent_published_at", "marketevent", ["published_at"], unique=False
+    )
 
 
 def downgrade() -> None:

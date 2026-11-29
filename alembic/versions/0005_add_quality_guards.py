@@ -17,9 +17,15 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column("watchlistasset", sa.Column("profit_margin", sa.Float(), nullable=True))
-    op.add_column("watchlistasset", sa.Column("debt_to_equity", sa.Float(), nullable=True))
-    op.add_column("watchlistasset", sa.Column("drawdown_52w", sa.Float(), nullable=True))
+    op.add_column(
+        "watchlistasset", sa.Column("profit_margin", sa.Float(), nullable=True)
+    )
+    op.add_column(
+        "watchlistasset", sa.Column("debt_to_equity", sa.Float(), nullable=True)
+    )
+    op.add_column(
+        "watchlistasset", sa.Column("drawdown_52w", sa.Float(), nullable=True)
+    )
 
 
 def downgrade() -> None:

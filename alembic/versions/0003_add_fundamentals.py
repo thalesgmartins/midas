@@ -33,7 +33,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["asset_id"], ["asset.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_assetfundamentals_asset_id", "assetfundamentals", ["asset_id"], unique=True)
+    op.create_index(
+        "ix_assetfundamentals_asset_id", "assetfundamentals", ["asset_id"], unique=True
+    )
 
 
 def downgrade() -> None:

@@ -15,6 +15,7 @@ from app.services.valuation import ValuationInput, evaluate_asset
 
 
 def test_score_acao_perene_com_margem_e_qualidade() -> None:
+    """Valida: Score acao perene com margem e qualidade."""
     rec = WatchlistAsset(
         ticker="TAEE11",
         class_name="Ações",
@@ -51,6 +52,7 @@ def test_score_acao_perene_com_margem_e_qualidade() -> None:
 
 
 def test_value_trap_penalizado_e_sinalizado() -> None:
+    """Valida: Value trap penalizado e sinalizado."""
     trap = WatchlistAsset(
         ticker="TEND3",
         class_name="Ações",
@@ -87,6 +89,7 @@ def test_value_trap_penalizado_e_sinalizado() -> None:
 
 
 def test_screener_cobertura_besst_e_watchlist() -> None:
+    """Valida: Screener cobertura besst e watchlist."""
     with Session(engine) as session:
         cls = AssetClass(name="Ações", target_pct=100.0)
         session.add(cls)
@@ -105,7 +108,9 @@ def test_screener_cobertura_besst_e_watchlist() -> None:
         )
         session.commit()
 
-        cand = add_candidate(session, ticker="SAPR11", class_name="Ações", segment="Saneamento")
+        cand = add_candidate(
+            session, ticker="SAPR11", class_name="Ações", segment="Saneamento"
+        )
         assert cand.id is not None
         assert cand.in_watchlist is True
         assert cand.is_perennial is True

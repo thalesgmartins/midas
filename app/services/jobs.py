@@ -30,7 +30,11 @@ class JobState:
 
     @property
     def pct(self) -> int:
-        """Progresso percentual (0 a 100)."""
+        """Progresso percentual (0 a 100).
+
+        Returns:
+            Resultado da operação.
+        """
         if self.total <= 0:
             return 0
         return min(100, int(self.done / self.total * 100))
@@ -41,7 +45,13 @@ _jobs: dict[str, JobState] = {}
 
 
 def get_state(name: str) -> JobState:
-    """Retorna o estado atual da tarefa (ou ``idle`` se nunca executou)."""
+    """Retorna o estado atual da tarefa (ou ``idle`` se nunca executou).
+
+    Args:
+        name: Identificador único da tarefa.
+    Returns:
+        Resultado da operação.
+    """
     with _lock:
         state = _jobs.get(name)
         if state is None:

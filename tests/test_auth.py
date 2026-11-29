@@ -12,24 +12,28 @@ from app.main import app
 
 
 def test_session_token_valida_apenas_email_autorizado() -> None:
-    allowed = auth.SessionUser(email="thalesdiniz30@gmail.com", name="Thales")
-    token = auth.create_session_token(allowed)
-    parsed = auth.verify_session_token(token)
-    assert parsed is not None
-    assert parsed.email == "thalesdiniz30@gmail.com"
+    """Valida: Session token valida apenas email autorizado."""
+    with patch("app.core.config.ALLOWED_EMAILS", {"autorizado@example.com"}):
+        allowed = auth.SessionUser(email="autorizado@example.com", name="Thales")
+        token = auth.create_session_token(allowed)
+        parsed = auth.verify_session_token(token)
+        assert parsed is not None
+        assert parsed.email == "autorizado@example.com"
 
-    # E-mail não autorizado nunca passa, mesmo com assinatura válida
-    intruder = auth.SessionUser(email="outro@gmail.com", name="Intruso")
-    intruder_token = auth.create_session_token(intruder)
-    assert auth.verify_session_token(intruder_token) is None
+        # E-mail não autorizado nunca passa, mesmo com assinatura válida
+        intruder = auth.SessionUser(email="outro@gmail.com", name="Intruso")
+        intruder_token = auth.create_session_token(intruder)
+        assert auth.verify_session_token(intruder_token) is None
 
-    # Token adulterado falha
-    assert auth.verify_session_token(token + "x") is None
+        # Token adulterado falha
+        assert auth.verify_session_token(token + "x") is None
 
 
 def test_middleware_bloqueia_rotas_quando_auth_ativa() -> None:
+    """Valida: Middleware bloqueia rotas quando auth ativa."""
     with (
         patch("app.core.config.is_auth_enabled", return_value=True),
+        patch("app.core.config.ALLOWED_EMAILS", {"autorizado@example.com"}),
         TestClient(app, follow_redirects=False) as client,
     ):
         # Rota privada redireciona para /login
@@ -49,13 +53,14 @@ def test_middleware_bloqueia_rotas_quando_auth_ativa() -> None:
 
         # Com cookie assinado do e-mail autorizado, libera acesso
         token = auth.create_session_token(
-            auth.SessionUser(email="thalesdiniz30@gmail.com", name="Thales")
+            auth.SessionUser(email="autorizado@example.com", name="Thales")
         )
         client.cookies.set(auth.SESSION_COOKIE_NAME, token)
         assert client.get("/").status_code == 200
 
 
 def test_callback_google_rejeita_csrf_e_email_nao_autorizado() -> None:
+    """Valida: Callback google rejeita csrf e email nao autorizado."""
     with TestClient(app, follow_redirects=False) as client:
         # State inválido/ausente -> estado_invalido
         r = client.get("/auth/google/callback?code=abc&state=wrong")
@@ -71,6 +76,7 @@ def test_callback_google_rejeita_csrf_e_email_nao_autorizado() -> None:
 
 
 def test_aplicar_plano_atualiza_quantidade_e_preco_medio() -> None:
+    """Valida: Aplicar plano atualiza quantidade e preco medio."""
     with Session(engine) as session:
         cls = AssetClass(name="Ações", target_pct=100.0, band_pp=5.0)
         session.add(cls)

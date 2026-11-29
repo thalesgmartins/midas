@@ -68,7 +68,7 @@ BESST_SECTORS = ("Bancos", "Energia", "Saneamento", "Seguros", "Telecom")
 
 @dataclass
 class ScreenerItem:
-    """Linha avaliada do Screener com valuation, alertas de risco e score qualitativo."""
+    """Linha avaliada do Screener com valuation, risco e score qualitativo."""
 
     record: WatchlistAsset
     valuation: ValuationResult
@@ -91,7 +91,13 @@ class ScreenerReport:
 
 
 def ensure_default_universe(session: Session) -> int:
-    """Popula o universo inicial de candidatos caso a tabela esteja vazia."""
+    """Popula o universo inicial de candidatos caso a tabela esteja vazia.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     existing = {w.ticker for w in session.exec(select(WatchlistAsset)).all()}
     if existing:
         return 0
@@ -146,7 +152,9 @@ def risk_flags(record: WatchlistAsset, val: ValuationResult) -> list[str]:
         flags.append("Alavancagem alta")
     if record.profit_margin is not None and record.profit_margin < 0.05:
         flags.append("Margem baixa")
-    if (val.pl is not None and 0 < val.pl < 3.0) or (val.dy_pct is not None and val.dy_pct > 18.0):
+    if (val.pl is not None and 0 < val.pl < 3.0) or (
+        val.dy_pct is not None and val.dy_pct > 18.0
+    ):
         flags.append("Possível distorção")
     return flags
 
@@ -301,7 +309,9 @@ def update_screener_data(
     if not records:
         return 0, []
 
-    snapshots, failed = fetch_many_snapshots([r.ticker for r in records], on_progress=on_progress)
+    snapshots, failed = fetch_many_snapshots(
+        [r.ticker for r in records], on_progress=on_progress
+    )
     now = datetime.now(UTC)
     updated = 0
 
@@ -331,11 +341,27 @@ def update_screener_data(
 
 
 def add_candidate(
-    session: Session, ticker: str, class_name: str, segment: str = "", in_watchlist: bool = True
+    session: Session,
+    ticker: str,
+    class_name: str,
+    segment: str = "",
+    in_watchlist: bool = True,
 ) -> WatchlistAsset:
-    """Adiciona ou atualiza um ticker personalizado no Screener/Watchlist."""
+    """Adiciona ou atualiza um ticker personalizado no Screener/Watchlist.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        ticker: Código de negociação do ativo na B3.
+        class_name: Nome da classe do ativo.
+        segment: Segmento ou setor do ativo.
+        in_watchlist: Parâmetro ``in_watchlist``.
+    Returns:
+        Resultado da operação.
+    """
     clean = ticker.strip().upper()
-    existing = session.exec(select(WatchlistAsset).where(WatchlistAsset.ticker == clean)).first()
+    existing = session.exec(
+        select(WatchlistAsset).where(WatchlistAsset.ticker == clean)
+    ).first()
     if existing is not None:
         existing.in_watchlist = existing.in_watchlist or in_watchlist
         if segment.strip():
@@ -361,7 +387,14 @@ def add_candidate(
 
 
 def toggle_watchlist(session: Session, candidate_id: int) -> WatchlistAsset | None:
-    """Alterna o destaque de um ativo na Watchlist pessoal."""
+    """Alterna o destaque de um ativo na Watchlist pessoal.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        candidate_id: Identificador único do candidato no screener.
+    Returns:
+        Resultado da operação.
+    """
     rec = session.get(WatchlistAsset, candidate_id)
     if rec is None:
         return None
@@ -378,7 +411,16 @@ def screener_report(
     scope: str = "todos",
     segment_filter: str = "",
 ) -> ScreenerReport:
-    """Gera o ranking filtrado do Screener com cobertura dos setores BESST."""
+    """Gera o ranking filtrado do Screener com cobertura dos setores BESST.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        class_filter: Filtro de classe de ativo.
+        scope: Escopo de filtragem.
+        segment_filter: Filtro de segmento.
+    Returns:
+        Resultado da operação.
+    """
     ensure_default_universe(session)
     records = list(session.exec(select(WatchlistAsset)).all())
     portfolio_assets = list(session.exec(select(Asset)).all())
@@ -423,7 +465,9 @@ def screener_report(
         and (item.valuation.margin_of_safety_pct or -1) >= 0
     ]
     watchlist_count = sum(1 for item in all_items if item.record.in_watchlist)
-    segments = sorted({item.record.segment for item in all_items if item.record.segment})
+    segments = sorted(
+        {item.record.segment for item in all_items if item.record.segment}
+    )
     timestamps = [r.updated_at for r in records if r.updated_at is not None]
 
     filtered = all_items

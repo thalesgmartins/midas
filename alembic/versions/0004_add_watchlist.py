@@ -37,7 +37,9 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_watchlistasset_ticker", "watchlistasset", ["ticker"], unique=True)
+    op.create_index(
+        "ix_watchlistasset_ticker", "watchlistasset", ["ticker"], unique=True
+    )
 
 
 def downgrade() -> None:

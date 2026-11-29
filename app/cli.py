@@ -44,7 +44,9 @@ def main() -> None:
 
     if args.command == "seed":
         default = DATA_DIR / "carteira.csv"
-        path = args.arquivo or (default if default.exists() else DATA_DIR / "carteira_exemplo.csv")
+        path = args.arquivo or (
+            default if default.exists() else DATA_DIR / "carteira_exemplo.csv"
+        )
         logging.basicConfig(level=logging.INFO)
         logger.info("%d ativos importados de %s", seed(path), path)
 

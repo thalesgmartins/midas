@@ -15,14 +15,22 @@ from app.core import auth, config
 from app.database.session import create_all, run_migrations
 from app.services.scheduler import scheduler_loop
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+)
 
 PUBLIC_PREFIXES = ("/login", "/auth/", "/logout", "/static/")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Prepara o banco e inicia o agendador automático ao subir."""
+    """Prepara o banco e inicia o agendador automático ao subir.
+
+    Args:
+        _: Parâmetro ``_``.
+    Returns:
+        Resultado da operação.
+    """
     task: asyncio.Task[None] | None = None
     if config.TESTING:
         create_all()
@@ -45,7 +53,14 @@ app = FastAPI(title="Midas", lifespan=lifespan)
 async def require_google_session(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Protege todas as rotas com sessão Google OAuth quando configurada."""
+    """Protege todas as rotas com sessão Google OAuth quando configurada.
+
+    Args:
+        request: Requisição HTTP recebida.
+        call_next: Próximo manipulador na cadeia ASGI.
+    Returns:
+        Resultado da operação.
+    """
     path = request.url.path
     if not config.is_auth_enabled() or path.startswith(PUBLIC_PREFIXES):
         return await call_next(request)
