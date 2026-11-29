@@ -92,7 +92,7 @@
     <div class="xl:col-span-7 bg-surface border border-white/[0.08] rounded-2xl p-6">
       <h2 class="text-sm font-semibold text-offwhite mb-4">Diversificação por Segmento</h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {% for cname, segs in s.segments.items() if cname in ['Ações', 'FIIs'] %}
+        {% for cname, segs in s.segments.items() if segs %}
         <div>
           <h3 class="text-xs uppercase tracking-wider text-muted mb-3">{{ cname }}</h3>
           <div class="space-y-2.5">
@@ -147,7 +147,7 @@
               class="asset-row hover:bg-white/[0.03] transition-colors {{ 'bg-amber-500/[0.06]' if a.status.value == 'em_revisao' else '' }}">
             <td class="py-2.5 pr-3 font-semibold text-offwhite">{{ a.ticker }}</td>
             <td class="py-2.5 pr-2">
-              <input name="segment" value="{{ a.segment }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change"
+              <input name="segment" value="{{ a.segment }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
                      class="w-44 bg-transparent hover:bg-deep/60 focus:bg-deep border border-transparent focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs text-muted focus:text-offwhite transition-colors">
             </td>
             <td class="py-2.5 text-right num text-offwhite">{{ a.quantity|int if not a.divisible else '—' }}</td>
@@ -158,18 +158,18 @@
             <td class="py-2.5 text-right num text-offwhite">{{ r.pct|pct }}</td>
             <td class="py-2.5 text-right num text-muted">{{ r.ideal|pct }}</td>
             <td class="py-2.5 pl-2 text-right">
-              <input name="weight" value="{{ '%g'|format(a.weight) }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change"
+              <input name="weight" value="{{ '%g'|format(a.weight) }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
                      class="num w-14 text-right bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs text-offwhite">
             </td>
             <td class="py-2.5 pl-2 text-right">
               {% if not a.divisible %}
               <input name="price_ceiling" value="{{ '%.2f'|format(a.price_ceiling) if a.price_ceiling else '' }}" placeholder="—"
-                     hx-post="/ativos/{{ a.id }}" hx-trigger="change"
+                     hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
                      class="num w-20 text-right bg-deep border {{ 'border-rose-400/70 text-rose-400' if a.price_ceiling and a.current_price > a.price_ceiling else 'border-white/[0.10] text-offwhite' }} focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs">
               {% endif %}
             </td>
             <td class="py-2.5 pl-3">
-              <select name="status" hx-post="/ativos/{{ a.id }}" hx-trigger="change"
+              <select name="status" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
                       class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs text-offwhite">
                 {% for st in statuses %}
                 <option value="{{ st.value }}" {{ 'selected' if a.status == st else '' }}>{{ 'Ativo' if st.value == 'ativo' else 'Em revisão' }}</option>

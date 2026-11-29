@@ -14,7 +14,11 @@
     </div>
     <div class="flex items-center gap-3">
       <span id="sc-spin" class="htmx-indicator text-xs text-muted">Avaliando ativos da B3...</span>
-      <div id="sc-msg"></div>
+      <div id="sc-msg">
+        {% if recent_jobs and recent_jobs.get('screener') %}
+          {% with job = recent_jobs.get('screener') %}{% include "partials/job_status.html" %}{% endwith %}
+        {% endif %}
+      </div>
       <button hx-post="/screener/atualizar" hx-target="#sc-msg" hx-indicator="#sc-spin"
               class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
         <i class="mdi mdi-cloud-sync-outline text-base leading-none"></i>
@@ -66,7 +70,7 @@
           class="flex flex-wrap items-end gap-3">
       <label class="block">
         <span class="text-[11px] uppercase tracking-wider text-muted block mb-1">Classe</span>
-        <select name="classe" onchange="document.getElementById('filter-segmento').value=''"
+        <select name="classe" onchange="const seg=document.getElementById('filter-segmento'); seg.value=''; seg.dispatchEvent(new Event('midas:sync'));"
                 class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
           <option value="todos" {{ 'selected' if classe == 'todos' else '' }}>Todas</option>
           <option value="Ações" {{ 'selected' if classe == 'Ações' else '' }}>Ações</option>

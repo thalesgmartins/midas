@@ -12,6 +12,9 @@
   {% if request.query_params.get('ok') %}
     <div class="mb-4 px-3.5 py-2 rounded-xl bg-sage/15 border border-sage/30 text-sage text-xs font-medium">Metas salvas com sucesso.</div>
   {% endif %}
+  {% if request.query_params.get('warn') == 'soma' %}
+    <div class="mb-4 px-3.5 py-2 rounded-xl bg-amber-400/10 border border-amber-400/30 text-amber-300 text-xs font-medium">Atenção: a soma das metas está diferente de 100%.</div>
+  {% endif %}
   <form method="post" class="space-y-3">
     <div class="grid grid-cols-12 gap-3 text-[11px] uppercase tracking-wider text-muted pb-1 border-b border-white/[0.08]">
       <span class="col-span-3">Classe</span>

@@ -10,6 +10,7 @@ SAMPLE_CSV = Path(__file__).resolve().parent.parent / "data" / "carteira_exemplo
 
 
 def test_rotas_principais_respondem_200() -> None:
+    """Valida: Rotas principais respondem 200."""
     with TestClient(app) as client:
         for url in (
             "/",
@@ -27,6 +28,7 @@ def test_rotas_principais_respondem_200() -> None:
 
 
 def test_importar_e_simular_aporte() -> None:
+    """Valida: Importar e simular aporte."""
     with TestClient(app) as client:
         content = SAMPLE_CSV.read_bytes()
         upload = client.post(

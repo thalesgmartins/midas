@@ -1,21 +1,28 @@
 """Rotas web (páginas HTML e fragmentos HTMX)."""
 
+import html
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
 
+import orjson
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.core import config
 from app.core.config import BASE_DIR
-from app.database.models import Asset, AssetStatus, BandMode
+from app.database.models import Asset, AssetStatus, BandMode, MarketEvent
 from app.database.session import get_session
 from app.services import analytics, events, jobs, portfolio, scheduler, screener
-from app.services.importer import ensure_classes, import_portfolio_csv, parse_brl
-from app.services.rebalance import format_brl, format_pct, plan_contribution
+from app.services.importer import (
+    ensure_classes,
+    import_portfolio_file,
+    parse_brl,
+)
+from app.services.rebalance import Buy, Plan, format_brl, format_pct, plan_contribution
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +38,9 @@ def _format_brt(dt: datetime | None) -> str:
 router = APIRouter()
 templates = Jinja2Templates(directory=BASE_DIR / "app" / "web" / "templates")
 templates.env.filters["brl"] = lambda v: "—" if v is None else format_brl(v)
-templates.env.filters["pct"] = lambda v, d=1: "—" if v is None else f"{format_pct(v, d)}%"
+templates.env.filters["pct"] = lambda v, d=1: (
+    "—" if v is None else f"{format_pct(v, d)}%"
+)
 templates.env.filters["brt"] = _format_brt
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -39,32 +48,133 @@ DEFAULT_CONTRIBUTION = 400.0
 
 
 def _parse_number(raw: str) -> float:
-    """Aceita tanto ``1234.5`` quanto ``1.234,50``."""
-    return parse_brl(raw) if "," in raw else float(raw)
+    """Converte entrada numérica pt-BR ou en-US, rejeitando vazios."""
+    if not raw or not raw.strip():
+        raise ValueError("Informe um valor numérico válido.")
+    return parse_brl(raw)
 
 
-def _base_context(request: Request, session: Session, active_nav: str) -> dict[str, object]:
-    """Contexto compartilhado entre todas as telas (sidebar, badge de eventos, usuário)."""
+def _html_error(message: str, status_code: int = 422) -> HTMLResponse:
+    """Devolve mensagem de erro formatada em HTML para respostas HTMX."""
+    safe_msg = html.escape(message)
+    return HTMLResponse(
+        f'<div class="rounded-xl border border-amber-400/40 bg-amber-400/10 '
+        f'px-4 py-3 text-xs text-amber-300">{safe_msg}</div>',
+        status_code=status_code,
+    )
+
+
+def _serialize_plan_snapshot(plan: Plan) -> str:
+    """Serializa as compras de um plano simulado para confirmação exata."""
+    payload = [
+        {
+            "ticker": b.ticker,
+            "class_name": b.class_name,
+            "units": b.units,
+            "price": b.price,
+            "amount": b.amount,
+            "is_leftover": b.is_leftover,
+        }
+        for b in plan.buys
+    ]
+    return orjson.dumps(payload).decode("utf-8")
+
+
+def _deserialize_plan_snapshot(raw_snapshot: str, amount: float) -> Plan:
+    """Reconstrói um ``Plan`` a partir do snapshot JSON confirmado."""
+    try:
+        items = orjson.loads(raw_snapshot)
+    except (orjson.JSONDecodeError, TypeError) as exc:
+        raise ValueError("Snapshot de aporte inválido.") from exc
+    if not isinstance(items, list) or not items:
+        raise ValueError("Snapshot de aporte vazio ou inválido.")
+    buys: list[Buy] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Item de snapshot inválido.")
+        ticker = str(item.get("ticker", "")).strip()
+        class_name = str(item.get("class_name", "")).strip()
+        units = int(item.get("units", 0))
+        price = float(item.get("price", 0.0))
+        item_amount = float(item.get("amount", 0.0))
+        is_leftover = bool(item.get("is_leftover", False))
+        if not ticker or item_amount < 0 or price < 0 or units < 0:
+            raise ValueError("Valores inválidos no snapshot de aporte.")
+        buys.append(
+            Buy(
+                ticker=ticker,
+                class_name=class_name,
+                units=units,
+                price=price,
+                amount=item_amount,
+                share_pct=0.0,
+                is_leftover=is_leftover,
+            )
+        )
+    return Plan(
+        amount=amount,
+        total_before=0.0,
+        total_after=amount,
+        buys=buys,
+        classes=[],
+        excluded=[],
+        leftover=0.0,
+    )
+
+
+def _recent_job_states() -> dict[str, jobs.JobState]:
+    """Retorna jobs concluídos nos últimos 30s para preservar feedback pós-refresh."""
+    recent: dict[str, jobs.JobState] = {}
+    now = datetime.now(UTC)
+    for name in ("quotes", "fundamentals", "screener", "risk", "events"):
+        st = jobs.get_state(name)
+        if (
+            st.status in ("done", "error")
+            and st.finished_at is not None
+            and (now - st.finished_at).total_seconds() <= 30
+        ):
+            recent[name] = st
+    return recent
+
+
+def _base_context(
+    request: Request, session: Session, active_nav: str
+) -> dict[str, object]:
+    """Contexto compartilhado entre todas as telas (sidebar, eventos, usuário)."""
     summary = portfolio.summary(session)
     unread_events = events.events_report(session).unread_count
     user = getattr(request.state, "user", None)
+    recent_jobs = _recent_job_states()
     return {
         "active_nav": active_nav,
         "last_quote_at": summary.last_quote_at,
         "unread_events": unread_events,
         "auth_enabled": config.is_auth_enabled(),
         "current_user": user,
+        "recent_jobs": recent_jobs,
+        "recent_quotes_job": recent_jobs.get("quotes"),
     }
 
 
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
-    """Central de decisão: sinais do dia, simulador de aporte e pulso da carteira."""
+    """Central de decisão: sinais do dia, simulador de aporte e pulso da carteira.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     ensure_classes(session)
     summary = portfolio.summary(session)
     val_summary = portfolio.valuation_report(session)
     classes, assets = portfolio.to_engine_inputs(session)
-    plan = plan_contribution(DEFAULT_CONTRIBUTION, classes, assets) if summary.total > 0 else None
+    plan = (
+        plan_contribution(DEFAULT_CONTRIBUTION, classes, assets)
+        if summary.total > 0
+        else None
+    )
     ctx = _base_context(request, session, "dashboard")
     ctx.update(
         {
@@ -78,8 +188,18 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
 
 
 @router.get("/estatisticas", response_class=HTMLResponse)
-def estatisticas_page(request: Request, session: SessionDep, q: str = "") -> HTMLResponse:
-    """Visão analítica: KPIs, mapa de alocação, segmentos e tabela completa."""
+def estatisticas_page(
+    request: Request, session: SessionDep, q: str = ""
+) -> HTMLResponse:
+    """Visão analítica: KPIs, mapa de alocação, segmentos e tabela completa.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        q: Termo opcional de busca por ticker ou segmento.
+    Returns:
+        Resultado da operação.
+    """
     ensure_classes(session)
     summary = portfolio.summary(session)
     ctx = _base_context(request, session, "estatisticas")
@@ -89,7 +209,14 @@ def estatisticas_page(request: Request, session: SessionDep, q: str = "") -> HTM
 
 @router.get("/valuation", response_class=HTMLResponse)
 def valuation_page(request: Request, session: SessionDep) -> HTMLResponse:
-    """Valuation multi-método (Graham, Bazin, Lynch/PEG, FIIs) e proventos."""
+    """Valuation multi-método (Graham, Bazin, Lynch/PEG, FIIs) e proventos.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     ensure_classes(session)
     ctx = _base_context(request, session, "valuation")
     ctx["v"] = portfolio.valuation_report(session)
@@ -98,7 +225,14 @@ def valuation_page(request: Request, session: SessionDep) -> HTMLResponse:
 
 @router.get("/jobs/{job_name}", response_class=HTMLResponse)
 def job_status(request: Request, job_name: str) -> HTMLResponse:
-    """Devolve o status/progresso da tarefa em background para polling HTMX."""
+    """Devolve o status/progresso da tarefa em background para polling HTMX.
+
+    Args:
+        request: Requisição HTTP recebida.
+        job_name: Nome da tarefa em background.
+    Returns:
+        Resultado da operação.
+    """
     state = jobs.get_state(job_name)
     headers = {"HX-Refresh": "true"} if state.status == "done" else {}
     return templates.TemplateResponse(
@@ -108,11 +242,21 @@ def job_status(request: Request, job_name: str) -> HTMLResponse:
 
 @router.post("/valuation/atualizar", response_class=HTMLResponse)
 def atualizar_fundamentos(request: Request) -> HTMLResponse:
-    """Dispara a coleta paralela de fundamentos em background."""
+    """Dispara a coleta paralela de fundamentos em background.
+
+    Args:
+        request: Requisição HTTP recebida.
+    Returns:
+        Resultado da operação.
+    """
     state = jobs.trigger(
-        "fundamentals", scheduler.run_fundamentals_job, "Coletando fundamentos e dividendos..."
+        "fundamentals",
+        scheduler.run_fundamentals_job,
+        "Coletando fundamentos e dividendos...",
     )
-    return templates.TemplateResponse(request, "partials/job_status.html", {"job": state})
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )
 
 
 @router.get("/screener", response_class=HTMLResponse)
@@ -123,7 +267,17 @@ def screener_page(
     escopo: str = "todos",
     segmento: str = "",
 ) -> HTMLResponse:
-    """Screener de oportunidades fora da carteira e Watchlist."""
+    """Screener de oportunidades fora da carteira e Watchlist.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        classe: Filtro opcional de classe de ativo.
+        escopo: Filtro de escopo do screener.
+        segmento: Filtro opcional de segmento.
+    Returns:
+        Resultado da operação.
+    """
     ensure_classes(session)
     report = screener.screener_report(
         session, class_filter=classe, scope=escopo, segment_filter=segmento
@@ -135,11 +289,19 @@ def screener_page(
 
 @router.post("/screener/atualizar", response_class=HTMLResponse)
 def screener_atualizar(request: Request) -> HTMLResponse:
-    """Dispara a sincronização da B3 e avaliação paralela do Screener em background."""
+    """Dispara a sincronização da B3 e avaliação paralela do Screener em background.
+
+    Args:
+        request: Requisição HTTP recebida.
+    Returns:
+        Resultado da operação.
+    """
     state = jobs.trigger(
         "screener", scheduler.run_screener_job, "Sincronizando ativos líquidos da B3..."
     )
-    return templates.TemplateResponse(request, "partials/job_status.html", {"job": state})
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )
 
 
 @router.post("/screener/adicionar")
@@ -149,15 +311,38 @@ def screener_adicionar(
     class_name: Annotated[str, Form()] = "Ações",
     segment: Annotated[str, Form()] = "",
 ) -> RedirectResponse:
-    """Adiciona um ativo personalizado ao Screener e à Watchlist."""
+    """Adiciona um ativo personalizado ao Screener e à Watchlist.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        ticker: Código de negociação do ativo na B3.
+        class_name: Nome da classe do ativo.
+        segment: Segmento ou setor do ativo.
+    Returns:
+        Resultado da operação.
+    """
     if ticker.strip():
-        screener.add_candidate(session, ticker=ticker, class_name=class_name, segment=segment)
+        screener.add_candidate(
+            session, ticker=ticker, class_name=class_name, segment=segment
+        )
+        jobs.trigger(
+            "screener",
+            scheduler.run_screener_job,
+            f"Enriquecendo dados de {ticker.strip().upper()}...",
+        )
     return RedirectResponse("/screener?escopo=watchlist", status_code=303)
 
 
 @router.post("/screener/{candidate_id}/watchlist")
 def screener_toggle_watchlist(candidate_id: int, session: SessionDep) -> Response:
-    """Marca ou desmarca um ativo na Watchlist pessoal."""
+    """Marca ou desmarca um ativo na Watchlist pessoal.
+
+    Args:
+        candidate_id: Identificador único do candidato no screener.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     rec = screener.toggle_watchlist(session, candidate_id)
     if rec is None:
         raise HTTPException(status_code=404, detail="Candidato não encontrado")
@@ -166,19 +351,40 @@ def screener_toggle_watchlist(candidate_id: int, session: SessionDep) -> Respons
 
 @router.get("/risco", response_class=HTMLResponse)
 def risco_page(request: Request, session: SessionDep) -> HTMLResponse:
-    """Análise estatística: volatilidade, drawdown, correlação, cenários e metas."""
+    """Análise estatística: volatilidade, drawdown, correlação, cenários e metas.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     ensure_classes(session)
-    report = analytics.build_risk_report(session, monthly_contribution=DEFAULT_CONTRIBUTION)
+    report = analytics.build_risk_report(
+        session, monthly_contribution=DEFAULT_CONTRIBUTION
+    )
     ctx = _base_context(request, session, "risco")
-    ctx.update({"r": report, "aporte_mensal": int(DEFAULT_CONTRIBUTION), "taxa_anual": 10})
+    ctx.update(
+        {"r": report, "aporte_mensal": int(DEFAULT_CONTRIBUTION), "taxa_anual": 10}
+    )
     return templates.TemplateResponse(request, "risco.html", ctx)
 
 
 @router.post("/risco/atualizar", response_class=HTMLResponse)
 def risco_atualizar(request: Request) -> HTMLResponse:
-    """Dispara o download em lote do histórico (2 anos) em background."""
-    state = jobs.trigger("risk", scheduler.run_risk_job, "Baixando histórico de 2 anos (B3)...")
-    return templates.TemplateResponse(request, "partials/job_status.html", {"job": state})
+    """Dispara o download em lote do histórico (2 anos) em background.
+
+    Args:
+        request: Requisição HTTP recebida.
+    Returns:
+        Resultado da operação.
+    """
+    state = jobs.trigger(
+        "risk", scheduler.run_risk_job, "Baixando histórico de 2 anos (B3)..."
+    )
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )
 
 
 @router.post("/risco/metas", response_class=HTMLResponse)
@@ -188,14 +394,30 @@ def risco_simular_metas(
     aporte_mensal: Annotated[str, Form()],
     taxa_anual: Annotated[str, Form()],
 ) -> HTMLResponse:
-    """Recalcula a projeção de tempo para metas de patrimônio via HTMX."""
-    summary = portfolio.summary(session)
-    goals = analytics.project_goals(
-        summary.total,
-        monthly_contribution=_parse_number(aporte_mensal),
-        annual_rate_pct=_parse_number(taxa_anual),
+    """Recalcula a projeção de tempo para metas de patrimônio via HTMX.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        aporte_mensal: Valor do aporte mensal simulado.
+        taxa_anual: Taxa anual de retorno esperada (%).
+    Returns:
+        Resultado da operação.
+    """
+    try:
+        monthly = _parse_number(aporte_mensal)
+        rate = _parse_number(taxa_anual)
+        summary = portfolio.summary(session)
+        goals = analytics.project_goals(
+            summary.total,
+            monthly_contribution=monthly,
+            annual_rate_pct=rate,
+        )
+    except ValueError as exc:
+        return _html_error(str(exc))
+    return templates.TemplateResponse(
+        request, "partials/goals_table.html", {"goals": goals}
     )
-    return templates.TemplateResponse(request, "partials/goals_table.html", {"goals": goals})
 
 
 @router.get("/eventos", response_class=HTMLResponse)
@@ -206,7 +428,17 @@ def eventos_page(
     categoria: str = "",
     nao_lidos: str = "",
 ) -> HTMLResponse:
-    """Monitor de Fatos Relevantes e Avisos aos Acionistas da CVM."""
+    """Monitor de Fatos Relevantes e Avisos aos Acionistas da CVM.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        ticker: Código de negociação do ativo na B3.
+        categoria: Filtro opcional de categoria de evento.
+        nao_lidos: Flag ('1') para exibir apenas eventos não lidos.
+    Returns:
+        Resultado da operação.
+    """
     ensure_classes(session)
     report = events.events_report(
         session,
@@ -228,22 +460,67 @@ def eventos_page(
 
 @router.post("/eventos/atualizar", response_class=HTMLResponse)
 def eventos_atualizar(request: Request) -> HTMLResponse:
-    """Dispara a sincronização de documentos da CVM (IPE) em background."""
-    state = jobs.trigger("events", scheduler.run_events_job, "Baixando documentos oficiais CVM...")
-    return templates.TemplateResponse(request, "partials/job_status.html", {"job": state})
+    """Dispara a sincronização de documentos da CVM (IPE) em background.
+
+    Args:
+        request: Requisição HTTP recebida.
+    Returns:
+        Resultado da operação.
+    """
+    state = jobs.trigger(
+        "events", scheduler.run_events_job, "Baixando documentos oficiais CVM..."
+    )
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )
 
 
 @router.post("/eventos/{event_id}/lido")
 def eventos_toggle_lido(event_id: int, session: SessionDep) -> Response:
-    """Marca ou desmarca um evento como lido."""
+    """Marca ou desmarca um evento como lido.
+
+    Args:
+        event_id: Identificador único do evento.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     if events.toggle_read(session, event_id) is None:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
     return Response(headers={"HX-Refresh": "true"})
 
 
+@router.post("/eventos/marcar-todos-lidos")
+def eventos_marcar_todos_lidos(session: SessionDep) -> Response:
+    """Marca todos os eventos não lidos como lidos.
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        Resposta HTMX solicitando atualização da tela.
+    """
+    unread = session.exec(
+        select(MarketEvent).where(col(MarketEvent.is_read).is_(False))
+    ).all()
+    for ev_item in unread:
+        ev_item.is_read = True
+        session.add(ev_item)
+    if unread:
+        session.commit()
+    return Response(headers={"HX-Refresh": "true"})
+
+
 @router.post("/eventos/{event_id}/resumir")
 def eventos_resumir(event_id: int, session: SessionDep) -> Response:
-    """Gera resumo sob demanda via IA (quando GEMINI_API_KEY configurada)."""
+    """Gera resumo sob demanda via IA (quando GEMINI_API_KEY configurada).
+
+    Args:
+        event_id: Identificador único do evento.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     if events.summarize_by_id(session, event_id) is None:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
     return Response(headers={"HX-Refresh": "true"})
@@ -251,7 +528,14 @@ def eventos_resumir(event_id: int, session: SessionDep) -> Response:
 
 @router.get("/aporte", response_class=HTMLResponse)
 def aporte_page(request: Request, session: SessionDep) -> HTMLResponse:
-    """Página dedicada de simulação de aporte."""
+    """Página dedicada de simulação de aporte.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     ctx = _base_context(request, session, "dashboard")
     ctx["default_amount"] = int(DEFAULT_CONTRIBUTION)
     return templates.TemplateResponse(request, "aporte.html", ctx)
@@ -261,23 +545,90 @@ def aporte_page(request: Request, session: SessionDep) -> HTMLResponse:
 def aporte_simular(
     request: Request, session: SessionDep, valor: Annotated[str, Form()]
 ) -> HTMLResponse:
-    """Calcula o plano de aporte e devolve o fragmento HTML."""
-    classes, assets = portfolio.to_engine_inputs(session)
-    plan = plan_contribution(_parse_number(valor), classes, assets)
+    """Calcula o plano de aporte e devolve o fragmento HTML.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        valor: Valor monetário informado pelo usuário.
+    Returns:
+        Resultado da operação.
+    """
+    try:
+        amount = _parse_number(valor)
+        if amount <= 0:
+            raise ValueError("O valor do aporte deve ser maior que zero.")
+        classes, assets = portfolio.to_engine_inputs(session)
+        plan = plan_contribution(amount, classes, assets)
+    except ValueError as exc:
+        return _html_error(str(exc))
     return templates.TemplateResponse(
-        request, "partials/plan.html", {"plan": plan, "oob_priorities": True}
+        request,
+        "partials/plan.html",
+        {
+            "plan": plan,
+            "plan_snapshot": _serialize_plan_snapshot(plan),
+            "oob_priorities": True,
+        },
     )
 
 
 @router.post("/aporte/aplicar", response_class=HTMLResponse)
-def aporte_aplicar(session: SessionDep, valor: Annotated[str, Form()]) -> HTMLResponse:
-    """Aplica o plano de aporte calculado diretamente nas posições da carteira."""
-    classes, assets = portfolio.to_engine_inputs(session)
-    plan = plan_contribution(_parse_number(valor), classes, assets)
+def aporte_aplicar(
+    session: SessionDep,
+    valor: Annotated[str, Form()],
+    snapshot: Annotated[str | None, Form()] = None,
+) -> HTMLResponse:
+    """Aplica o plano de aporte calculado diretamente nas posições da carteira.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        valor: Valor monetário informado pelo usuário.
+        snapshot: Snapshot JSON opcional do plano simulado.
+    Returns:
+        Resultado da operação.
+    """
+    try:
+        amount = _parse_number(valor)
+        if amount <= 0:
+            raise ValueError("O valor do aporte deve ser maior que zero.")
+        if snapshot and snapshot.strip():
+            plan = _deserialize_plan_snapshot(snapshot, amount)
+        else:
+            classes, assets = portfolio.to_engine_inputs(session)
+            plan = plan_contribution(amount, classes, assets)
+    except ValueError as exc:
+        return _html_error(str(exc))
     count = portfolio.apply_contribution_plan(session, plan)
     return HTMLResponse(
-        f'<span class="text-xs text-sage">{count} ativos atualizados na carteira!</span>',
+        f'<span class="text-xs text-sage">'
+        f"{count} ativos atualizados na carteira!</span>",
         headers={"HX-Refresh": "true"},
+    )
+
+
+@dataclass
+class _AssetPatchForm:
+    """Campos editáveis inline de um ativo."""
+
+    status: str | None = None
+    weight: str | None = None
+    price_ceiling: str | None = None
+    segment: str | None = None
+
+
+def _get_asset_patch_form(
+    status: Annotated[str | None, Form()] = None,
+    weight: Annotated[str | None, Form()] = None,
+    price_ceiling: Annotated[str | None, Form()] = None,
+    segment: Annotated[str | None, Form()] = None,
+) -> _AssetPatchForm:
+    """Dependência FastAPI para agrupar campos de edição de ativo."""
+    return _AssetPatchForm(
+        status=status,
+        weight=weight,
+        price_ceiling=price_ceiling,
+        segment=segment,
     )
 
 
@@ -285,90 +636,163 @@ def aporte_aplicar(session: SessionDep, valor: Annotated[str, Form()]) -> HTMLRe
 def update_asset(
     asset_id: int,
     session: SessionDep,
-    status: Annotated[str | None, Form()] = None,
-    weight: Annotated[str | None, Form()] = None,
-    price_ceiling: Annotated[str | None, Form()] = None,
-    segment: Annotated[str | None, Form()] = None,
+    form: Annotated[_AssetPatchForm, Depends(_get_asset_patch_form)],
 ) -> Response:
-    """Edição inline de um ativo; força o recarregamento da página via HTMX."""
+    """Edição inline de um ativo; força o recarregamento da página via HTMX.
+
+    Args:
+        asset_id: Identificador único do ativo.
+        session: Sessão ativa do banco de dados.
+        form: Dados validados do formulário.
+    Returns:
+        Resultado da operação.
+    """
     asset = session.get(Asset, asset_id)
     if asset is None:
         raise HTTPException(status_code=404, detail="Ativo não encontrado")
-    if status is not None:
-        asset.status = AssetStatus(status)
-    if weight and weight.strip():
-        asset.weight = _parse_number(weight)
-    if price_ceiling is not None:
-        asset.price_ceiling = _parse_number(price_ceiling) if price_ceiling.strip() else None
-    if segment is not None:
-        asset.segment = segment.strip()
+    try:
+        if form.status is not None:
+            asset.status = AssetStatus(form.status)
+        if form.weight is not None and form.weight.strip():
+            parsed_weight = _parse_number(form.weight)
+            if parsed_weight < 0:
+                raise ValueError("O peso do ativo não pode ser negativo.")
+            asset.weight = parsed_weight
+        if form.price_ceiling is not None:
+            if form.price_ceiling.strip():
+                parsed_ceiling = _parse_number(form.price_ceiling)
+                if parsed_ceiling < 0:
+                    raise ValueError("O preço teto não pode ser negativo.")
+                asset.price_ceiling = parsed_ceiling
+            else:
+                asset.price_ceiling = None
+        if form.segment is not None:
+            asset.segment = form.segment.strip()
+    except ValueError as exc:
+        return _html_error(str(exc))
     session.add(asset)
     session.commit()
-    return Response(headers={"HX-Refresh": "true"})
+    toast_payload = orjson.dumps(
+        {
+            "midas:toast": {
+                "message": f"{asset.ticker} atualizado.",
+                "variant": "success",
+            }
+        }
+    ).decode("utf-8")
+    return Response(status_code=204, headers={"HX-Trigger": toast_payload})
 
 
 @router.get("/metas", response_class=HTMLResponse)
 def metas_page(request: Request, session: SessionDep) -> HTMLResponse:
-    """Edição das metas e bandas por classe."""
+    """Edição das metas e bandas por classe.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     ensure_classes(session)
     classes, _ = portfolio.load(session)
-    summary = portfolio.summary(session)
-    context = {
-        "active_nav": "metas",
-        "classes": classes,
-        "band_modes": list(BandMode),
-        "last_quote_at": summary.last_quote_at,
-    }
-    return templates.TemplateResponse(request, "metas.html", context)
+    ctx = _base_context(request, session, "metas")
+    ctx.update({"classes": classes, "band_modes": list(BandMode)})
+    return templates.TemplateResponse(request, "metas.html", ctx)
 
 
-@router.post("/metas")
-async def metas_save(request: Request, session: SessionDep) -> RedirectResponse:
-    """Salva metas e bandas."""
+@router.post("/metas", response_model=None)
+async def metas_save(request: Request, session: SessionDep) -> Response:
+    """Salva metas e bandas.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
     form = await request.form()
-    for asset_class in portfolio.load(session)[0]:
-        target = form.get(f"target_{asset_class.id}")
-        band = form.get(f"band_{asset_class.id}")
-        mode = form.get(f"mode_{asset_class.id}")
-        if isinstance(target, str) and target.strip():
-            asset_class.target_pct = _parse_number(target)
-        if isinstance(band, str) and band.strip():
-            asset_class.band_pp = _parse_number(band)
-        if isinstance(mode, str) and mode.strip():
-            asset_class.band_mode = BandMode(mode)
-        session.add(asset_class)
+    classes = portfolio.load(session)[0]
+    try:
+        for asset_class in classes:
+            target = form.get(f"target_{asset_class.id}")
+            band = form.get(f"band_{asset_class.id}")
+            mode = form.get(f"mode_{asset_class.id}")
+            if isinstance(target, str) and target.strip():
+                parsed_target = _parse_number(target)
+                if parsed_target < 0:
+                    raise ValueError("A meta percentual não pode ser negativa.")
+                asset_class.target_pct = parsed_target
+            if isinstance(band, str) and band.strip():
+                parsed_band = _parse_number(band)
+                if parsed_band < 0:
+                    raise ValueError("A banda de tolerância não pode ser negativa.")
+                asset_class.band_pp = parsed_band
+            if isinstance(mode, str) and mode.strip():
+                asset_class.band_mode = BandMode(mode)
+            session.add(asset_class)
+    except ValueError as exc:
+        return _html_error(str(exc))
     session.commit()
+    total_target = sum(c.target_pct for c in classes)
+    if abs(total_target - 100.0) > 0.1:
+        return RedirectResponse("/metas?ok=1&warn=soma", status_code=303)
     return RedirectResponse("/metas?ok=1", status_code=303)
 
 
 @router.get("/importar", response_class=HTMLResponse)
 def importar_page(request: Request, session: SessionDep) -> HTMLResponse:
-    """Formulário de importação da planilha."""
-    summary = portfolio.summary(session)
-    context = {"active_nav": "importar", "last_quote_at": summary.last_quote_at}
-    return templates.TemplateResponse(request, "importar.html", context)
+    """Formulário de importação da planilha.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+    Returns:
+        Resultado da operação.
+    """
+    ctx = _base_context(request, session, "importar")
+    return templates.TemplateResponse(request, "importar.html", ctx)
 
 
 @router.post("/importar", response_class=HTMLResponse)
-async def importar(request: Request, session: SessionDep, arquivo: UploadFile) -> HTMLResponse:
-    """Importa o CSV enviado."""
+async def importar(
+    request: Request, session: SessionDep, arquivo: UploadFile
+) -> HTMLResponse:
+    """Importa a carteira via CSV (Investidor10) ou Excel da B3 (.xlsx).
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        arquivo: Arquivo CSV ou XLSX enviado para importação.
+
+    Returns:
+        Página HTML com o resumo da importação ou mensagem de erro.
+    """
     raw = await arquivo.read()
+    ctx = _base_context(request, session, "importar")
     try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    count = import_portfolio_csv(session, text)
-    summary = portfolio.summary(session)
-    context = {
-        "active_nav": "importar",
-        "msg": f"{count} ativos importados/atualizados.",
-        "last_quote_at": summary.last_quote_at,
-    }
-    return templates.TemplateResponse(request, "importar.html", context)
+        count, source = import_portfolio_file(session, raw, arquivo.filename or "")
+    except ValueError as exc:
+        ctx["error_msg"] = str(exc)
+        return templates.TemplateResponse(
+            request, "importar.html", ctx, status_code=422
+        )
+    ctx = _base_context(request, session, "importar")
+    ctx["msg"] = f"{count} ativos importados/atualizados. ({source})"
+    return templates.TemplateResponse(request, "importar.html", ctx)
 
 
 @router.post("/cotacoes/atualizar", response_class=HTMLResponse)
 def atualizar_cotacoes(request: Request) -> HTMLResponse:
-    """Dispara a atualização de cotações em background."""
-    state = jobs.trigger("quotes", scheduler.run_quotes_job, "Buscando cotações na B3...")
-    return templates.TemplateResponse(request, "partials/job_status.html", {"job": state})
+    """Dispara a atualização de cotações em background.
+
+    Args:
+        request: Requisição HTTP recebida.
+    Returns:
+        Resultado da operação.
+    """
+    state = jobs.trigger(
+        "quotes", scheduler.run_quotes_job, "Buscando cotações na B3..."
+    )
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )

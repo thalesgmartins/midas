@@ -7,15 +7,16 @@
   <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg">
   <link rel="stylesheet" href="/static/css/tailwind.min.css">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
+  <link rel="stylesheet" href="/static/css/midas.css">
   <script src="/static/js/htmx.min.js"></script>
+  <script src="/static/js/midas.js" defer></script>
 </head>
 <body class="bg-ink text-offwhite font-sans antialiased min-h-screen flex">
+  <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-ink/70 backdrop-blur-sm hidden lg:hidden"></div>
   <!-- Sidebar Fixa Agrupada por Propósito -->
   <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-60 bg-deep border-r border-white/[0.08] flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
     <div class="h-16 px-6 flex items-center gap-3 border-b border-white/[0.08]">
-      <div class="w-8 h-8 rounded-lg bg-hero border border-marine/30 flex items-center justify-center">
-        <i class="mdi mdi-finance text-sage text-lg leading-none"></i>
-      </div>
+      <img src="/static/images/midas-logo.svg" alt="Midas" class="w-8 h-8 rounded-lg shrink-0">
       <div>
         <span class="font-semibold tracking-wide text-offwhite text-base">Midas</span>
         <span class="block text-[10px] uppercase tracking-widest text-muted">Copiloto de Carteira</span>
@@ -71,7 +72,13 @@
       </button>
       <div class="mt-2 min-h-[1rem] text-center">
         <span id="quote-spin" class="htmx-indicator text-[11px] text-muted">Buscando na B3...</span>
-        <div id="quote-msg" class="text-[11px]"></div>
+        <div id="quote-msg" class="text-[11px]">
+          {% if recent_quotes_job %}
+            {% with job = recent_quotes_job %}
+              {% include "partials/job_status.html" %}
+            {% endwith %}
+          {% endif %}
+        </div>
       </div>
     </div>
   </aside>
@@ -81,7 +88,7 @@
     <!-- Header Superior -->
     <header class="sticky top-0 z-30 h-16 bg-ink/85 backdrop-blur border-b border-white/[0.08] px-4 lg:px-8 flex items-center justify-between gap-4">
       <div class="flex items-center gap-3 flex-1 max-w-md">
-        <button type="button" onclick="document.getElementById('sidebar').classList.toggle('-translate-x-full')"
+        <button id="sidebar-toggle-btn" type="button"
                 class="lg:hidden p-2 rounded-lg bg-surface border border-white/[0.08] text-muted hover:text-offwhite" aria-label="Menu">
           <i class="mdi mdi-menu text-lg leading-none"></i>
         </button>
@@ -111,7 +118,7 @@
         {% endif %}
         <div class="w-8 h-8 rounded-full bg-hero border border-marine/30 flex items-center justify-center text-xs font-semibold text-offwhite"
              title="{{ current_user.email if current_user else 'Uso local' }}">
-          TM
+          {{ (current_user.name or current_user.email)[:2]|upper if current_user else 'MD' }}
         </div>
       </div>
     </header>
@@ -120,5 +127,6 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+  <div id="midas-toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
 </body>
 </html>

@@ -1,0 +1,176 @@
+/* Midas UI Enhancements — Portal Custom Dropdowns, Toasts & Theme Polish */
+
+.midas-native-select-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  pointer-events: none !important;
+}
+
+.midas-dropdown {
+  position: relative;
+  display: inline-block;
+  min-width: 7.5rem;
+}
+
+.midas-dropdown.col-span-4,
+.midas-dropdown.w-full {
+  display: block;
+  width: 100%;
+}
+
+.midas-dropdown.midas-dropdown--compact {
+  min-width: 6.5rem;
+}
+
+.midas-dropdown-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background-color: #01161c;
+  color: #f0f4f5;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.15rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.midas-dropdown--compact .midas-dropdown-trigger {
+  border-radius: 0.5rem;
+  padding: 0.3125rem 0.625rem;
+}
+
+.midas-dropdown-trigger:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: #031f27;
+}
+
+.midas-dropdown-trigger:focus-visible,
+.midas-dropdown.is-open .midas-dropdown-trigger {
+  outline: none;
+  border-color: #2174c4;
+  box-shadow: 0 0 0 2px rgba(33, 116, 196, 0.25);
+}
+
+.midas-dropdown-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.midas-dropdown-chevron {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  color: #889ba0;
+  transition: transform 150ms ease, color 150ms ease;
+}
+
+.midas-dropdown.is-open .midas-dropdown-chevron {
+  transform: rotate(180deg);
+  color: #2174c4;
+}
+
+.midas-dropdown-menu {
+  position: fixed;
+  z-index: 9999;
+  max-height: 15rem;
+  overflow-y: auto;
+  background-color: #062933;
+  border: 1px solid rgba(33, 116, 196, 0.38);
+  border-radius: 0.75rem;
+  padding: 0.25rem;
+  box-shadow: 0 18px 40px -8px rgba(1, 10, 14, 0.90), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  list-style: none;
+  margin: 0;
+}
+
+.midas-dropdown-menu.hidden {
+  display: none;
+}
+
+.midas-dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.45rem 0.625rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: #cbd5d8;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.midas-dropdown-option:hover,
+.midas-dropdown-option.is-focused {
+  background-color: #092e3b;
+  color: #f0f4f5;
+}
+
+.midas-dropdown-option[aria-selected="true"] {
+  background-color: rgba(33, 116, 196, 0.24);
+  color: #f0f4f5;
+  font-weight: 500;
+}
+
+.midas-dropdown-check {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  color: #719a72;
+  opacity: 0;
+}
+
+.midas-dropdown-option[aria-selected="true"] .midas-dropdown-check {
+  opacity: 1;
+}
+
+.midas-dropdown-menu::-webkit-scrollbar {
+  width: 6px;
+}
+
+.midas-dropdown-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.midas-dropdown-menu::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+}
+
+.midas-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  background-color: #062933;
+  color: #f0f4f5;
+  border: 1px solid rgba(113, 154, 114, 0.45);
+  box-shadow: 0 12px 28px -6px rgba(1, 10, 14, 0.8);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.midas-toast--error {
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fcd34d;
+}

@@ -13,7 +13,11 @@
       </p>
     </div>
     <div class="flex items-center gap-3">
-      <div id="ev-msg"></div>
+      <div id="ev-msg">
+        {% if recent_jobs and recent_jobs.get('events') %}
+          {% with job = recent_jobs.get('events') %}{% include "partials/job_status.html" %}{% endwith %}
+        {% endif %}
+      </div>
       <button hx-post="/eventos/atualizar" hx-target="#ev-msg"
               class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
         <i class="mdi mdi-cloud-download-outline text-base leading-none"></i>
@@ -95,6 +99,14 @@
         <input type="checkbox" name="nao_lidos" value="1" {{ 'checked' if nao_lidos else '' }} class="accent-marine">
         <span>Apenas não lidos</span>
       </label>
+
+      {% if ev.unread_count > 0 %}
+      <button type="button" hx-post="/eventos/marcar-todos-lidos"
+              class="ml-auto inline-flex items-center gap-1.5 py-2 px-3 bg-deep hover:bg-hero border border-white/[0.10] rounded-xl text-xs text-offwhite transition-colors">
+        <i class="mdi mdi-check-all text-sage text-sm leading-none"></i>
+        <span>Marcar todos como lidos</span>
+      </button>
+      {% endif %}
     </form>
   </section>
 
