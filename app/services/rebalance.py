@@ -16,6 +16,7 @@ Regras, em ordem:
 O preço médio não entra em nenhuma regra, de propósito, para evitar ancoragem.
 """
 
+import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -79,14 +80,23 @@ class Buy:
 
     @property
     def progress_after_pct(self) -> float:
-        """Percentual da meta do ativo atingido após o aporte (0 a 100)."""
+        """Percentual da meta do ativo atingido após o aporte (0 a 100).
+
+        Returns:
+            Resultado da operação.
+        """
         if self.target_value <= 0:
             return 100.0
-        return min(100.0, (self.value_before + self.amount) / self.target_value * 100)
+        after = self.value_before + self.amount
+        return min(100.0, after / self.target_value * 100)
 
     @property
     def remaining_to_target(self) -> float:
-        """Quanto ainda falta para atingir a meta do ativo após o aporte."""
+        """Quanto ainda falta para atingir a meta do ativo após o aporte.
+
+        Returns:
+            Resultado da operação.
+        """
         return max(0.0, self.target_value - (self.value_before + self.amount))
 
 
@@ -112,7 +122,11 @@ class Plan:
 
     @property
     def excluded_groups(self) -> list[tuple[str, list[str]]]:
-        """Agrupa ativos fora do aporte pelo motivo para leitura rápida."""
+        """Agrupa ativos fora do aporte pelo motivo para leitura rápida.
+
+        Returns:
+            Resultado da operação.
+        """
         grouped: dict[str, list[str]] = defaultdict(list)
         for item in self.excluded:
             grouped[item.reason].append(item.ticker)
@@ -120,17 +134,45 @@ class Plan:
 
 
 def format_brl(value: float) -> str:
-    """Formata um valor como moeda brasileira (``R$ 1.234,56``)."""
+    """Formata um valor como moeda brasileira (``R$ 1.234,56``).
+
+    Args:
+        value: Valor numérico em reais.
+
+    Returns:
+        Texto formatado no padrão brasileiro.
+    """
     return f"R$ {value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def format_pct(value: float, digits: int = 1) -> str:
-    """Formata um percentual com vírgula decimal (sem o símbolo)."""
+    """Formata um percentual com vírgula decimal (sem o símbolo).
+
+    Args:
+        value: Percentual numérico.
+        digits: Casas decimais.
+
+    Returns:
+        Percentual formatado com vírgula.
+    """
     return f"{value:.{digits}f}".replace(".", ",")
 
 
-def band_bounds(target_pct: float, band_pp: float, band_mode: str = "pp") -> tuple[float, float]:
-    """Retorna os limites inferior e superior (em %) da banda de tolerância."""
+def band_bounds(
+    target_pct: float,
+    band_pp: float,
+    band_mode: str = "pp",
+) -> tuple[float, float]:
+    """Retorna os limites inferior e superior (em %) da banda de tolerância.
+
+    Args:
+        target_pct: Percentual alvo da classe.
+        band_pp: Largura da banda em pontos percentuais.
+        band_mode: Modo da banda (``"pp"`` ou ``"half_double"``).
+
+    Returns:
+        Tupla ``(limite_inferior, limite_superior)``.
+    """
     if band_mode == "half_double":
         return max(0.0, target_pct / 2), min(100.0, target_pct * 2)
     return max(0.0, target_pct - band_pp), min(100.0, target_pct + band_pp)
@@ -193,8 +235,9 @@ def _exclusion_reason(asset: AssetInput) -> str | None:
         return "Em revisão (tese congelada)"
     if asset.weight <= 0:
         return "Peso/meta 0% (não aportar)"
-    if asset.price_ceiling and asset.price > asset.price_ceiling:
-        price, ceiling = format_brl(asset.price), format_brl(asset.price_ceiling)
+    if asset.price_ceiling is not None and asset.price > asset.price_ceiling:
+        price = format_brl(asset.price)
+        ceiling = format_brl(asset.price_ceiling)
         return f"Acima do preço teto ({price} > {ceiling})"
     if not asset.divisible and asset.price <= 0:
         return "Sem cotação"
@@ -202,19 +245,25 @@ def _exclusion_reason(asset: AssetInput) -> str | None:
 
 
 def _best_purchase(
-    buyable: list[AssetInput], deficit: dict[str, float], cash: float
+    buyable: list[AssetInput],
+    deficit: dict[str, float],
+    class_deficit: dict[str, float],
+    cash: float,
 ) -> tuple[AssetInput, float] | None:
     best: tuple[AssetInput, float] | None = None
     best_score = 0.0
     for asset in buyable:
-        gap = deficit[asset.ticker]
+        rem_class = class_deficit.get(asset.class_name, 0.0)
+        gap = min(deficit[asset.ticker], rem_class)
         if gap <= 0:
             continue
         if asset.divisible:
             spend = min(gap, cash)
-        elif asset.price <= cash:
+        elif asset.price <= cash and asset.price <= rem_class + 1e-9:
             spend = asset.price
         else:
+            continue
+        if round(spend, 2) <= 0.0:
             continue
         score = spend * (2 * gap - spend)
         if score > best_score:
@@ -222,17 +271,28 @@ def _best_purchase(
     return best
 
 
-def plan_contribution(amount: float, classes: list[ClassInput], assets: list[AssetInput]) -> Plan:
+def plan_contribution(
+    amount: float,
+    classes: list[ClassInput],
+    assets: list[AssetInput],
+) -> Plan:
     """Calcula como distribuir um aporte entre os ativos.
 
     Args:
-        amount: Valor do aporte em reais.
+        amount: Valor do aporte em reais (não negativo e finito).
         classes: Metas por classe.
         assets: Estado atual de cada ativo.
 
     Returns:
         Plano com compras, justificativas e ativos excluídos.
+
+    Raises:
+        ValueError: Se ``amount`` for negativo ou não finito.
     """
+    if not math.isfinite(amount) or amount < 0:
+        msg = "O valor do aporte deve ser um número finito não negativo."
+        raise ValueError(msg)
+
     reports = _class_reports(classes, assets, amount)
     eligible = {name for name, r in reports.items() if r.eligible}
 
@@ -242,24 +302,54 @@ def plan_contribution(amount: float, classes: list[ClassInput], assets: list[Ass
         reason = _exclusion_reason(asset)
         if reason:
             excluded.append(Excluded(asset.ticker, reason))
+        elif asset.class_name not in reports:
+            excluded.append(Excluded(asset.ticker, "Classe sem meta cadastrada"))
         else:
             candidates.append(asset)
 
     weight_sum: dict[str, float] = defaultdict(float)
+    cls_total: dict[str, float] = defaultdict(float)
+    cls_cand: dict[str, float] = defaultdict(float)
+    for asset in assets:
+        cls_total[asset.class_name] += asset.value
     for asset in candidates:
         weight_sum[asset.class_name] += asset.weight
+        cls_cand[asset.class_name] += asset.value
 
-    target_by_ticker = {
-        a.ticker: reports[a.class_name].target_value_after * a.weight / weight_sum[a.class_name]
-        for a in candidates
-    }
+    by_class: dict[str, list[AssetInput]] = defaultdict(list)
+    for asset in candidates:
+        by_class[asset.class_name].append(asset)
+
     value_by_ticker = {a.ticker: a.value for a in assets}
-    deficit = {a.ticker: target_by_ticker[a.ticker] - a.value for a in candidates}
+    deficit: dict[str, float] = {}
+    target_by_ticker: dict[str, float] = {}
+    for class_name, class_cands in by_class.items():
+        excluded_val = cls_total[class_name] - cls_cand[class_name]
+        avail_target = max(0.0, reports[class_name].target_value_after - excluded_val)
+        class_cap = max(0.0, reports[class_name].deficit_after)
+        raw_defs: dict[str, float] = {}
+        for asset in class_cands:
+            raw_target = (
+                avail_target * asset.weight / weight_sum[class_name]
+                if weight_sum[class_name] > 0
+                else 0.0
+            )
+            raw_defs[asset.ticker] = max(0.0, raw_target - asset.value)
+        pos_sum = sum(raw_defs.values())
+        scale = (class_cap / pos_sum) if pos_sum > class_cap and pos_sum > 0 else 1.0
+        for asset in class_cands:
+            capped_def = raw_defs[asset.ticker] * scale if class_cap > 0 else 0.0
+            deficit[asset.ticker] = capped_def
+            target_by_ticker[asset.ticker] = asset.value + capped_def
 
+    class_deficit = {name: max(0.0, r.deficit_after) for name, r in reports.items()}
     buyable = [a for a in candidates if a.class_name in eligible]
     buys: dict[str, Buy] = {}
     cash = amount
-    while cash > 0.009 and (choice := _best_purchase(buyable, deficit, cash)):
+    while cash > 0.009:
+        choice = _best_purchase(buyable, deficit, class_deficit, cash)
+        if choice is None:
+            break
         asset, spend = choice
         buy = buys.setdefault(
             asset.ticker,
@@ -275,13 +365,16 @@ def plan_contribution(amount: float, classes: list[ClassInput], assets: list[Ass
         )
         buy.units += spend if asset.divisible else 1
         buy.amount += spend
-        deficit[asset.ticker] -= spend
+        deficit[asset.ticker] = max(0.0, deficit[asset.ticker] - spend)
+        rem_cls = class_deficit[asset.class_name] - spend
+        class_deficit[asset.class_name] = max(0.0, rem_cls)
         cash -= spend
 
     for asset in candidates:
         if asset.class_name not in eligible and asset.ticker not in buys:
             state = reports[asset.class_name].reason.split("-> ")[-1]
-            excluded.append(Excluded(asset.ticker, f"Classe {asset.class_name}: {state}"))
+            reason = f"Classe {asset.class_name}: {state}"
+            excluded.append(Excluded(asset.ticker, reason))
 
     for buy in buys.values():
         report = reports[buy.class_name]
@@ -292,10 +385,13 @@ def plan_contribution(amount: float, classes: list[ClassInput], assets: list[Ass
             f"ainda faltam {remaining} para a meta do ativo",
         ]
 
-    leftover = round(cash, 2)
-    reserve = next((a for a in assets if a.divisible and not a.frozen), None)
-    if leftover > 0 and reserve:
+    spent_rounded = sum(round(b.amount, 2) for b in buys.values())
+    leftover = round(max(0.0, amount - spent_rounded), 2)
+    reserve = next((a for a in candidates if a.divisible), None)
+    if leftover > 0 and reserve is not None:
         is_only_leftover = reserve.ticker not in buys
+        default_val = value_by_ticker[reserve.ticker]
+        reserve_target = target_by_ticker.get(reserve.ticker, default_val)
         buy = buys.setdefault(
             reserve.ticker,
             Buy(
@@ -305,13 +401,14 @@ def plan_contribution(amount: float, classes: list[ClassInput], assets: list[Ass
                 price=0,
                 amount=0.0,
                 value_before=value_by_ticker[reserve.ticker],
-                target_value=target_by_ticker.get(reserve.ticker, value_by_ticker[reserve.ticker]),
+                target_value=reserve_target,
                 is_leftover=is_only_leftover,
             ),
         )
         buy.units += leftover
         buy.amount += leftover
-        buy.reasons.append(f"sobra de {format_brl(leftover)} (não dá para comprar mais cotas)")
+        prefix = f"sobra de {format_brl(leftover)}"
+        buy.reasons.append(f"{prefix} (não dá para comprar mais cotas)")
         excluded = [e for e in excluded if e.ticker != reserve.ticker]
         leftover = 0.0
 

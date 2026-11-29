@@ -1,6 +1,7 @@
-"""Coleta paralela de indicadores fundamentalistas e histórico de proventos via yfinance."""
+"""Coleta paralela de indicadores fundamentalistas e proventos via yfinance."""
 
 import logging
+import math
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -15,6 +16,16 @@ logger = logging.getLogger(__name__)
 
 MAX_WORKERS = 3
 BATCH_TIMEOUT_SECONDS = 90
+_SNAPSHOT_ERRORS = (
+    OSError,
+    TimeoutError,
+    FuturesTimeoutError,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
 
 
 @dataclass
@@ -43,38 +54,82 @@ def _to_float(value: object) -> float | None:
         num = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
-    return num if num == num else None  # descarta NaN
+    return num if math.isfinite(num) else None
 
 
-def _dividend_metrics(dividends: object) -> tuple[float | None, float | None]:
-    """Calcula proventos dos últimos 12 meses e média anual (até 5 anos)."""
+def _to_utc_datetime(ts: object) -> datetime | None:
+    to_py = getattr(ts, "to_pydatetime", None)
+    if callable(to_py):
+        candidate = to_py()
+        if not isinstance(candidate, datetime):
+            return None
+        dt = candidate
+    elif isinstance(ts, datetime):
+        dt = ts
+    else:
+        year = getattr(ts, "year", None)
+        month = getattr(ts, "month", None)
+        day = getattr(ts, "day", None)
+        if not (
+            isinstance(year, int) and isinstance(month, int) and isinstance(day, int)
+        ):
+            return None
+        dt = datetime(year, month, day, tzinfo=UTC)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt
+
+
+def _dividend_metrics(
+    dividends: object, now: datetime | None = None
+) -> tuple[float | None, float | None]:
+    """Calcula proventos dos últimos 12 meses e média anual (anos fechados)."""
     if dividends is None or getattr(dividends, "empty", True):
         return None, None
-    now = datetime.now(UTC)
-    cutoff_12m = now - timedelta(days=365)
-    cutoff_5y = now - timedelta(days=365 * 5)
+    ref_now = now if now is not None else datetime.now(UTC)
+    if ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=UTC)
+    cutoff_12m = ref_now - timedelta(days=365)
 
     total_12m = 0.0
-    by_year: dict[int, float] = {}
+    yearly_totals: dict[int, float] = {}
     for ts, amount in dividends.items():  # type: ignore[attr-defined]
-        dt = ts.to_pydatetime()
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
+        dt = _to_utc_datetime(ts)
+        if dt is None:
+            continue
         val = _to_float(amount)
         if val is None or val <= 0:
             continue
         if dt >= cutoff_12m:
             total_12m += val
-        if dt >= cutoff_5y:
-            by_year[dt.year] = by_year.get(dt.year, 0.0) + val
+        yearly_totals[dt.year] = yearly_totals.get(dt.year, 0.0) + val
 
     div_12m = round(total_12m, 4) if total_12m > 0 else None
-    div_avg_5y = round(sum(by_year.values()) / len(by_year), 4) if by_year else None
+
+    window_end = ref_now.year - 1
+    window_start = ref_now.year - 5
+    past_years = [y for y, v in yearly_totals.items() if v > 0 and y <= window_end]
+    div_avg_5y: float | None = None
+    if past_years:
+        effective_start = max(window_start, min(past_years))
+        span = window_end - effective_start + 1
+        year_range = range(effective_start, window_end + 1)
+        total_5y = sum(yearly_totals.get(y, 0.0) for y in year_range)
+        if span > 0 and total_5y > 0:
+            div_avg_5y = round(total_5y / span, 4)
+
     return div_12m, div_avg_5y
 
 
 def fetch_ticker_snapshot(ticker: str) -> TickerSnapshot:
-    """Busca preço, indicadores e dividendos de um único ticker na B3."""
+    """Busca preço, indicadores e dividendos de um único ticker na B3.
+
+    Args:
+        ticker: Código do ativo na B3 (sem sufixo ``.SA``).
+
+    Returns:
+        Snapshot com preço, indicadores fundamentalistas e proventos.
+    """
     import yfinance as yf
 
     ticker_obj = yf.Ticker(f"{ticker}.SA")
@@ -134,8 +189,8 @@ def fetch_many_snapshots(
             ticker = futures[future]
             try:
                 results[ticker] = future.result(timeout=1)
-            except Exception:
-                logger.warning("Falha ao coletar fundamentos de %s", ticker)
+            except _SNAPSHOT_ERRORS as exc:
+                logger.warning("Falha ao coletar fundamentos de %s: %s", ticker, exc)
                 failed.append(ticker)
             done += 1
             if on_progress is not None:
@@ -146,7 +201,9 @@ def fetch_many_snapshots(
                 failed.append(ticker)
                 done += 1
         logger.warning(
-            "Timeout após %ds; %d tickers não responderam.", BATCH_TIMEOUT_SECONDS, len(failed)
+            "Timeout após %ds; %d tickers não responderam.",
+            BATCH_TIMEOUT_SECONDS,
+            len(failed),
         )
         if on_progress is not None:
             on_progress(total, total)
@@ -173,7 +230,8 @@ def update_fundamentals(
     if not assets:
         return 0, []
 
-    snapshots, failed = fetch_many_snapshots([a.ticker for a in assets], on_progress=on_progress)
+    tickers = [a.ticker for a in assets]
+    snapshots, failed = fetch_many_snapshots(tickers, on_progress=on_progress)
     now = datetime.now(UTC)
     updated = 0
 

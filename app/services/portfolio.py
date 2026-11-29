@@ -1,14 +1,18 @@
 """Consultas e agregações da carteira usadas pelas telas."""
 
-from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlmodel import Session, col, select
 
 from app.database.models import Asset, AssetClass, AssetFundamentals, AssetStatus
 from app.services.rebalance import AssetInput, ClassInput, Plan, band_bounds
-from app.services.valuation import ValuationInput, ValuationResult, evaluate_asset
+from app.services.valuation import (
+    ValuationInput,
+    ValuationResult,
+    classify_asset_class,
+    evaluate_asset,
+)
 
 
 @dataclass
@@ -66,8 +70,16 @@ class ValuationSummary:
 
 
 def load(session: Session) -> tuple[list[AssetClass], list[Asset]]:
-    """Carrega classes (ordenadas) e ativos."""
-    classes = list(session.exec(select(AssetClass).order_by(col(AssetClass.sort_order))).all())
+    """Carrega classes (ordenadas) e ativos.
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        Tupla com a lista ordenada de classes e a lista de ativos.
+    """
+    stmt = select(AssetClass).order_by(col(AssetClass.sort_order))
+    classes = list(session.exec(stmt).all())
     return classes, list(session.exec(select(Asset)).all())
 
 
@@ -109,20 +121,28 @@ def _class_state(pct: float, low: float, high: float) -> str:
 
 def _group(asset_class: AssetClass, assets: list[Asset], total: float) -> ClassGroup:
     items = sorted(
-        (a for a in assets if a.asset_class_id == asset_class.id), key=lambda a: -a.value
+        (a for a in assets if a.asset_class_id == asset_class.id),
+        key=lambda a: -a.value,
     )
     value = sum(a.value for a in items)
     pct = value / total * 100 if total else 0.0
     diff = pct - asset_class.target_pct
-    low, high = band_bounds(asset_class.target_pct, asset_class.band_pp, asset_class.band_mode)
-    active_weight = sum(a.weight for a in items if a.status == AssetStatus.ATIVO and a.weight > 0)
+    low, high = band_bounds(
+        asset_class.target_pct,
+        asset_class.band_pp,
+        asset_class.band_mode,
+    )
+    active_weight = 0.0
+    for item in items:
+        if item.status == AssetStatus.ATIVO and item.weight > 0:
+            active_weight += item.weight
     rows = [
         PositionRow(
             asset=a,
             pct=a.value / total * 100 if total else 0.0,
             ideal=(
                 asset_class.target_pct * a.weight / active_weight
-                if active_weight and a.status == AssetStatus.ATIVO
+                if active_weight and a.status == AssetStatus.ATIVO and a.weight > 0
                 else 0.0
             ),
         )
@@ -141,26 +161,42 @@ def _group(asset_class: AssetClass, assets: list[Asset], total: float) -> ClassG
 
 
 def summary(session: Session) -> Summary:
-    """Monta a visão consolidada: totais, classes vs metas, aderência e segmentos."""
+    """Monta a visão consolidada: totais, classes vs metas, aderência e segmentos.
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        Resumo consolidado da carteira.
+    """
     classes, assets = load(session)
     total = sum(a.value for a in assets)
     groups = [_group(c, assets, total) for c in classes]
 
-    by_segment: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    by_segment: dict[str, dict[str, float]] = {}
     for a in assets:
         class_name = a.asset_class.name if a.asset_class else "?"
-        by_segment[class_name][a.segment or "Sem segmento"] += a.value
-    segments = {
-        name: sorted(
-            ((seg, val, val / sum(values.values()) * 100) for seg, val in values.items()),
+        seg_name = a.segment or "Sem segmento"
+        seg_map = by_segment.setdefault(class_name, {})
+        seg_map[seg_name] = seg_map.get(seg_name, 0.0) + a.value
+    segments: dict[str, list[tuple[str, float, float]]] = {}
+    for name, values in by_segment.items():
+        class_total = sum(values.values())
+        segments[name] = sorted(
+            (
+                (
+                    seg,
+                    val,
+                    (val / class_total * 100.0) if class_total > 0 else 0.0,
+                )
+                for seg, val in values.items()
+            ),
             key=lambda item: -item[1],
         )
-        for name, values in by_segment.items()
-    }
     variable = [a for a in assets if not a.divisible]
     total_abs_dev = sum(abs(g.pct - g.asset_class.target_pct) for g in groups)
     adherence = max(0.0, 100.0 - total_abs_dev / 2.0) if total else 0.0
-    timestamps = [a.price_updated_at for a in assets if a.price_updated_at is not None]
+    timestamps = [dt for a in assets if (dt := a.price_updated_at) is not None]
     return Summary(
         total=total,
         groups=groups,
@@ -175,7 +211,14 @@ def summary(session: Session) -> Summary:
 
 
 def valuation_report(session: Session) -> ValuationSummary:
-    """Calcula valuation multi-método e proventos projetados para toda a carteira."""
+    """Calcula valuation multi-método e proventos projetados para toda a carteira.
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        Resumo com ativos classificados, renda estimada e oportunidades.
+    """
     classes, assets = load(session)
     names = {c.id: c.name for c in classes}
     funds = _load_fundamentals_map(session)
@@ -196,23 +239,30 @@ def valuation_report(session: Session) -> ValuationSummary:
         total_annual += res.est_annual_income
         rv_value += asset.value
         rv_cost += asset.cost
-        lower = cname.lower()
-        if lower.startswith("aç") or lower.startswith("ac"):
+        kind = classify_asset_class(cname)
+        if kind == "stock":
             stocks.append(res)
-        elif lower.startswith("fii"):
+        elif kind == "fii":
             fiis.append(res)
         else:
             others.append(res)
 
     def _sort_key(item: ValuationResult) -> float:
-        return -(item.margin_of_safety_pct if item.margin_of_safety_pct is not None else -9999.0)
+        margin = item.margin_of_safety_pct
+        return -(margin if margin is not None else -9999.0)
 
     stocks.sort(key=_sort_key)
     fiis.sort(key=_sort_key)
     all_eval = stocks + fiis + others
     evaluated = [r for r in all_eval if r.effective_ceiling is not None]
-    opportunities = [r for r in evaluated if (r.margin_of_safety_pct or -1) >= 0]
+    opportunities: list[ValuationResult] = []
+    for res_item in evaluated:
+        margin = res_item.margin_of_safety_pct
+        if margin is not None and margin >= 0:
+            opportunities.append(res_item)
     timestamps = [f.updated_at for f in funds.values() if f.updated_at is not None]
+    weighted_dy = round(total_annual / rv_value * 100.0, 2) if rv_value > 0 else 0.0
+    weighted_yoc = round(total_annual / rv_cost * 100.0, 2) if rv_cost > 0 else 0.0
 
     return ValuationSummary(
         stocks=stocks,
@@ -220,8 +270,8 @@ def valuation_report(session: Session) -> ValuationSummary:
         others=others,
         est_monthly_income=round(total_annual / 12.0, 2),
         est_annual_income=round(total_annual, 2),
-        weighted_dy_pct=round(total_annual / rv_value * 100.0, 2) if rv_value > 0 else 0.0,
-        weighted_yoc_pct=round(total_annual / rv_cost * 100.0, 2) if rv_cost > 0 else 0.0,
+        weighted_dy_pct=weighted_dy,
+        weighted_yoc_pct=weighted_yoc,
         opportunity_count=len(opportunities),
         evaluated_count=len(evaluated),
         last_updated_at=max(timestamps) if timestamps else None,
@@ -233,6 +283,12 @@ def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInpu
 
     Quando o ativo não tem preço teto manual, utiliza o preço teto consenso
     calculado pelos fundamentos (se disponível).
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        Tupla com as metas por classe e os ativos formatados para o motor.
     """
     classes, assets = load(session)
     names = {c.id: c.name for c in classes}
@@ -289,9 +345,11 @@ def apply_contribution_plan(session: Session, plan: Plan) -> int:
             new_qty = asset.quantity + units
             total_cost = asset.quantity * asset.avg_price + units * buy.price
             asset.quantity = new_qty
-            asset.avg_price = round(total_cost / new_qty, 4) if new_qty > 0 else buy.price
+            avg = round(total_cost / new_qty, 4) if new_qty > 0 else buy.price
+            asset.avg_price = avg
             if buy.price > 0:
                 asset.current_price = buy.price
+                asset.price_updated_at = datetime.now(UTC)
         session.add(asset)
         updated += 1
     if updated:

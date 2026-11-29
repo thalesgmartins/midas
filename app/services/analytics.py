@@ -7,6 +7,7 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
+import polars as pl
 from sqlmodel import Session, delete, select
 
 from app.database.models import Asset, PricePoint
@@ -15,8 +16,24 @@ logger = logging.getLogger(__name__)
 
 TRADING_DAYS_YEAR = 252
 BENCHMARK_TICKER = "^BVSP"
-MAX_ABS_DAILY_RETURN = 0.45  # descarta ticks corrompidos do Yahoo (ex: -99% / +75000% em FIIs)
-DEFAULT_MILESTONES: tuple[float, ...] = (5_000, 10_000, 25_000, 50_000, 100_000, 250_000)
+# Descarta ticks corrompidos do Yahoo (ex.: -99% / +75000% em FIIs)
+MAX_ABS_DAILY_RETURN = 0.45
+DEFAULT_MILESTONES: tuple[float, ...] = (
+    5_000,
+    10_000,
+    25_000,
+    50_000,
+    100_000,
+    250_000,
+)
+_DOWNLOAD_ERRORS = (
+    OSError,
+    TimeoutError,
+    ValueError,
+    RuntimeError,
+    KeyError,
+    TypeError,
+)
 
 
 @dataclass
@@ -86,9 +103,67 @@ class RiskReport:
     low_corr_pairs: list[CorrelationPair] = field(default_factory=list)
     scenarios: list[ScenarioHorizon] = field(default_factory=list)
     goals: list[GoalProjection] = field(default_factory=list)
+    excluded_tickers: list[str] = field(default_factory=list)
 
 
-def update_price_history(session: Session, period: str = "2y") -> tuple[int, list[str]]:
+def _parse_ref_date(idx: object) -> date:
+    if idx is None or (isinstance(idx, float) and math.isnan(idx)):
+        raise ValueError("data inválida")
+    na_check = pd.isna(idx)
+    if isinstance(na_check, (bool, np.bool_)) and bool(na_check):
+        raise ValueError("data inválida")
+    if type(idx) is date:
+        return idx
+    date_fn = getattr(idx, "date", None)
+    if callable(date_fn):
+        ref = date_fn()
+        na_ref = pd.isna(ref)
+        if isinstance(na_ref, (bool, np.bool_)) and bool(na_ref):
+            raise ValueError("data inválida")
+        if not isinstance(ref, date):
+            raise ValueError("data inválida")
+        return ref
+    return date.fromisoformat(str(idx)[:10])
+
+
+def _extract_close_series(
+    data: pd.DataFrame,
+    sym: str,
+    symbol_count: int,
+) -> pd.Series:
+    if isinstance(data.columns, pd.MultiIndex):
+        col_data: pd.Series | pd.DataFrame | None = None
+        if ("Close", sym) in data.columns:
+            col_data = data[("Close", sym)]
+        elif (sym, "Close") in data.columns:
+            col_data = data[(sym, "Close")]
+        if col_data is None:
+            return pd.Series(dtype=float)
+        if isinstance(col_data, pd.DataFrame):
+            return col_data.iloc[:, 0].dropna()
+        return col_data.dropna()
+
+    if "Close" not in data.columns:
+        return pd.Series(dtype=float)
+
+    closes = data["Close"]
+    if isinstance(closes, pd.DataFrame):
+        if sym not in closes.columns:
+            return pd.Series(dtype=float)
+        selected = closes[sym]
+        if isinstance(selected, pd.DataFrame):
+            return selected.iloc[:, 0].dropna()
+        return selected.dropna()
+
+    if isinstance(closes, pd.Series) and (symbol_count == 1 or closes.name == sym):
+        return closes.dropna()
+    return pd.Series(dtype=float)
+
+
+def update_price_history(
+    session: Session,
+    period: str = "2y",
+) -> tuple[int, list[str]]:
     """Baixa fechamentos diários (2 anos) dos ativos da carteira + IBOV em lote.
 
     Args:
@@ -108,30 +183,54 @@ def update_price_history(session: Session, period: str = "2y") -> tuple[int, lis
     symbol_map[BENCHMARK_TICKER] = BENCHMARK_TICKER
     symbols = list(symbol_map)
 
-    data = yf.download(symbols, period=period, progress=False, auto_adjust=True, threads=True)
-    if data.empty or "Close" not in data:
+    try:
+        data = yf.download(
+            symbols,
+            period=period,
+            progress=False,
+            auto_adjust=True,
+            threads=True,
+        )
+    except _DOWNLOAD_ERRORS as exc:
+        logger.warning("Falha ao baixar histórico de preços: %s", exc)
         return 0, [a.ticker for a in assets]
-    closes = data["Close"]
+
+    if data is None or getattr(data, "empty", True):
+        return 0, [a.ticker for a in assets]
 
     updated = 0
     failed: list[str] = []
+    symbol_count = len(symbols)
 
     for sym, ticker in symbol_map.items():
         try:
-            series = closes[sym].dropna() if isinstance(closes, pd.DataFrame) else closes.dropna()
+            series = _extract_close_series(data, sym, symbol_count)
             if series.empty:
                 raise ValueError("série vazia")
+            points_by_date: dict[date, float] = {}
+            for idx, val in series.items():
+                try:
+                    ref = _parse_ref_date(idx)
+                except (ValueError, TypeError):
+                    continue
+                close_val = float(val)
+                if math.isfinite(close_val) and close_val > 0:
+                    points_by_date[ref] = round(close_val, 4)
+            if not points_by_date:
+                raise ValueError("sem pontos positivos válidos")
         except (KeyError, ValueError, TypeError):
             if ticker != BENCHMARK_TICKER:
                 failed.append(ticker)
             continue
 
-        session.exec(delete(PricePoint).where(PricePoint.ticker == ticker))  # type: ignore[arg-type]
-        for idx, val in series.items():
-            ref = idx.date() if hasattr(idx, "date") else date.fromisoformat(str(idx)[:10])
-            close_val = float(val)
-            if math.isfinite(close_val) and close_val > 0:
-                session.add(PricePoint(ticker=ticker, ref_date=ref, close=round(close_val, 4)))
+        session.exec(
+            delete(PricePoint).where(
+                PricePoint.ticker == ticker  # type: ignore[arg-type]
+            )
+        )
+        for ref_date, close_val in points_by_date.items():
+            pt = PricePoint(ticker=ticker, ref_date=ref_date, close=close_val)
+            session.add(pt)
         if ticker != BENCHMARK_TICKER:
             updated += 1
 
@@ -157,14 +256,34 @@ def project_goals(
 
     Returns:
         Lista de projeções ordenadas por marco.
+
+    Raises:
+        ValueError: Se qualquer parâmetro for negativo, não finito ou marco inválido.
     """
-    monthly_rate = (1.0 + max(annual_rate_pct, 0.0) / 100.0) ** (1.0 / 12.0) - 1.0
-    pmt = max(monthly_contribution, 0.0)
-    pv = max(current_value, 0.0)
+    if not (
+        math.isfinite(current_value)
+        and math.isfinite(monthly_contribution)
+        and math.isfinite(annual_rate_pct)
+    ):
+        raise ValueError("Os parâmetros da projeção devem ser números finitos.")
+    if current_value < 0:
+        raise ValueError("O patrimônio atual não pode ser negativo.")
+    if monthly_contribution < 0:
+        raise ValueError("O aporte mensal não pode ser negativo.")
+    if annual_rate_pct < 0:
+        raise ValueError("A taxa de retorno anual não pode ser negativa.")
+    for target in milestones:
+        if not math.isfinite(target) or target <= 0:
+            msg = "Os marcos de patrimônio devem ser positivos e finitos."
+            raise ValueError(msg)
+
+    monthly_rate = (1.0 + annual_rate_pct / 100.0) ** (1.0 / 12.0) - 1.0
+    pmt = monthly_contribution
+    pv = current_value
 
     projections: list[GoalProjection] = []
     for target in milestones:
-        progress = min(100.0, (pv / target * 100.0) if target > 0 else 100.0)
+        progress = min(100.0, pv / target * 100.0)
         if pv >= target:
             projections.append(GoalProjection(target, 100.0, 0, 0.0, True))
             continue
@@ -199,10 +318,26 @@ def _max_drawdown(returns: pd.Series) -> float:
     return round(float(drawdown.min()) * 100.0, 1)
 
 
+def _compute_beta(
+    asset_ret: pd.Series,
+    bench_ret: pd.Series | None,
+) -> float | None:
+    if bench_ret is None:
+        return None
+    aligned = pd.concat([asset_ret, bench_ret], axis=1, join="inner").dropna()
+    if len(aligned) < 20:
+        return None
+    b_var = float(aligned.iloc[:, 1].var())
+    cov = float(aligned.iloc[:, 0].cov(aligned.iloc[:, 1]))
+    if not (math.isfinite(b_var) and b_var > 0 and math.isfinite(cov)):
+        return None
+    return round(cov / b_var, 2)
+
+
 def _bootstrap_scenarios(
     port_returns: np.ndarray, total_value: float, simulations: int = 1000
 ) -> list[ScenarioHorizon]:
-    """Gera cones de cenários (P10, P50, P90) por reamostragem histórica determinística."""
+    """Gera cones de cenários (P10, P50, P90) por reamostragem determinística."""
     if len(port_returns) < 20 or total_value <= 0:
         return []
     rng = np.random.default_rng(seed=42)
@@ -232,70 +367,159 @@ def build_risk_report(
     monthly_contribution: float = 400.0,
     annual_rate_pct: float = 10.0,
 ) -> RiskReport:
-    """Computa volatilidade, drawdown, correlação, VaR, cenários e metas da carteira."""
+    """Computa volatilidade, drawdown, correlação, cenários e metas da carteira.
+
+    Args:
+        session: Sessão do banco de dados.
+        monthly_contribution: Aporte mensal para projeção de metas.
+        annual_rate_pct: Taxa de retorno anual esperada (em %).
+
+    Returns:
+        Relatório estatístico consolidado da carteira.
+
+    Raises:
+        ValueError: Se os parâmetros de projeção forem negativos ou inválidos.
+    """
     assets = list(session.exec(select(Asset)).all())
     total_value = sum(a.value for a in assets)
     goals = project_goals(total_value, monthly_contribution, annual_rate_pct)
 
     variable = [a for a in assets if not a.divisible and a.value > 0]
     if not variable:
-        return RiskReport(has_history=False, total_value=total_value, days_analyzed=0, goals=goals)
+        return RiskReport(
+            has_history=False,
+            total_value=total_value,
+            days_analyzed=0,
+            goals=goals,
+        )
 
     tickers = [a.ticker for a in variable]
     points = list(
         session.exec(
             select(PricePoint).where(
-                PricePoint.ticker.in_(tickers + [BENCHMARK_TICKER])  # type: ignore[attr-defined]
+                PricePoint.ticker.in_(  # type: ignore[attr-defined]
+                    tickers + [BENCHMARK_TICKER]
+                )
             )
         ).all()
     )
     if not points:
-        return RiskReport(has_history=False, total_value=total_value, days_analyzed=0, goals=goals)
+        return RiskReport(
+            has_history=False,
+            total_value=total_value,
+            days_analyzed=0,
+            goals=goals,
+            excluded_tickers=[a.ticker for a in variable],
+        )
 
-    df = pd.DataFrame(
-        [(p.ref_date, p.ticker, p.close) for p in points], columns=["date", "ticker", "close"]
+    pl_df = (
+        pl.DataFrame(
+            {
+                "date": [p.ref_date for p in points],
+                "ticker": [p.ticker for p in points],
+                "close": [float(p.close) for p in points],
+            }
+        )
+        .sort(["ticker", "date"])
+        .unique(subset=["ticker", "date"], keep="last", maintain_order=True)
+        .with_columns(
+            pl.col("close").pct_change().over("ticker").alias("ret"),
+        )
+        .with_columns(
+            pl.when(pl.col("ret").abs() <= MAX_ABS_DAILY_RETURN)
+            .then(pl.col("ret"))
+            .otherwise(None)
+            .alias("ret"),
+        )
     )
-    prices = df.pivot_table(index="date", columns="ticker", values="close").sort_index().ffill()
-    returns = prices.pct_change().dropna(how="all")
-    # Descarta glitches do Yahoo Finance (splits mal ajustados ou cotação dividida por 100)
-    returns = returns.where(returns.abs() <= MAX_ABS_DAILY_RETURN)
+    pivoted = pl_df.pivot(on="ticker", index="date", values="ret").sort("date")
+    returns = (
+        pd.DataFrame(pivoted.to_dict(as_series=False))
+        .set_index("date")
+        .dropna(how="all")
+    )
 
-    available = [
-        a for a in variable if a.ticker in returns.columns and returns[a.ticker].count() >= 20
-    ]
+    available: list[Asset] = []
+    for asset in variable:
+        if asset.ticker not in returns.columns:
+            continue
+        if int(returns[asset.ticker].count()) >= 20:
+            available.append(asset)
+    excluded_tickers = [a.ticker for a in variable if a not in available]
     if not available:
-        return RiskReport(has_history=False, total_value=total_value, days_analyzed=0, goals=goals)
+        return RiskReport(
+            has_history=False,
+            total_value=total_value,
+            days_analyzed=0,
+            goals=goals,
+            excluded_tickers=excluded_tickers,
+        )
 
-    bench = returns[BENCHMARK_TICKER] if BENCHMARK_TICKER in returns.columns else None
-    bench_var = float(bench.var()) if bench is not None and bench.count() >= 20 else 0.0
-
-    # Pesos sobre o patrimônio total (renda fixa contribui com retorno ~0,04%/dia e vol ~0)
     avail_tickers = [a.ticker for a in available]
-    weights = {a.ticker: a.value / total_value for a in available}
-    rf_weight = max(0.0, 1.0 - sum(weights.values()))
+    asset_returns = returns[avail_tickers].dropna(how="any")
+    while len(asset_returns) < 20 and len(available) > 1:
+        shortest = min(
+            available,
+            key=lambda a: (int(returns[a.ticker].count()), -a.value),
+        )
+        available.remove(shortest)
+        excluded_tickers.append(shortest.ticker)
+        avail_tickers = [a.ticker for a in available]
+        asset_returns = returns[avail_tickers].dropna(how="any")
+
+    if len(asset_returns) < 20:
+        for asset in available:
+            if asset.ticker not in excluded_tickers:
+                excluded_tickers.append(asset.ticker)
+        return RiskReport(
+            has_history=False,
+            total_value=total_value,
+            days_analyzed=0,
+            goals=goals,
+            excluded_tickers=excluded_tickers,
+        )
+
+    avail_value = sum(a.value for a in available)
+    rf_value = sum(a.value for a in assets if a.divisible and a.value > 0)
+    analyzed_value = avail_value + rf_value
+    if analyzed_value <= 0:
+        return RiskReport(
+            has_history=False,
+            total_value=total_value,
+            days_analyzed=0,
+            goals=goals,
+            excluded_tickers=excluded_tickers,
+        )
+
+    weights = {a.ticker: a.value / analyzed_value for a in available}
+    rf_weight = rf_value / analyzed_value
     rf_daily = (1.105 ** (1.0 / TRADING_DAYS_YEAR)) - 1.0
 
-    asset_returns = returns[avail_tickers].fillna(0.0)
-    port_daily = sum(asset_returns[t] * w for t, w in weights.items()) + rf_weight * rf_daily
-    port_daily = pd.Series(port_daily, index=asset_returns.index).dropna()
+    rv_daily = sum(asset_returns[t] * w for t, w in weights.items())
+    port_daily = pd.Series(
+        rv_daily + rf_weight * rf_daily,
+        index=asset_returns.index,
+    ).dropna()
+
+    bench: pd.Series | None = None
+    if BENCHMARK_TICKER in returns.columns:
+        bench = returns[BENCHMARK_TICKER].dropna()
 
     asset_risks: list[AssetRisk] = []
     weighted_vol_sum = 0.0
     for asset in sorted(available, key=lambda a: -a.value):
-        s = returns[asset.ticker].dropna()
-        vol = float(s.std()) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
-        weighted_vol_sum += weights[asset.ticker] * vol
-        dd = _max_drawdown(s)
-        tail_12m = s.tail(TRADING_DAYS_YEAR)
-        ret_12m = (
-            round((float((1.0 + tail_12m).prod()) - 1.0) * 100.0, 1) if len(tail_12m) >= 2 else None
-        )
-        beta: float | None = None
-        if bench is not None and bench_var > 0:
-            aligned = pd.concat([s, bench], axis=1, join="inner").dropna()
-            if len(aligned) >= 20:
-                cov = float(aligned.iloc[:, 0].cov(aligned.iloc[:, 1]))
-                beta = round(cov / float(aligned.iloc[:, 1].var()), 2)
+        aligned_s = asset_returns[asset.ticker]
+        aligned_vol = float(aligned_s.std()) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
+        weighted_vol_sum += weights[asset.ticker] * aligned_vol
+
+        full_s = returns[asset.ticker].dropna()
+        vol = float(full_s.std()) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
+        dd = _max_drawdown(full_s)
+        tail_12m = full_s.tail(TRADING_DAYS_YEAR)
+        ret_12m: float | None = None
+        if len(tail_12m) >= 2:
+            ret_12m = round((float((1.0 + tail_12m).prod()) - 1.0) * 100.0, 1)
+        beta = _compute_beta(full_s, bench)
         asset_risks.append(
             AssetRisk(
                 ticker=asset.ticker,
@@ -307,32 +531,26 @@ def build_risk_report(
             )
         )
 
-    port_vol = round(float(port_daily.std()) * math.sqrt(TRADING_DAYS_YEAR) * 100.0, 1)
+    port_std = float(port_daily.std()) * math.sqrt(TRADING_DAYS_YEAR)
+    port_vol = round(port_std * 100.0, 1)
     weighted_avg_vol = round(weighted_vol_sum, 1)
     div_benefit = round(max(0.0, weighted_avg_vol - port_vol), 1)
     port_dd = _max_drawdown(port_daily)
-
-    port_beta: float | None = None
-    if bench is not None and bench_var > 0:
-        aligned_p = pd.concat([port_daily, bench], axis=1, join="inner").dropna()
-        if len(aligned_p) >= 20:
-            port_beta = round(
-                float(aligned_p.iloc[:, 0].cov(aligned_p.iloc[:, 1]))
-                / float(aligned_p.iloc[:, 1].var()),
-                2,
-            )
+    port_beta = _compute_beta(port_daily, bench)
 
     # VaR 95% para 30 dias (21 pregões) via bootstrap
-    scenarios = _bootstrap_scenarios(port_daily.to_numpy(dtype=float), total_value)
+    port_arr = port_daily.to_numpy(dtype=float)
+    scenarios = _bootstrap_scenarios(port_arr, total_value)
     rng = np.random.default_rng(seed=99)
-    sim_30d = np.prod(1.0 + rng.choice(port_daily.to_numpy(dtype=float), size=(1000, 21)), axis=1)
+    sim_30d = np.prod(1.0 + rng.choice(port_arr, size=(1000, 21)), axis=1)
     var_pct = round(min(0.0, (float(np.percentile(sim_30d, 5)) - 1.0) * 100.0), 1)
     var_brl = round(abs(var_pct) / 100.0 * total_value, 2)
 
     # Matriz de correlação (top 10 ativos por peso para legibilidade)
     top_tickers = [r.ticker for r in asset_risks[:10]]
-    corr_df = returns[top_tickers].corr().fillna(0.0)
-    corr_matrix = [[round(float(v), 2) for v in row] for row in corr_df.to_numpy()]
+    corr_df = asset_returns[top_tickers].corr().fillna(0.0)
+    corr_arr = corr_df.to_numpy()
+    corr_matrix = [[round(float(v), 2) for v in row] for row in corr_arr]
 
     pairs: list[CorrelationPair] = []
     for i, t_a in enumerate(top_tickers):
@@ -360,4 +578,5 @@ def build_risk_report(
         low_corr_pairs=low_corr,
         scenarios=scenarios,
         goals=goals,
+        excluded_tickers=excluded_tickers,
     )
