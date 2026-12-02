@@ -2,6 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.10.0](https://github.com/thalesgmartins/midas/compare/v0.9.2...v0.10.0) (2026-12-02)
+
+
+### Features
+
+* **ledger:** implementar ledger de transacoes, sync automatico Pluggy e performance estilo Ward ([052072e](https://github.com/thalesgmartins/midas/commit/052072e2997ea7ebc3dcc3099b4ac9a7139b2b20))
+
 ## [0.9.2](https://github.com/thalesgmartins/midas/compare/v0.9.1...v0.9.2) (2026-12-02)
 
 
