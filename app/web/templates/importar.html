@@ -51,4 +51,131 @@
     </button>
   </form>
 </div>
+
+<div class="bg-surface border border-white/[0.08] rounded-2xl p-6 max-w-2xl mt-5">
+  <div class="flex items-center justify-between gap-3 mb-2">
+    <h2 class="font-semibold text-base text-offwhite flex items-center gap-2">
+      <i class="mdi mdi-connection text-marine"></i>
+      <span>Open Finance (Pluggy / Meu Pluggy)</span>
+    </h2>
+    {% if pluggy and pluggy.enabled %}
+      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-sage/15 text-sage border border-sage/30">
+        Configurado
+      </span>
+    {% else %}
+      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/5 text-muted border border-white/10">
+        Inativo
+      </span>
+    {% endif %}
+  </div>
+  <p class="text-xs text-muted mb-4 leading-relaxed">
+    Conecte sua conta via Open Finance para receber webhooks em
+    <code class="num text-offwhite">/api/webhooks/pluggy</code> e consultar seus
+    investimentos automaticamente.
+  </p>
+
+  {% if pluggy and pluggy.enabled %}
+    <div class="space-y-3">
+      {% if pluggy.active_item_id %}
+        <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs">
+          <span class="text-muted">Item ativo:</span>
+          <code class="num text-offwhite ml-1">{{ pluggy.active_item_id }}</code>
+        </div>
+      {% endif %}
+      {% if pluggy.last_event %}
+        <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs text-muted">
+          Último webhook:
+          <strong class="text-offwhite">{{ pluggy.last_event.event }}</strong>
+          <span class="num ml-1">({{ pluggy.last_event.received_at_utc }})</span>
+        </div>
+      {% endif %}
+      <div id="pluggy-feedback" class="hidden rounded-xl px-3.5 py-2.5 text-xs"></div>
+      <button
+        type="button"
+        id="pluggy-connect-btn"
+        class="w-full bg-deep hover:bg-hero border border-marine/40 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+      >
+        <i class="mdi mdi-bank-transfer text-marine"></i>
+        <span>Conectar conta via Pluggy Connect</span>
+      </button>
+    </div>
+    <script>
+      (function () {
+        const btn = document.getElementById("pluggy-connect-btn");
+        const box = document.getElementById("pluggy-feedback");
+        if (!btn || !box) return;
+
+        function showMsg(text, isError) {
+          box.className = isError
+            ? "rounded-xl px-3.5 py-2.5 text-xs bg-amber-400/10 border border-amber-400/35 text-amber-300"
+            : "rounded-xl px-3.5 py-2.5 text-xs bg-sage/15 border border-sage/30 text-sage";
+          box.textContent = text;
+        }
+
+        function loadScript(src) {
+          return new Promise((resolve, reject) => {
+            if (window.PluggyConnect) return resolve();
+            const el = document.createElement("script");
+            el.src = src;
+            el.onload = () => resolve();
+            el.onerror = () => reject(new Error("Falha ao carregar pluggy-connect.js"));
+            document.head.appendChild(el);
+          });
+        }
+
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            showMsg("Gerando token de conexão Pluggy...", false);
+            await loadScript("https://cdn.pluggy.ai/connect/v2/pluggy-connect.js");
+            const resp = await fetch("/api/pluggy/connect-token", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ clientUserId: "midas-owner" }),
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data.accessToken) {
+              throw new Error(data.detail || "Falha ao gerar connect token.");
+            }
+            const connect = new window.PluggyConnect({
+              connectToken: data.accessToken,
+              onSuccess: async (itemData) => {
+                const itemId = itemData && itemData.item ? itemData.item.id : "";
+                if (itemId) {
+                  await fetch("/api/pluggy/item", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ itemId }),
+                  });
+                  showMsg(
+                    "Conectado! Item ID: " +
+                      itemId +
+                      " (salve em PLUGGY_ITEM_ID no .env para persistir entre reinícios).",
+                    false
+                  );
+                } else {
+                  showMsg("Conexão concluída com sucesso.", false);
+                }
+              },
+              onError: (err) => {
+                showMsg("Erro na conexão Pluggy: " + (err && err.message ? err.message : "verifique o console"), true);
+              },
+            });
+            connect.init();
+          } catch (err) {
+            showMsg(err.message || "Falha ao iniciar Pluggy Connect.", true);
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      })();
+    </script>
+  {% else %}
+    <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5 text-xs text-muted">
+      Configure <code class="num text-offwhite">PLUGGY_CLIENT_ID</code> e
+      <code class="num text-offwhite">PLUGGY_CLIENT_SECRET</code> no <code class="num text-offwhite">.env</code>
+      para habilitar a conexão Open Finance.
+    </div>
+  {% endif %}
+</div>
 {% endblock %}

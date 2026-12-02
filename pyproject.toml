@@ -21,10 +21,15 @@ dependencies = [
     "orjson>=3.10",
     "polars>=1.0",
     "openpyxl>=3.1",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
-dev = ["ruff", "pytest", "pre-commit", "httpx>=0.27", "mypy"]
+dev = ["ruff", "pytest", "pre-commit", "mypy"]
+mcp = ["mcp>=2.0"]
+
+[project.scripts]
+midas-mcp = "app.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

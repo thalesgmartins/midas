@@ -5,11 +5,14 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 
+import orjson
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api.auth import router as auth_router
+from app.api.pluggy import router as pluggy_router
+from app.api.v1 import router as v1_router
 from app.api.web import router as web_router
 from app.core import auth, config
 from app.database.session import create_all, run_migrations
@@ -19,7 +22,8 @@ logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
 )
 
-PUBLIC_PREFIXES = ("/login", "/auth/", "/logout", "/static/")
+PUBLIC_PREFIXES = ("/login", "/auth/", "/logout", "/static/", "/api/webhooks/pluggy")
+API_V1_PREFIX = "/api/v1"
 
 
 @asynccontextmanager
@@ -49,19 +53,38 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Midas", lifespan=lifespan)
 
 
+def _api_unauthorized(detail: str) -> Response:
+    return Response(
+        content=orjson.dumps({"detail": detail}),
+        status_code=401,
+        media_type="application/json",
+    )
+
+
 @app.middleware("http")
 async def require_google_session(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Protege todas as rotas com sessão Google OAuth quando configurada.
+    """Protege rotas web via Google OAuth e rotas ``/api/v1/*`` via Bearer token.
 
     Args:
         request: Requisição HTTP recebida.
         call_next: Próximo manipulador na cadeia ASGI.
+
     Returns:
-        Resultado da operação.
+        Resposta HTTP autorizada ou de bloqueio (303/401).
     """
     path = request.url.path
+    if path == API_V1_PREFIX or path.startswith(f"{API_V1_PREFIX}/"):
+        token_configured = bool(config.MIDAS_API_TOKEN.strip())
+        if token_configured:
+            if not auth.verify_api_token(request.headers.get("Authorization")):
+                return _api_unauthorized("Token de API ausente ou inválido.")
+            return await call_next(request)
+        if config.is_auth_enabled():
+            return _api_unauthorized("MIDAS_API_TOKEN não configurado no servidor.")
+        return await call_next(request)
+
     if not config.is_auth_enabled() or path.startswith(PUBLIC_PREFIXES):
         return await call_next(request)
 
@@ -81,4 +104,6 @@ app.mount(
     name="static",
 )
 app.include_router(auth_router)
+app.include_router(pluggy_router)
+app.include_router(v1_router)
 app.include_router(web_router)

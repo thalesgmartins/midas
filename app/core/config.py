@@ -2,11 +2,17 @@
 
 import os
 import secrets
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+try:
+    APP_VERSION = version("midas")
+except PackageNotFoundError:
+    APP_VERSION = "0.8.0"
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
@@ -15,6 +21,7 @@ TESTING = os.getenv("TESTING") == "1"
 
 # Autenticação Google OAuth 2.0 (acesso exclusivo por allowlist de e-mail)
 SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_urlsafe(32)
+MIDAS_API_TOKEN = os.getenv("MIDAS_API_TOKEN", "")
 SESSION_MAX_AGE_SECONDS = int(
     os.getenv("SESSION_MAX_AGE_SECONDS", str(60 * 60 * 24 * 7))
 )
@@ -38,6 +45,16 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 
+# Integracao Open Finance via Pluggy / Meu Pluggy
+PLUGGY_API_BASE_URL = os.getenv("PLUGGY_API_BASE_URL", "https://api.pluggy.ai").rstrip(
+    "/"
+)
+PLUGGY_CLIENT_ID = os.getenv("PLUGGY_CLIENT_ID", "")
+PLUGGY_CLIENT_SECRET = os.getenv("PLUGGY_CLIENT_SECRET", "")
+PLUGGY_WEBHOOK_SECRET = os.getenv("PLUGGY_WEBHOOK_SECRET", "")
+PLUGGY_WEBHOOK_URL = os.getenv("PLUGGY_WEBHOOK_URL", "")
+PLUGGY_ITEM_ID = os.getenv("PLUGGY_ITEM_ID", "")
+
 
 def is_auth_enabled() -> bool:
     """Ativa login quando as credenciais Google OAuth estão configuradas.
@@ -46,3 +63,12 @@ def is_auth_enabled() -> bool:
         Resultado da operação.
     """
     return bool(GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET) and not TESTING
+
+
+def is_pluggy_enabled() -> bool:
+    """Indica se as credenciais da API Pluggy estão configuradas.
+
+    Returns:
+        ``True`` quando ``PLUGGY_CLIENT_ID`` e ``PLUGGY_CLIENT_SECRET`` existem.
+    """
+    return bool(PLUGGY_CLIENT_ID.strip() and PLUGGY_CLIENT_SECRET.strip())

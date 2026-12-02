@@ -167,3 +167,27 @@ def exchange_google_code(code: str) -> SessionUser | None:
         name=str(profile.get("name") or email.split("@")[0]),
         picture=str(profile.get("picture") or ""),
     )
+
+
+def verify_api_token(authorization: str | None) -> bool:
+    """Valida o cabeçalho ``Authorization: Bearer <token>`` da API v1.
+
+    Usa comparação em tempo constante (``hmac.compare_digest``) contra
+    ``config.MIDAS_API_TOKEN``.
+
+    Args:
+        authorization: Valor bruto do cabeçalho HTTP ``Authorization``.
+
+    Returns:
+        ``True`` se o token Bearer corresponder exatamente ao configurado.
+    """
+    expected = config.MIDAS_API_TOKEN.strip()
+    if not expected or not authorization:
+        return False
+    scheme, sep, token = authorization.strip().partition(" ")
+    if not sep or scheme.lower() != "bearer":
+        return False
+    provided = token.strip()
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, expected)

@@ -15,10 +15,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Instalar dependências (projeto + dev)
+      - name: Instalar dependências (projeto + dev + mcp)
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+          pip install -e ".[dev,mcp]"
 
       - name: Lint + format check (ruff)
         run: |

@@ -16,7 +16,15 @@ from app.core import config
 from app.core.config import BASE_DIR
 from app.database.models import Asset, AssetStatus, BandMode, MarketEvent
 from app.database.session import get_session
-from app.services import analytics, events, jobs, portfolio, scheduler, screener
+from app.services import (
+    analytics,
+    events,
+    jobs,
+    pluggy,
+    portfolio,
+    scheduler,
+    screener,
+)
 from app.services.importer import (
     ensure_classes,
     import_portfolio_file,
@@ -750,6 +758,7 @@ def importar_page(request: Request, session: SessionDep) -> HTMLResponse:
         Resultado da operação.
     """
     ctx = _base_context(request, session, "importar")
+    ctx["pluggy"] = pluggy.get_webhook_status()
     return templates.TemplateResponse(request, "importar.html", ctx)
 
 
@@ -769,6 +778,7 @@ async def importar(
     """
     raw = await arquivo.read()
     ctx = _base_context(request, session, "importar")
+    ctx["pluggy"] = pluggy.get_webhook_status()
     try:
         count, source = import_portfolio_file(session, raw, arquivo.filename or "")
     except ValueError as exc:
@@ -777,6 +787,7 @@ async def importar(
             request, "importar.html", ctx, status_code=422
         )
     ctx = _base_context(request, session, "importar")
+    ctx["pluggy"] = pluggy.get_webhook_status()
     ctx["msg"] = f"{count} ativos importados/atualizados. ({source})"
     return templates.TemplateResponse(request, "importar.html", ctx)
 

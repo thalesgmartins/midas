@@ -580,3 +580,73 @@ def build_risk_report(
         goals=goals,
         excluded_tickers=excluded_tickers,
     )
+
+
+def compute_rv_daily_returns(session: Session) -> list[float]:
+    """Calcula série limpa de retornos diários ponderados da renda variável.
+
+    Usa os pesos atuais de valor de mercado dos ativos de renda variável com
+    histórico em ``PricePoint``, descartando dias com variação anômala acima
+    de ``MAX_ABS_DAILY_RETURN``.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Lista ordenada de retornos diários decimais ponderados.
+    """
+    assets = list(session.exec(select(Asset)).all())
+    variable = [a for a in assets if not a.divisible and a.value > 0]
+    if not variable:
+        return []
+
+    total_rv = sum(a.value for a in variable)
+    weights = {a.ticker: a.value / total_rv for a in variable}
+    tickers = list(weights.keys())
+
+    points = list(
+        session.exec(
+            select(PricePoint).where(
+                PricePoint.ticker.in_(tickers)  # type: ignore[attr-defined]
+            )
+        ).all()
+    )
+    if not points:
+        return []
+
+    df = pl.DataFrame(
+        {
+            "ticker": [p.ticker for p in points],
+            "ref_date": [p.ref_date for p in points],
+            "close": [float(p.close) for p in points],
+        }
+    )
+    wide = (
+        df.sort("ref_date")
+        .pivot(on="ticker", index="ref_date", values="close", aggregate_function="last")
+        .sort("ref_date")
+    )
+    available = [t for t in tickers if t in wide.columns]
+    if not available:
+        return []
+
+    active_weight_sum = sum(weights[t] for t in available)
+    if active_weight_sum <= 0:
+        return []
+    norm_weights = {t: weights[t] / active_weight_sum for t in available}
+
+    ret_exprs = [pl.col(t).pct_change().alias(t) for t in available]
+    returns_df = wide.select(["ref_date", *ret_exprs]).drop_nulls()
+    if returns_df.height < 2:
+        return []
+
+    valid_mask = pl.all_horizontal(
+        [pl.col(t).abs() <= MAX_ABS_DAILY_RETURN for t in available]
+    )
+    clean_df = returns_df.filter(valid_mask)
+    if clean_df.height < 2:
+        return []
+
+    weighted_expr = pl.sum_horizontal([pl.col(t) * norm_weights[t] for t in available])
+    series = clean_df.select(weighted_expr.alias("port_ret"))["port_ret"]
+    return [float(val) for val in series.to_list()]
