@@ -2,6 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.11.0](https://github.com/thalesgmartins/midas/compare/v0.10.0...v0.11.0) (2026-12-02)
+
+
+### Features
+
+* **ui:** adicionar tela Evolucao & Proventos com graficos, memoria Ward e extrato do ledger ([3dce615](https://github.com/thalesgmartins/midas/commit/3dce615b48db8c47787a2330d60cfa5003cd2929))
+
 ## [0.10.0](https://github.com/thalesgmartins/midas/compare/v0.9.2...v0.10.0) (2026-12-02)
 
 
