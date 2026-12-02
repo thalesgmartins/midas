@@ -2,6 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.9.1](https://github.com/thalesgmartins/midas/compare/v0.9.0...v0.9.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **db:** ativar SQLite WAL, serializar jobs diarios e adicionar diagnostico Pluggy ([bf42931](https://github.com/thalesgmartins/midas/commit/bf42931940c4e07bec70e601e4b651c537502048))
+
 ## [0.9.0](https://github.com/thalesgmartins/midas/compare/v0.8.0...v0.9.0) (2026-12-02)
 
 
