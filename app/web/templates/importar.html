@@ -127,7 +127,6 @@
           btn.disabled = true;
           try {
             showMsg("Gerando token de conexão Pluggy...", false);
-            await loadScript("https://cdn.pluggy.ai/connect/v2/pluggy-connect.js");
             const resp = await fetch("/api/pluggy/connect-token", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -136,6 +135,21 @@
             const data = await resp.json();
             if (!resp.ok || !data.accessToken) {
               throw new Error(data.detail || "Falha ao gerar connect token.");
+            }
+            try {
+              await loadScript(
+                "https://cdn.pluggy.ai/pluggy-connect/v2.5.0/pluggy-connect.js"
+              );
+            } catch (_cdnErr) {
+              const hostedUrl =
+                "https://connect.pluggy.ai/?connect_token=" +
+                encodeURIComponent(data.accessToken);
+              window.open(hostedUrl, "_blank", "noopener,noreferrer");
+              showMsg(
+                "Widget CDN indisponível; abrimos o Pluggy Connect em nova aba.",
+                false
+              );
+              return;
             }
             const connect = new window.PluggyConnect({
               connectToken: data.accessToken,
