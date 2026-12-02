@@ -108,6 +108,7 @@ def test_mcp_server_exposes_all_readonly_tools_and_routes_calls() -> None:
         "midas_market_events",
         "midas_screener",
         "midas_pluggy_status",
+        "midas_pluggy_item",
         "midas_pluggy_investments",
     }
     assert health_out["ok"] is True

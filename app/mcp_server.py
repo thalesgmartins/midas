@@ -288,6 +288,22 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
         return api.request_json("GET", "/api/v1/pluggy/status")
 
     @mcp.tool()
+    def midas_pluggy_item(item_id: str | None = None) -> dict[str, object]:
+        """Consulta diagnóstico da conexão Pluggy (produtos, statusDetail e erros).
+
+        Args:
+            item_id: UUID opcional da conexão Pluggy (usa o padrão do servidor
+                se omitido).
+
+        Returns:
+            Metadados e ``statusDetail`` do item retornado pela Pluggy.
+        """
+        params: dict[str, str | int | float | bool] = {}
+        if item_id and item_id.strip():
+            params["item_id"] = item_id.strip()
+        return api.request_json("GET", "/api/v1/pluggy/item", params=params or None)
+
+    @mcp.tool()
     def midas_pluggy_investments(
         item_id: str | None = None,
         include_transactions: bool = False,

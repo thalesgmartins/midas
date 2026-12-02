@@ -1,18 +1,26 @@
 """Testes de jobs em background, agendador de pregão e catálogo B3."""
 
 import io
+import sqlite3
 import time
 from datetime import date, datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import orjson
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
+from app.database.session import SQLITE_BUSY_TIMEOUT_MS, _configure_sqlite_pragmas
 from app.main import app
 from app.services import jobs
 from app.services.b3_catalog import fetch_b3_liquid_universe
-from app.services.scheduler import BRT, is_b3_holiday, is_b3_trading_hours
+from app.services.scheduler import (
+    BRT,
+    is_b3_holiday,
+    is_b3_trading_hours,
+    trigger_next_daily_job,
+)
 
 
 def test_is_b3_trading_hours() -> None:
@@ -93,3 +101,51 @@ def test_fetch_b3_liquid_universe_filtra_liquidez() -> None:
     assert "PETR4" in tickers
     assert "HGLG11" in tickers
     assert "MICO3" not in tickers
+
+
+def test_trigger_next_daily_job_serializa_disparos_pos_19h() -> None:
+    """Mesmo no boot às 23:49 BRT, dispara apenas 1 job diário por vez."""
+    jobs.reset_all()
+    now = datetime(2026, 12, 1, 23, 49, tzinfo=BRT)
+    last_run: dict[str, date] = {}
+    triggered: list[str] = []
+
+    def fake_trigger(name: str, _fn: object, _msg: str) -> jobs.JobState:
+        triggered.append(name)
+        return jobs.JobState(name=name, status="running")
+
+    with patch("app.services.scheduler.jobs.trigger", side_effect=fake_trigger):
+        first = trigger_next_daily_job(now, last_run)
+        assert first == "fundamentals"
+        assert triggered == ["fundamentals"]
+
+        # Enquanto fundamentals estiver rodando, nenhum outro job diário dispara
+        with patch(
+            "app.services.scheduler.jobs.get_state",
+            side_effect=lambda n: jobs.JobState(
+                name=n, status="running" if n == "fundamentals" else "idle"
+            ),
+        ):
+            assert trigger_next_daily_job(now, last_run) is None
+
+        # Quando terminar, libera apenas o próximo (screener)
+        second = trigger_next_daily_job(now, last_run)
+        assert second == "screener"
+        assert triggered == ["fundamentals", "screener"]
+
+
+def test_configure_sqlite_pragmas_ativa_wal_e_busy_timeout(tmp_path: Path) -> None:
+    """Conexão SQLite em arquivo deve habilitar WAL, busy_timeout e foreign_keys."""
+    db_file = tmp_path / "wal_test.db"
+    conn = sqlite3.connect(db_file)
+    try:
+        _configure_sqlite_pragmas(conn, None)
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        fk = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    finally:
+        conn.close()
+
+    assert str(mode).lower() == "wal"
+    assert int(timeout) == SQLITE_BUSY_TIMEOUT_MS
+    assert int(fk) == 1

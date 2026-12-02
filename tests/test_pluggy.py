@@ -173,6 +173,14 @@ def test_api_connect_token_and_v1_pluggy_endpoints() -> None:
         patch("app.core.config.PLUGGY_ITEM_ID", "item-env-1"),
         patch("app.services.pluggy.create_connect_token", return_value="tok-widget"),
         patch(
+            "app.services.pluggy.fetch_item",
+            return_value={
+                "id": "item-env-1",
+                "status": "UPDATED",
+                "connector": {"name": "Inter", "products": ["ACCOUNTS", "INVESTMENTS"]},
+            },
+        ),
+        patch(
             "app.services.pluggy.fetch_investments",
             return_value=[{"id": "inv-1", "code": "WRLD11", "balance": 500.0}],
         ),
@@ -187,6 +195,10 @@ def test_api_connect_token_and_v1_pluggy_endpoints() -> None:
         r_status = client.get("/api/v1/pluggy/status")
         assert r_status.status_code == 200
         assert r_status.json()["pluggy"]["active_item_id"] == "item-env-1"
+
+        r_item = client.get("/api/v1/pluggy/item")
+        assert r_item.status_code == 200
+        assert r_item.json()["item"]["status"] == "UPDATED"
 
         r_inv = client.get("/api/v1/pluggy/investments")
         assert r_inv.status_code == 200

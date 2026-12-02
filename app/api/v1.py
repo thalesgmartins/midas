@@ -609,6 +609,48 @@ def api_pluggy_status() -> Response:
     return _json_response(payload)
 
 
+@router.get("/pluggy/item")
+def api_pluggy_item(item_id: Annotated[str | None, Query()] = None) -> Response:
+    """Retorna o diagnóstico ao vivo de uma conexão Pluggy (``GET /items/{id}``).
+
+    Útil para verificar ``status``, ``executionStatus``, ``connector.products`` e
+    ``statusDetail.investments`` quando a lista de investimentos vier vazia.
+
+    Args:
+        item_id: UUID opcional da conexão Pluggy.
+
+    Returns:
+        Resposta JSON com o objeto de status do item na Pluggy.
+
+    Raises:
+        HTTPException: 422 sem ``item_id``, 503 se Pluggy inativa ou 502 em erro HTTP.
+    """
+    if not config.is_pluggy_enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Configure PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no .env.",
+        )
+    resolved_item = pluggy.resolve_item_id(item_id)
+    if resolved_item is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Nenhum itemId Pluggy configurado. Conecte sua conta em /importar "
+                "ou defina PLUGGY_ITEM_ID no .env."
+            ),
+        )
+    try:
+        item_data = pluggy.fetch_item(resolved_item)
+    except pluggy.PluggyError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    payload: dict[str, object] = {
+        "metadata": _base_metadata({"item_id": resolved_item}),
+        "item": item_data,
+    }
+    return _json_response(payload)
+
+
 @router.get("/pluggy/investments")
 def api_pluggy_investments(
     item_id: Annotated[str | None, Query()] = None,

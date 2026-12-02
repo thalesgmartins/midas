@@ -48,6 +48,7 @@ Toda resposta bem-sucedida inclui um objeto `metadata` para rastreabilidade
 | `/api/v1/events` | `GET` | Query `days=30`, `unread_only=false`, `ticker=None` | `midas_market_events` | Eventos oficiais CVM (IPE) e B3 Fundos.NET filtrados e ordenados do mais recente ao mais antigo. |
 | `/api/v1/screener` | `GET` | Query `classe=todos`, `escopo=todos`, `segmento=""` | `midas_screener` | Candidatos avaliados do Screener B3, score, flags anti-value-trap, Watchlist e cobertura BESST. |
 | `/api/v1/pluggy/status` | `GET` | — | `midas_pluggy_status` | Estado da integração Open Finance (Pluggy), `active_item_id` e último webhook recebido. |
+| `/api/v1/pluggy/item` | `GET` | Query `item_id=None` | `midas_pluggy_item` | Diagnóstico completo do item na Pluggy (`status`, `executionStatus`, `connector`, `statusDetail`). |
 | `/api/v1/pluggy/investments` | `GET` | Query `item_id=None`, `include_transactions=false` | `midas_pluggy_investments` | Investimentos (e opcionalmente transações) consultados ao vivo via Pluggy / Meu Pluggy. |
 
 ### Rotas Auxiliares Pluggy (fora de `/api/v1`)

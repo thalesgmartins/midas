@@ -339,6 +339,35 @@ def create_connect_token(
     return token
 
 
+def fetch_item(
+    item_id: str,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, object]:
+    """Consulta os metadados e status detalhado de uma conexão (``GET /items/{id}``).
+
+    Args:
+        item_id: Identificador UUID da conexão Open Finance na Pluggy.
+        transport: Transporte ``httpx`` opcional para testes isolados.
+
+    Returns:
+        Objeto do item com ``status``, ``executionStatus``, ``connector`` e
+        ``statusDetail`` (incluindo diagnóstico por produto/investimentos).
+
+    Raises:
+        PluggyError: Se ``item_id`` estiver vazio ou a API retornar erro.
+    """
+    clean_item = item_id.strip()
+    if not clean_item:
+        raise PluggyError("Informe um itemId válido da Pluggy.")
+    api_key = authenticate(transport=transport)
+    return _http_json(
+        "GET",
+        f"/items/{clean_item}",
+        headers={"X-API-KEY": api_key},
+        transport=transport,
+    )
+
+
 def fetch_investments(
     item_id: str,
     include_transactions: bool = False,

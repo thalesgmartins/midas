@@ -167,13 +167,74 @@ def run_events_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
     return f"{msg} ({notified} alertas enviados)." if notified else f"{msg}."
 
 
+_DAILY_JOBS: tuple[tuple[str, int, jobs.JobFn, str], ...] = (
+    (
+        "fundamentals",
+        0,
+        run_fundamentals_job,
+        "Atualização diária de fundamentos...",
+    ),
+    (
+        "screener",
+        15,
+        run_screener_job,
+        "Atualização diária do Screener B3...",
+    ),
+    (
+        "events",
+        30,
+        run_events_job,
+        "Sincronização diária da CVM (IPE)...",
+    ),
+    (
+        "risk",
+        45,
+        run_risk_job,
+        "Atualização diária do histórico de 2 anos (B3)...",
+    ),
+)
+
+
+def trigger_next_daily_job(
+    now: datetime,
+    last_run_by_job: dict[str, date],
+) -> str | None:
+    """Dispara no máximo um job diário por vez após 19h BRT em dias úteis.
+
+    Evita disparo simultâneo de múltiplos jobs pesados no boot pós-19h,
+    reduzindo contenção de escrita no SQLite e rate-limit de provedores.
+
+    Args:
+        now: Instante atual com fuso horário.
+        last_run_by_job: Mapa mutável ``job_name -> última data disparada``.
+
+    Returns:
+        Nome do job disparado neste ciclo, ou ``None`` se nenhum for elegível.
+    """
+    local = now.astimezone(BRT)
+    today = local.date()
+    if local.weekday() >= 5 or is_b3_holiday(today) or local.hour < 19:
+        return None
+
+    for job_name, _, _, _ in _DAILY_JOBS:
+        if jobs.get_state(job_name).status == "running":
+            return None
+
+    for job_name, min_minute, fn, message in _DAILY_JOBS:
+        if last_run_by_job.get(job_name) == today:
+            continue
+        if local.hour == 19 and local.minute < min_minute:
+            continue
+        last_run_by_job[job_name] = today
+        jobs.trigger(job_name, fn, message)
+        return job_name
+    return None
+
+
 async def scheduler_loop() -> None:
     """Loop periódico iniciado no lifespan do FastAPI."""
     last_quotes_slot: tuple[date, int] | None = None
-    last_daily_fundamentals: date | None = None
-    last_daily_screener: date | None = None
-    last_daily_events: date | None = None
-    last_daily_risk: date | None = None
+    last_daily_run: dict[str, date] = {}
 
     logger.info(
         "Agendador automático do Midas iniciado (cotações a cada 15 min no pregão)."
@@ -194,35 +255,7 @@ async def scheduler_loop() -> None:
                         "Atualização automática de cotações...",
                     )
 
-            if now.weekday() < 5 and not is_b3_holiday(today) and now.hour >= 19:
-                if last_daily_fundamentals != today:
-                    last_daily_fundamentals = today
-                    jobs.trigger(
-                        "fundamentals",
-                        run_fundamentals_job,
-                        "Atualização diária de fundamentos...",
-                    )
-                if now.minute >= 15 and last_daily_screener != today:
-                    last_daily_screener = today
-                    jobs.trigger(
-                        "screener",
-                        run_screener_job,
-                        "Atualização diária do Screener B3...",
-                    )
-                if now.minute >= 30 and last_daily_events != today:
-                    last_daily_events = today
-                    jobs.trigger(
-                        "events",
-                        run_events_job,
-                        "Sincronização diária da CVM (IPE)...",
-                    )
-                if now.minute >= 45 and last_daily_risk != today:
-                    last_daily_risk = today
-                    jobs.trigger(
-                        "risk",
-                        run_risk_job,
-                        "Atualização diária do histórico de 2 anos (B3)...",
-                    )
+            trigger_next_daily_job(now, last_daily_run)
         except Exception:
             logger.exception("Erro no ciclo do agendador automático")
 
