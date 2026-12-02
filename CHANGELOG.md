@@ -2,6 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.9.2](https://github.com/thalesgmartins/midas/compare/v0.9.1...v0.9.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **pluggy:** corrigir URL CDN do pluggy-connect.js com fallback hosted ([7d87f08](https://github.com/thalesgmartins/midas/commit/7d87f087388784580cd8020ac2b22a686f2aec91))
+
 ## [0.9.1](https://github.com/thalesgmartins/midas/compare/v0.9.0...v0.9.1) (2026-12-02)
 
 
