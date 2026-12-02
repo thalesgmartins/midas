@@ -2,6 +2,18 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.9.0](https://github.com/thalesgmartins/midas/compare/v0.8.0...v0.9.0) (2026-12-02)
+
+
+### Features
+
+* **api:** implementar API JSON v1, servidor MCP e integracao Open Finance Pluggy ([3db38b1](https://github.com/thalesgmartins/midas/commit/3db38b1249529b2efccdf89938a83b80d2a421b9))
+
+
+### Documentation
+
+* **arquitetura:** refinar GEMINI.md e adicionar padroes, ADR 004 e contrato API v1 ([2c89a3e](https://github.com/thalesgmartins/midas/commit/2c89a3ea1936b666b8756e0c0067ba567cb66c7b))
+
 ## [0.8.0](https://github.com/thalesgmartins/midas/compare/v0.7.0...v0.8.0) (2026-11-29)
 
 
