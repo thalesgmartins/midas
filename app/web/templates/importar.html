@@ -90,6 +90,24 @@
         </div>
       {% endif %}
       <div id="pluggy-feedback" class="hidden rounded-xl px-3.5 py-2.5 text-xs"></div>
+      <div id="pluggy-sync-status">
+        {% if recent_jobs and recent_jobs.get('pluggy_sync') %}
+          {% set job = recent_jobs.get('pluggy_sync') %}
+          {% include "partials/job_status.html" %}
+        {% endif %}
+      </div>
+      {% if pluggy.active_item_id %}
+        <button
+          type="button"
+          hx-post="/pluggy/sincronizar"
+          hx-target="#pluggy-sync-status"
+          hx-swap="innerHTML"
+          class="w-full bg-sage/20 hover:bg-sage/30 border border-sage/40 text-sage rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+        >
+          <i class="mdi mdi-sync"></i>
+          <span>Sincronizar carteira e ledger via Pluggy agora</span>
+        </button>
+      {% endif %}
       <button
         type="button"
         id="pluggy-connect-btn"

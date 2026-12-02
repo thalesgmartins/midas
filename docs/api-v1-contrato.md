@@ -49,7 +49,10 @@ Toda resposta bem-sucedida inclui um objeto `metadata` para rastreabilidade
 | `/api/v1/screener` | `GET` | Query `classe=todos`, `escopo=todos`, `segmento=""` | `midas_screener` | Candidatos avaliados do Screener B3, score, flags anti-value-trap, Watchlist e cobertura BESST. |
 | `/api/v1/pluggy/status` | `GET` | — | `midas_pluggy_status` | Estado da integração Open Finance (Pluggy), `active_item_id` e último webhook recebido. |
 | `/api/v1/pluggy/item` | `GET` | Query `item_id=None` | `midas_pluggy_item` | Diagnóstico completo do item na Pluggy (`status`, `executionStatus`, `connector`, `statusDetail`). |
-| `/api/v1/pluggy/investments` | `GET` | Query `item_id=None`, `include_transactions=false` | `midas_pluggy_investments` | Investimentos (e opcionalmente transações) consultados ao vivo via Pluggy / Meu Pluggy. |
+| `/api/v1/pluggy/investments` | `GET` | Query `item_id=None`, `include_transactions=false`, `active_only=true` | `midas_pluggy_investments` | Investimentos (e opcionalmente transações) consultados ao vivo via Pluggy / Meu Pluggy. |
+| `/api/v1/portfolio/performance` | `GET` | — | `midas_portfolio_performance` | Performance estilo Ward: XIRR real do ledger, TWR por sistema de cotas, curva de cotas e proventos 12m. |
+| `/api/v1/ledger/transactions` | `GET` | Query `ticker=None`, `limit=100` | `midas_ledger_transactions` | Movimentações imutáveis do ledger (compras, vendas, aportes/resgates RF e taxas B3). |
+| `/api/v1/ledger/income` | `GET` | Query `months=12`, `ticker=None` | `midas_ledger_income` | Proventos líquidos recebidos (mensal, por ticker, por tipo e eventos individuais). |
 
 ### Rotas Auxiliares Pluggy (fora de `/api/v1`)
 - `POST /api/webhooks/pluggy` — receptor público de eventos da Pluggy (valida `X-Pluggy-Signature` HMAC-SHA256 ou `Authorization: Bearer <PLUGGY_WEBHOOK_SECRET>`, responde `200 {"received": true}` em `< 5s`).

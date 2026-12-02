@@ -134,7 +134,7 @@ def _recent_job_states() -> dict[str, jobs.JobState]:
     """Retorna jobs concluídos nos últimos 30s para preservar feedback pós-refresh."""
     recent: dict[str, jobs.JobState] = {}
     now = datetime.now(UTC)
-    for name in ("quotes", "fundamentals", "screener", "risk", "events"):
+    for name in ("quotes", "fundamentals", "screener", "risk", "events", "pluggy_sync"):
         st = jobs.get_state(name)
         if (
             st.status in ("done", "error")
@@ -803,6 +803,31 @@ def atualizar_cotacoes(request: Request) -> HTMLResponse:
     """
     state = jobs.trigger(
         "quotes", scheduler.run_quotes_job, "Buscando cotações na B3..."
+    )
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )
+
+
+@router.post("/pluggy/sincronizar", response_class=HTMLResponse)
+def pluggy_sincronizar(request: Request) -> HTMLResponse:
+    """Dispara a sincronização Open Finance (Pluggy -> Ledger/Carteira) em background.
+
+    Args:
+        request: Requisição HTTP recebida.
+
+    Returns:
+        Fragmento HTMX de acompanhamento do progresso do job.
+    """
+    if not config.is_pluggy_enabled() or pluggy.resolve_item_id() is None:
+        return _html_error(
+            "Configure PLUGGY_CLIENT_ID, PLUGGY_CLIENT_SECRET e PLUGGY_ITEM_ID "
+            "antes de sincronizar."
+        )
+    state = jobs.trigger(
+        "pluggy_sync",
+        scheduler.run_pluggy_sync_job,
+        "Sincronizando carteira e ledger via Pluggy...",
     )
     return templates.TemplateResponse(
         request, "partials/job_status.html", {"job": state}

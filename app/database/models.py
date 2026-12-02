@@ -23,6 +23,26 @@ class BandMode(StrEnum):
     HALF_DOUBLE = "half_double"  # regra metade/dobro: [meta / 2, meta * 2]
 
 
+class TransactionType(StrEnum):
+    """Tipo de movimentação financeira registrada no ledger."""
+
+    BUY = "buy"
+    SELL = "sell"
+    DEPOSIT = "deposit"
+    WITHDRAW = "withdraw"
+    SPLIT = "split"
+    BONUS = "bonus"
+
+
+class IncomeType(StrEnum):
+    """Tipo de provento líquido recebido na carteira."""
+
+    DIVIDENDO = "dividendo"
+    JCP = "jcp"
+    RENDIMENTO_FII = "rendimento_fii"
+    OUTROS = "outros"
+
+
 class AssetClass(SQLModel, table=True):
     """Classe de ativo (Ações, FIIs, Renda Fixa) com meta e banda de tolerância."""
 
@@ -179,4 +199,64 @@ class MarketEvent(SQLModel, table=True):
     sentiment: str | None = None  # positivo | neutro | negativo
     is_read: bool = False
     notified: bool = False
+    created_at: datetime
+
+
+class Transaction(SQLModel, table=True):
+    """Movimentação imutável de compra, venda, aporte ou resgate no ledger."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    external_id: str | None = Field(default=None, index=True, unique=True)
+    ticker: str = Field(index=True)
+    asset_class: str = ""
+    tx_type: TransactionType = Field(
+        sa_column=Column(
+            SAEnum(
+                TransactionType,
+                values_callable=lambda enum: [member.value for member in enum],
+            ),
+            nullable=False,
+        )
+    )
+    trade_date: date = Field(index=True)
+    quantity: float = 0.0
+    unit_price: float = 0.0
+    total_amount: float = 0.0
+    fees: float = 0.0
+    source: str = "manual"
+    notes: str = ""
+    created_at: datetime
+
+
+class IncomeEvent(SQLModel, table=True):
+    """Provento líquido efetivamente recebido (dividendo, JCP ou rendimento FII)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    external_id: str | None = Field(default=None, index=True, unique=True)
+    ticker: str = Field(index=True)
+    income_type: IncomeType = Field(
+        sa_column=Column(
+            SAEnum(
+                IncomeType,
+                values_callable=lambda enum: [member.value for member in enum],
+            ),
+            nullable=False,
+        )
+    )
+    pay_date: date = Field(index=True)
+    net_amount: float = 0.0
+    source: str = "manual"
+    notes: str = ""
+    created_at: datetime
+
+
+class PortfolioSnapshot(SQLModel, table=True):
+    """Snapshot diário de patrimônio e cota acumulada (base 100, estilo Ward)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    ref_date: date = Field(index=True, unique=True)
+    total_value: float
+    net_flow: float = 0.0
+    quota_value: float = 100.0
+    income_received: float = 0.0
     created_at: datetime

@@ -307,6 +307,7 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
     def midas_pluggy_investments(
         item_id: str | None = None,
         include_transactions: bool = False,
+        active_only: bool = True,
     ) -> dict[str, object]:
         """Consulta investimentos ao vivo no Open Finance via Pluggy.
 
@@ -314,16 +315,65 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
             item_id: UUID opcional da conexão Pluggy (usa o padrão do servidor
                 se omitido).
             include_transactions: Se ``True``, inclui transações por investimento.
+            active_only: Se ``True`` (padrão), retorna apenas posições ativas.
 
         Returns:
             Investimentos retornados pela Pluggy com metadados da consulta.
         """
         params: dict[str, str | int | float | bool] = {
             "include_transactions": include_transactions,
+            "active_only": active_only,
         }
         if item_id and item_id.strip():
             params["item_id"] = item_id.strip()
         return api.request_json("GET", "/api/v1/pluggy/investments", params=params)
+
+    @mcp.tool()
+    def midas_portfolio_performance() -> dict[str, object]:
+        """Retorna performance consolidada estilo Ward (XIRR, TWR cotas e renda).
+
+        Returns:
+            Lucro total, aportes líquidos, auditorias XIRR/TWR/Drawdown e cotas.
+        """
+        return api.request_json("GET", "/api/v1/portfolio/performance")
+
+    @mcp.tool()
+    def midas_ledger_transactions(
+        ticker: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, object]:
+        """Lista movimentações registradas no ledger (compras, vendas, aportes).
+
+        Args:
+            ticker: Filtro opcional por código do ativo.
+            limit: Máximo de transações retornadas (1 a 500).
+
+        Returns:
+            Lista cronológica reversa de transações com taxas e origem.
+        """
+        params: dict[str, str | int | float | bool] = {"limit": limit}
+        if ticker and ticker.strip():
+            params["ticker"] = ticker.strip()
+        return api.request_json("GET", "/api/v1/ledger/transactions", params=params)
+
+    @mcp.tool()
+    def midas_ledger_income(
+        months: int = 12,
+        ticker: str | None = None,
+    ) -> dict[str, object]:
+        """Lista e agrega proventos líquidos efetivamente recebidos no ledger.
+
+        Args:
+            months: Janela em meses (0 retorna todo o histórico).
+            ticker: Filtro opcional por código do ativo.
+
+        Returns:
+            Totais líquidos, série mensal, ranking por ativo e eventos.
+        """
+        params: dict[str, str | int | float | bool] = {"months": months}
+        if ticker and ticker.strip():
+            params["ticker"] = ticker.strip().upper()
+        return api.request_json("GET", "/api/v1/ledger/income", params=params)
 
     return mcp
 

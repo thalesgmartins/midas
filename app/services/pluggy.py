@@ -7,6 +7,8 @@ import hmac
 import logging
 import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 
@@ -371,6 +373,8 @@ def fetch_item(
 def fetch_investments(
     item_id: str,
     include_transactions: bool = False,
+    active_only: bool = False,
+    on_progress: Callable[[int, int], None] | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> list[dict[str, object]]:
     """Lista os investimentos de um ``itemId`` na Pluggy (com paginação).
@@ -378,7 +382,9 @@ def fetch_investments(
     Args:
         item_id: Identificador da conexão Open Finance na Pluggy.
         include_transactions: Se ``True``, busca também as transações de cada
-            investimento via ``GET /investments/{id}/transactions``.
+            investimento em paralelo via ``GET /investments/{id}/transactions``.
+        active_only: Se ``True``, filtra apenas investimentos com ``status == ACTIVE``.
+        on_progress: Callback opcional ``(concluido, total)`` durante coleta.
         transport: Transporte ``httpx`` opcional para testes isolados.
 
     Returns:
@@ -407,20 +413,21 @@ def fetch_investments(
         raw_items = data.get("results")
         if isinstance(raw_items, list):
             for entry in raw_items:
-                if isinstance(entry, dict):
-                    results.append(dict(entry))
+                if not isinstance(entry, dict):
+                    continue
+                if active_only and str(entry.get("status") or "").upper() != "ACTIVE":
+                    continue
+                results.append(dict(entry))
         total_pages_raw = data.get("totalPages")
         total_pages = int(total_pages_raw) if isinstance(total_pages_raw, int) else 1
         if page >= total_pages:
             break
         page += 1
 
-    if include_transactions:
-        for inv in results:
-            inv_id = str(inv.get("id") or "").strip()
-            if not inv_id:
-                inv["transactions"] = []
-                continue
+    if include_transactions and results:
+        total = len(results)
+
+        def _fetch_one(inv_id: str) -> list[object]:
             tx_data = _http_json(
                 "GET",
                 f"/investments/{inv_id}/transactions",
@@ -429,7 +436,22 @@ def fetch_investments(
                 transport=transport,
             )
             tx_raw = tx_data.get("results")
-            inv["transactions"] = tx_raw if isinstance(tx_raw, list) else []
+            return list(tx_raw) if isinstance(tx_raw, list) else []
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {}
+            for inv in results:
+                inv_id = str(inv.get("id") or "").strip()
+                if not inv_id:
+                    inv["transactions"] = []
+                    continue
+                futures[pool.submit(_fetch_one, inv_id)] = inv
+
+            for done, fut in enumerate(as_completed(futures), start=1):
+                inv = futures[fut]
+                inv["transactions"] = fut.result()
+                if on_progress is not None:
+                    on_progress(done, total)
 
     return results
 

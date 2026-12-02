@@ -1,0 +1,474 @@
+"""Sincronização automática Open Finance (Pluggy) -> Ledger e Carteira Midas."""
+
+from __future__ import annotations
+
+import logging
+import math
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+
+import httpx
+from sqlmodel import Session, col, select
+
+from app.database.models import (
+    Asset,
+    AssetClass,
+    IncomeEvent,
+    PortfolioSnapshot,
+    Transaction,
+    TransactionType,
+)
+from app.services import ledger, pluggy, portfolio
+from app.services.importer import DEFAULT_SEGMENTS, ensure_classes
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class PluggySyncResult:
+    """Resumo de uma execução de sincronização Pluggy -> Midas."""
+
+    item_id: str
+    investments_seen: int
+    active_investments: int
+    assets_updated: int
+    assets_created: int
+    transactions_added: int
+    income_events_added: int
+    snapshot_quota: float
+
+
+def _fold(text: str) -> str:
+    norm = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in norm if not unicodedata.combining(ch)).lower().strip()
+
+
+def _to_float(val: object) -> float:
+    if val is None or isinstance(val, bool):
+        return 0.0
+    if isinstance(val, (int, float)):
+        num = float(val)
+        return num if math.isfinite(num) else 0.0
+    try:
+        num = float(str(val).strip())
+    except ValueError:
+        return 0.0
+    return num if math.isfinite(num) else 0.0
+
+
+def _resolve_fixed_income_ticker(
+    inv: dict[str, object],
+    existing_divisible: list[Asset],
+) -> str:
+    subtype = str(inv.get("subtype") or "RF").strip().upper()
+    issuer = str(inv.get("issuer") or inv.get("name") or "Banco").strip()
+    rate = _to_float(inv.get("rate"))
+    rate_type = str(inv.get("rateType") or "").strip().upper()
+
+    folded_issuer = _fold(issuer)
+    folded_subtype = _fold(subtype)
+    folded_rate_type = _fold(rate_type)
+    rate_int = int(round(rate)) if rate > 0 else 0
+
+    for asset in existing_divisible:
+        ft = _fold(asset.ticker)
+        matches_sub = folded_subtype in ft if folded_subtype else True
+        matches_rate = (not folded_rate_type) or (folded_rate_type in ft)
+        matches_bank = ("inter" in folded_issuer and "inter" in ft) or (
+            folded_issuer[:6] in ft if len(folded_issuer) >= 6 else False
+        )
+        matches_rate_num = rate_int <= 0 or f"{rate_int}%" in ft or f"{rate_int}" in ft
+        if matches_sub and matches_rate and matches_bank and matches_rate_num:
+            return asset.ticker
+
+    clean_issuer = issuer.replace("BANCO INTER S.A", "Inter").strip()
+    if rate_int > 0 and rate_type:
+        return f"{subtype} - {clean_issuer} - {rate_int}% {rate_type}"
+    return f"{subtype} - {clean_issuer}"
+
+
+def _resolve_investment_meta(
+    inv: dict[str, object],
+    existing_divisible: list[Asset],
+) -> ledger.PluggyInvestmentMeta | None:
+    p_type = str(inv.get("type") or "").strip().upper()
+    p_subtype = str(inv.get("subtype") or "").strip().upper()
+    code = str(inv.get("code") or "").strip().upper()
+
+    if p_type == "FIXED_INCOME" or p_subtype in (
+        "CDB",
+        "LCI",
+        "LCA",
+        "TREASURY",
+        "CRI",
+        "CRA",
+        "DEBENTURE",
+    ):
+        ticker = _resolve_fixed_income_ticker(inv, existing_divisible)
+        return ledger.PluggyInvestmentMeta(
+            ticker=ticker,
+            class_name="Renda Fixa",
+            divisible=True,
+            pluggy_type=p_type,
+            pluggy_subtype=p_subtype,
+        )
+
+    if not code:
+        return None
+    if p_subtype == "REAL_ESTATE_FUND":
+        class_name = "FIIs"
+    elif p_type == "ETF" or p_subtype == "ETF":
+        class_name = "ETFs"
+    elif p_subtype == "BDR":
+        class_name = "BDRs"
+    else:
+        class_name = "Ações"
+
+    return ledger.PluggyInvestmentMeta(
+        ticker=code,
+        class_name=class_name,
+        divisible=False,
+        pluggy_type=p_type,
+        pluggy_subtype=p_subtype,
+    )
+
+
+def record_daily_snapshot(
+    session: Session,
+    ref_date: date | None = None,
+) -> PortfolioSnapshot:
+    """Grava ou atualiza o snapshot diário de patrimônio e cota base 100.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        ref_date: Data civil do snapshot (usa ``date.today()`` se omitida).
+
+    Returns:
+        Instância persistida de ``PortfolioSnapshot``.
+    """
+    target_date = ref_date or date.today()
+    summary = portfolio.summary(session)
+    total_value = round(summary.total, 2)
+
+    day_txs = list(
+        session.exec(
+            select(Transaction).where(Transaction.trade_date == target_date)
+        ).all()
+    )
+    net_flow = 0.0
+    for tx in day_txs:
+        if tx.tx_type in (TransactionType.BUY, TransactionType.DEPOSIT):
+            net_flow += tx.total_amount + tx.fees
+        elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
+            net_flow -= tx.total_amount
+    net_flow = round(net_flow, 2)
+
+    day_incomes = list(
+        session.exec(
+            select(IncomeEvent).where(IncomeEvent.pay_date == target_date)
+        ).all()
+    )
+    income_received = round(sum(ev.net_amount for ev in day_incomes), 2)
+
+    prev_snap = session.exec(
+        select(PortfolioSnapshot)
+        .where(PortfolioSnapshot.ref_date < target_date)
+        .order_by(col(PortfolioSnapshot.ref_date).desc())
+        .limit(1)
+    ).first()
+
+    if prev_snap is None:
+        quota_val = 100.0
+    else:
+        quota_val = ledger.compute_next_quota(
+            prev_value=prev_snap.total_value,
+            prev_quota=prev_snap.quota_value,
+            current_value=total_value,
+            net_flow=net_flow,
+        )
+
+    existing = session.exec(
+        select(PortfolioSnapshot).where(PortfolioSnapshot.ref_date == target_date)
+    ).first()
+    now = datetime.now(UTC)
+    if existing is None:
+        snap = PortfolioSnapshot(
+            ref_date=target_date,
+            total_value=total_value,
+            net_flow=net_flow,
+            quota_value=quota_val,
+            income_received=income_received,
+            created_at=now,
+        )
+    else:
+        existing.total_value = total_value
+        existing.net_flow = net_flow
+        existing.quota_value = quota_val
+        existing.income_received = income_received
+        snap = existing
+
+    session.add(snap)
+    session.commit()
+    session.refresh(snap)
+    return snap
+
+
+def _ensure_class(
+    session: Session, classes: dict[str, AssetClass], class_name: str
+) -> int:
+    if class_name not in classes:
+        cls_obj = AssetClass(name=class_name, sort_order=99)
+        session.add(cls_obj)
+        session.flush()
+        classes[class_name] = cls_obj
+    cls_id = classes[class_name].id
+    if cls_id is None:
+        raise ValueError(f"Classe {class_name} sem id após flush.")
+    return cls_id
+
+
+def _reconcile_rv_avg_price(session: Session, asset: Asset, active_qty: float) -> None:
+    txs = list(
+        session.exec(
+            select(Transaction)
+            .where(Transaction.ticker == asset.ticker)
+            .order_by(col(Transaction.trade_date), col(Transaction.id))
+        ).all()
+    )
+    if not txs:
+        return
+    entries = [
+        ledger.LedgerEntry(
+            trade_date=t.trade_date,
+            tx_type=t.tx_type,
+            quantity=t.quantity,
+            unit_price=t.unit_price,
+            total_amount=t.total_amount,
+            fees=t.fees,
+        )
+        for t in txs
+    ]
+    calc = ledger.compute_position_from_ledger(entries)
+    qty_matches = abs(calc.quantity - active_qty) <= 1e-4
+    if calc.avg_price > 0 and (qty_matches or asset.avg_price <= 0):
+        asset.avg_price = calc.avg_price
+
+
+def sync_from_pluggy(
+    session: Session,
+    item_id: str | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> PluggySyncResult:
+    """Sincroniza posições, transações e proventos da Pluggy para o Midas.
+
+    Preserva configurações manuais do usuário (peso, preço teto manual, status
+    ``em_revisao``, segmento e notas), deduplica transações/proventos por
+    ``external_id`` e atualiza o snapshot diário de cotas.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        item_id: UUID opcional da conexão Pluggy (usa env/memória se omitido).
+        on_progress: Callback opcional ``(concluido, total)``.
+        transport: Transporte ``httpx`` opcional para testes isolados.
+
+    Returns:
+        ``PluggySyncResult`` com contagens de ativos, transações, proventos e cota.
+
+    Raises:
+        pluggy.PluggyError: Se ``item_id`` não estiver disponível ou a API falhar.
+    """
+    resolved_item = pluggy.resolve_item_id(item_id)
+    if resolved_item is None:
+        raise pluggy.PluggyError(
+            "Nenhum PLUGGY_ITEM_ID configurado para sincronização."
+        )
+
+    investments = pluggy.fetch_investments(
+        resolved_item,
+        include_transactions=True,
+        active_only=False,
+        on_progress=on_progress,
+        transport=transport,
+    )
+
+    classes = ensure_classes(session)
+    all_assets = list(session.exec(select(Asset)).all())
+    by_ticker: dict[str, Asset] = {a.ticker: a for a in all_assets}
+    existing_divisible = [a for a in all_assets if a.divisible]
+
+    existing_tx_ids: set[str] = {
+        ext
+        for ext in session.exec(select(Transaction.external_id)).all()
+        if ext is not None
+    }
+    existing_inc_ids: set[str] = {
+        ext
+        for ext in session.exec(select(IncomeEvent.external_id)).all()
+        if ext is not None
+    }
+
+    now = datetime.now(UTC)
+    tx_added = 0
+    inc_added = 0
+    active_rv: dict[str, tuple[ledger.PluggyInvestmentMeta, float, float]] = {}
+    active_rf: dict[str, tuple[ledger.PluggyInvestmentMeta, float]] = {}
+    seen_closed_rv: set[str] = set()
+    active_count = 0
+
+    for inv in investments:
+        meta = _resolve_investment_meta(inv, existing_divisible)
+        if meta is None:
+            continue
+
+        raw_txs = inv.get("transactions")
+        if isinstance(raw_txs, list):
+            for raw_tx in raw_txs:
+                if not isinstance(raw_tx, dict):
+                    continue
+                classified = ledger.classify_pluggy_transaction(meta, raw_tx)
+                if isinstance(classified, ledger.PluggyNormalizedTx):
+                    if classified.external_id in existing_tx_ids:
+                        continue
+                    session.add(
+                        Transaction(
+                            external_id=classified.external_id,
+                            ticker=classified.ticker,
+                            asset_class=classified.asset_class,
+                            tx_type=classified.tx_type,
+                            trade_date=classified.trade_date,
+                            quantity=classified.quantity,
+                            unit_price=classified.unit_price,
+                            total_amount=classified.total_amount,
+                            fees=classified.fees,
+                            source="pluggy",
+                            notes=classified.notes,
+                            created_at=now,
+                        )
+                    )
+                    existing_tx_ids.add(classified.external_id)
+                    tx_added += 1
+                elif isinstance(classified, ledger.PluggyNormalizedIncome):
+                    if classified.external_id in existing_inc_ids:
+                        continue
+                    session.add(
+                        IncomeEvent(
+                            external_id=classified.external_id,
+                            ticker=classified.ticker,
+                            income_type=classified.income_type,
+                            pay_date=classified.pay_date,
+                            net_amount=classified.net_amount,
+                            source="pluggy",
+                            notes=classified.notes,
+                            created_at=now,
+                        )
+                    )
+                    existing_inc_ids.add(classified.external_id)
+                    inc_added += 1
+
+        if str(inv.get("status") or "").upper() != "ACTIVE":
+            if not meta.divisible:
+                seen_closed_rv.add(meta.ticker)
+            continue
+        active_count += 1
+
+        if meta.divisible:
+            bal = max(0.0, _to_float(inv.get("balance")))
+            prev_meta, prev_bal = active_rf.get(meta.ticker, (meta, 0.0))
+            active_rf[meta.ticker] = (prev_meta, round(prev_bal + bal, 2))
+        else:
+            qty = max(0.0, _to_float(inv.get("quantity")))
+            val = max(0.0, _to_float(inv.get("value")))
+            if qty <= 0:
+                continue
+            prev_entry = active_rv.get(meta.ticker)
+            if prev_entry is None:
+                active_rv[meta.ticker] = (meta, qty, val)
+            else:
+                prev_meta, prev_qty, prev_val = prev_entry
+                active_rv[meta.ticker] = (
+                    prev_meta,
+                    round(prev_qty + qty, 6),
+                    val if val > 0 else prev_val,
+                )
+
+    session.flush()
+
+    assets_updated = 0
+    assets_created = 0
+
+    for ticker, (meta, qty, unit_price) in active_rv.items():
+        cls_id = _ensure_class(session, classes, meta.class_name)
+        asset = by_ticker.get(ticker)
+        if asset is None:
+            asset = Asset(
+                ticker=ticker,
+                asset_class_id=cls_id,
+                segment=DEFAULT_SEGMENTS.get(ticker, ""),
+                divisible=False,
+                weight=1.0,
+            )
+            by_ticker[ticker] = asset
+            assets_created += 1
+        else:
+            assets_updated += 1
+        asset.quantity = round(qty, 6)
+        if unit_price > 0 and asset.current_price <= 0:
+            asset.current_price = round(unit_price, 4)
+            asset.price_updated_at = now
+        _reconcile_rv_avg_price(session, asset, qty)
+        session.add(asset)
+
+    for closed_ticker in seen_closed_rv - set(active_rv.keys()):
+        existing_closed = by_ticker.get(closed_ticker)
+        if (
+            existing_closed is not None
+            and not existing_closed.divisible
+            and existing_closed.quantity > 0
+        ):
+            existing_closed.quantity = 0.0
+            session.add(existing_closed)
+            assets_updated += 1
+
+    for ticker, (meta, total_bal) in active_rf.items():
+        cls_id = _ensure_class(session, classes, meta.class_name)
+        asset = by_ticker.get(ticker)
+        if asset is None:
+            asset = Asset(
+                ticker=ticker,
+                asset_class_id=cls_id,
+                segment="Renda Fixa · Pós-fixado",
+                divisible=True,
+                weight=1.0,
+            )
+            by_ticker[ticker] = asset
+            assets_created += 1
+        else:
+            assets_updated += 1
+        asset.balance = round(total_bal, 2)
+        session.add(asset)
+
+    session.commit()
+    snap = record_daily_snapshot(session)
+
+    logger.info(
+        "Pluggy sync concluído: inv=%d active=%d updated=%d created=%d tx=+%d inc=+%d",
+        len(investments),
+        active_count,
+        assets_updated,
+        assets_created,
+        tx_added,
+        inc_added,
+    )
+    return PluggySyncResult(
+        item_id=resolved_item,
+        investments_seen=len(investments),
+        active_investments=active_count,
+        assets_updated=assets_updated,
+        assets_created=assets_created,
+        transactions_added=tx_added,
+        income_events_added=inc_added,
+        snapshot_quota=snap.quota_value,
+    )

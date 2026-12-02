@@ -7,7 +7,17 @@ from zoneinfo import ZoneInfo
 
 from sqlmodel import Session
 
-from app.services import analytics, events, fundamentals, jobs, quotes, screener
+from app.core import config
+from app.services import (
+    analytics,
+    events,
+    fundamentals,
+    jobs,
+    pluggy,
+    pluggy_sync,
+    quotes,
+    screener,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +162,24 @@ def run_risk_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
     return f"{msg} Sem dados: {len(failed)}" if failed else msg
 
 
+def run_pluggy_sync_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
+    """Sincroniza carteira, ledger e proventos via Open Finance (Pluggy).
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        on_progress: Callback de progresso (concluído, total).
+
+    Returns:
+        Resumo da sincronização (ativos, transações e proventos importados).
+    """
+    res = pluggy_sync.sync_from_pluggy(session, on_progress=on_progress)
+    return (
+        f"Pluggy sincronizado: {res.assets_updated + res.assets_created} ativos, "
+        f"+{res.transactions_added} transações, +{res.income_events_added} proventos "
+        f"(cota {res.snapshot_quota:.2f})."
+    )
+
+
 def run_events_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
     """Sincroniza Fatos Relevantes e Avisos aos Acionistas da CVM (IPE).
 
@@ -192,6 +220,12 @@ _DAILY_JOBS: tuple[tuple[str, int, jobs.JobFn, str], ...] = (
         run_risk_job,
         "Atualização diária do histórico de 2 anos (B3)...",
     ),
+    (
+        "pluggy_sync",
+        50,
+        run_pluggy_sync_job,
+        "Sincronização diária Open Finance (Pluggy)...",
+    ),
 )
 
 
@@ -222,6 +256,10 @@ def trigger_next_daily_job(
 
     for job_name, min_minute, fn, message in _DAILY_JOBS:
         if last_run_by_job.get(job_name) == today:
+            continue
+        if job_name == "pluggy_sync" and (
+            not config.is_pluggy_enabled() or pluggy.resolve_item_id() is None
+        ):
             continue
         if local.hour == 19 and local.minute < min_minute:
             continue

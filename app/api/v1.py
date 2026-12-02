@@ -19,10 +19,19 @@ from app.database.models import (
     AssetClass,
     AssetFundamentals,
     MarketEvent,
+    Transaction,
     WatchlistAsset,
 )
 from app.database.session import get_session
-from app.services import analytics, metrics, pluggy, portfolio, rebalance, screener
+from app.services import (
+    analytics,
+    metrics,
+    performance,
+    pluggy,
+    portfolio,
+    rebalance,
+    screener,
+)
 from app.services.valuation import ValuationInput, evaluate_asset
 
 router = APIRouter(prefix="/api/v1", tags=["api-v1"])
@@ -655,6 +664,7 @@ def api_pluggy_item(item_id: Annotated[str | None, Query()] = None) -> Response:
 def api_pluggy_investments(
     item_id: Annotated[str | None, Query()] = None,
     include_transactions: Annotated[bool, Query()] = False,
+    active_only: Annotated[bool, Query()] = True,
 ) -> Response:
     """Consulta investimentos ao vivo na Pluggy (Meu Pluggy / Open Finance).
 
@@ -663,6 +673,7 @@ def api_pluggy_investments(
             ``itemId`` recebido via webhook/widget quando omitido).
         include_transactions: Se ``True``, inclui o histórico de transações de
             cada investimento retornado pela Pluggy.
+        active_only: Se ``True`` (padrão), retorna apenas posições ativas.
 
     Returns:
         Resposta JSON com os investimentos retornados pela Pluggy.
@@ -691,6 +702,7 @@ def api_pluggy_investments(
         items = pluggy.fetch_investments(
             resolved_item,
             include_transactions=include_transactions,
+            active_only=active_only,
         )
     except pluggy.PluggyError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -700,9 +712,113 @@ def api_pluggy_investments(
             {
                 "item_id": resolved_item,
                 "include_transactions": include_transactions,
+                "active_only": active_only,
                 "count": len(items),
             }
         ),
         "investments": items,
+    }
+    return _json_response(payload)
+
+
+@router.get("/portfolio/performance")
+def api_portfolio_performance(session: SessionDep) -> Response:
+    """Retorna performance estilo Ward (XIRR real, TWR cotas e proventos).
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Resposta JSON com auditorias XIRR/TWR/Drawdown, curva de cotas e renda.
+    """
+    report = performance.build_performance_report(session)
+    payload: dict[str, object] = {
+        "metadata": _base_metadata(),
+        **report,
+    }
+    return _json_response(payload)
+
+
+@router.get("/ledger/transactions")
+def api_ledger_transactions(
+    session: SessionDep,
+    ticker: Annotated[str | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> Response:
+    """Lista movimentações persistidas no ledger ordenadas da mais recente à antiga.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        ticker: Filtro opcional por código de ativo.
+        limit: Quantidade máxima de registros retornados (1 a 500).
+
+    Returns:
+        Resposta JSON com transações auditáveis do ledger.
+    """
+    stmt = select(Transaction)
+    norm_ticker = ticker.strip() if ticker else None
+    if norm_ticker:
+        stmt = stmt.where(
+            col(Transaction.ticker).in_([norm_ticker, norm_ticker.upper()])
+        )
+    stmt = stmt.order_by(
+        col(Transaction.trade_date).desc(), col(Transaction.id).desc()
+    ).limit(limit)
+    rows = list(session.exec(stmt).all())
+
+    payload: dict[str, object] = {
+        "metadata": _base_metadata(
+            {
+                "ticker_filter": norm_ticker,
+                "limit": limit,
+                "count": len(rows),
+            }
+        ),
+        "transactions": [
+            {
+                "id": tx.id,
+                "external_id": tx.external_id,
+                "trade_date": _iso(tx.trade_date),
+                "ticker": tx.ticker,
+                "asset_class": tx.asset_class,
+                "tx_type": tx.tx_type.value,
+                "quantity": tx.quantity,
+                "unit_price": tx.unit_price,
+                "total_amount_brl": round(tx.total_amount, 2),
+                "fees_brl": round(tx.fees, 4),
+                "source": tx.source,
+                "notes": tx.notes,
+            }
+            for tx in rows
+        ],
+    }
+    return _json_response(payload)
+
+
+@router.get("/ledger/income")
+def api_ledger_income(
+    session: SessionDep,
+    months: Annotated[int, Query(ge=0, le=120)] = 12,
+    ticker: Annotated[str | None, Query()] = None,
+) -> Response:
+    """Lista e agrega proventos líquidos recebidos no ledger.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        months: Janela em meses (0 retorna todo o histórico disponível).
+        ticker: Filtro opcional por código de ativo.
+
+    Returns:
+        Resposta JSON com totais, série mensal, ranking por ativo e eventos.
+    """
+    report = performance.build_income_report(session, months=months, ticker=ticker)
+    payload: dict[str, object] = {
+        "metadata": _base_metadata(
+            {
+                "months": months,
+                "ticker_filter": ticker.strip().upper() if ticker else None,
+            }
+        ),
+        **report,
     }
     return _json_response(payload)

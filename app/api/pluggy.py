@@ -11,7 +11,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app.core import config
-from app.services import pluggy
+from app.services import jobs, pluggy, scheduler
 
 logger = logging.getLogger(__name__)
 
@@ -87,18 +87,32 @@ async def pluggy_webhook(request: Request) -> Response:
         event.event_id,
         event.item_id,
     )
+    sync_triggered = False
     if event.event == "item/error":
         logger.warning(
             "Webhook Pluggy reportou erro no item %s: %s",
             event.item_id,
             event.error_message,
         )
+    elif (
+        event.event in ("item/created", "item/updated")
+        and config.is_pluggy_enabled()
+        and pluggy.resolve_item_id(event.item_id) is not None
+        and not config.TESTING
+    ):
+        jobs.trigger(
+            "pluggy_sync",
+            scheduler.run_pluggy_sync_job,
+            "Sincronizando carteira via Pluggy (webhook)...",
+        )
+        sync_triggered = True
 
     return _json_response(
         {
             "received": True,
             "event": event.event,
             "eventId": event.event_id,
+            "sync_triggered": sync_triggered,
         }
     )
 
