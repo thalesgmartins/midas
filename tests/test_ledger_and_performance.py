@@ -471,3 +471,21 @@ def test_performance_and_ledger_v1_endpoints() -> None:
         r_inc = client.get("/api/v1/ledger/income?months=12")
         assert r_inc.status_code == 200
         assert r_inc.json()["total_net_brl"] == pytest.approx(50.0)
+
+        # Tela Web /evolucao (abas proventos e transacoes + filtro ticker)
+        r_web = client.get("/evolucao")
+        assert r_web.status_code == 200
+        assert "Crescimento Mensal de Proventos" in r_web.text
+        assert "BBAS3" in r_web.text
+
+        r_tx_tab = client.get("/evolucao?aba=transacoes&ticker=bbas3")
+        assert r_tx_tab.status_code == 200
+        assert "Compra" in r_tx_tab.text
+
+
+def test_evolucao_page_renders_empty_state_without_ledger() -> None:
+    """Tela /evolucao exibe estado vazio orientativo quando ledger está vazio."""
+    with TestClient(app) as client:
+        resp = client.get("/evolucao")
+        assert resp.status_code == 200
+        assert "Ledger ainda sem movimentações" in resp.text

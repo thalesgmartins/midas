@@ -1,0 +1,504 @@
+{% extends "base.html" %}
+{% block title %}Evolução &amp; Proventos — Midas{% endblock %}
+{% block content %}
+  {% set s = perf.summary %}
+  {% set audits = perf.ward_style_audits %}
+  {% set xirr = audits.xirr_tir %}
+  {% set twr = audits.twr_quota %}
+
+  <!-- Cabeçalho + Botão de Sync Pluggy -->
+  <section class="flex flex-wrap items-center justify-between gap-4 mb-6">
+    <div>
+      <h1 class="text-xl font-semibold text-offwhite flex items-center gap-2">
+        <i class="mdi mdi-chart-areaspline text-sage"></i>
+        <span>Evolução, Rentabilidade &amp; Proventos</span>
+      </h1>
+      <p class="text-xs text-muted mt-1">
+        Histórico auditável do ledger (estilo Ward): TIR real, curva de cotas, crescimento mensal de proventos e extrato completo.
+      </p>
+    </div>
+    <div class="flex items-center gap-3">
+      <div id="evolucao-sync-msg">
+        {% if recent_jobs and recent_jobs.get('pluggy_sync') %}
+          {% with job = recent_jobs.get('pluggy_sync') %}{% include "partials/job_status.html" %}{% endwith %}
+        {% endif %}
+      </div>
+      {% if pluggy and pluggy.enabled and pluggy.active_item_id %}
+        <button hx-post="/pluggy/sincronizar" hx-target="#evolucao-sync-msg"
+                class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
+          <i class="mdi mdi-sync text-base leading-none"></i>
+          <span>Sincronizar Pluggy</span>
+        </button>
+      {% else %}
+        <a href="/importar"
+           class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
+          <i class="mdi mdi-connection text-marine text-base leading-none"></i>
+          <span>Configurar Pluggy</span>
+        </a>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if not perf.has_ledger %}
+    <div class="bg-surface border border-white/[0.08] rounded-2xl p-8 text-center mb-6">
+      <i class="mdi mdi-chart-timeline-variant text-4xl text-marine"></i>
+      <h2 class="text-base font-semibold text-offwhite mt-3">Ledger ainda sem movimentações</h2>
+      <p class="text-xs text-muted mt-1 max-w-md mx-auto">
+        Conecte sua conta via Open Finance (Pluggy) em <a href="/importar" class="text-marine underline">Importar &amp; Sync</a> e clique em <strong>Sincronizar carteira e ledger</strong> para popular todo o histórico de compras, vendas e proventos.
+      </p>
+    </div>
+  {% else %}
+    <!-- 4 KPIs Principais -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
+        <div class="text-xs text-muted">Patrimônio Atual</div>
+        <div class="num text-2xl font-semibold text-offwhite mt-2">{{ s.current_value_brl|brl }}</div>
+        <div class="text-xs text-muted mt-1.5">
+          Investido líquido: <span class="num text-offwhite">{{ s.net_pocket_invested_brl|brl }}</span>
+        </div>
+      </div>
+
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
+        <div class="text-xs text-muted">Lucro Total (Preço + Proventos)</div>
+        <div class="num text-2xl font-semibold mt-2 {{ 'text-sage' if s.total_profit_brl >= 0 else 'text-rose-400' }}">
+          {{ '+' if s.total_profit_brl > 0 else '' }}{{ s.total_profit_brl|brl }}
+        </div>
+        <div class="text-xs text-muted mt-1.5">
+          {% if s.simple_return_on_net_invested_pct is not none %}
+            <span class="num {{ 'text-sage' if s.simple_return_on_net_invested_pct >= 0 else 'text-rose-400' }}">
+              {{ '%+.2f%%'|format(s.simple_return_on_net_invested_pct)|replace('.', ',') }}
+            </span>
+          {% else %}
+            —
+          {% endif %}
+          · Taxas: <span class="num text-offwhite">{{ s.total_fees_brl|brl }}</span>
+        </div>
+      </div>
+
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
+        <div class="text-xs text-muted">TIR / XIRR Real (Anualizada)</div>
+        <div class="num text-2xl font-semibold mt-2 {{ 'text-sage' if (xirr.value is not none and xirr.value >= 0) else ('text-rose-400' if xirr.value is not none else 'text-muted') }}">
+          {% if xirr.value is not none %}
+            {{ '%+.2f%%'|format(xirr.value)|replace('.', ',') }} <span class="text-xs font-normal text-muted">a.a.</span>
+          {% else %}
+            —
+          {% endif %}
+        </div>
+        <div class="text-xs text-muted mt-1.5">
+          Base: <span class="num text-offwhite">{{ s.transactions_count }}</span> movs · desde <span class="num text-offwhite">{{ s.first_transaction_date or '—' }}</span>
+        </div>
+      </div>
+
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
+        <div class="text-xs text-muted">Proventos Recebidos (Total)</div>
+        <div class="num text-2xl font-semibold text-sage mt-2">{{ s.total_income_received_brl|brl }}</div>
+        <div class="text-xs text-muted mt-1.5">
+          Média: <span class="num text-offwhite">{{ income.monthly_avg_brl|brl }}/mês</span> · <span class="num text-offwhite">{{ s.income_events_count }}</span> pagamentos
+        </div>
+      </div>
+    </section>
+
+    <!-- Memória de Cálculo Auditável (estilo Ward) -->
+    <details class="bg-surface border border-white/[0.08] rounded-2xl p-4 mb-6 group">
+      <summary class="cursor-pointer text-xs font-medium text-offwhite flex items-center justify-between list-none">
+        <span class="flex items-center gap-2">
+          <i class="mdi mdi-calculator-variant-outline text-marine text-base"></i>
+          <span>Memória de Cálculo Auditável (estilo Ward)</span>
+        </span>
+        <i class="mdi mdi-chevron-down text-muted group-open:rotate-180 transition-transform"></i>
+      </summary>
+      <div class="mt-3 pt-3 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-muted leading-relaxed">
+        <div class="bg-deep border border-white/[0.06] rounded-xl p-3.5">
+          <div class="text-offwhite font-medium mb-1">Lucro Total (sem dupla contagem)</div>
+          <code class="num text-[11px] text-marine block mb-2">Patrimônio + Resgates + Proventos - Aportes</code>
+          <div class="num text-[11px] space-y-0.5">
+            <div>Patrimônio: <span class="text-offwhite">{{ s.current_value_brl|brl }}</span></div>
+            <div>Resgates: <span class="text-offwhite">+{{ s.total_withdrawn_brl|brl }}</span></div>
+            <div>Proventos: <span class="text-sage">+{{ s.total_income_received_brl|brl }}</span></div>
+            <div>Aportes (+ taxas): <span class="text-rose-400">-{{ s.total_invested_brl|brl }}</span></div>
+          </div>
+        </div>
+        <div class="bg-deep border border-white/[0.06] rounded-xl p-3.5">
+          <div class="text-offwhite font-medium mb-1">XIRR / TIR do Bolso</div>
+          <code class="num text-[11px] text-marine block mb-2">{{ xirr.formula }}</code>
+          <div class="num text-[11px] space-y-0.5">
+            <div>Fluxos avaliados: <span class="text-offwhite">{{ xirr.inputs.cash_flows_count }}</span></div>
+            <div>Saídas totais: <span class="text-offwhite">{{ (xirr.inputs.total_outflows_brl or 0)|brl }}</span></div>
+            <div>Entradas + valor atual: <span class="text-offwhite">{{ (xirr.inputs.total_inflows_brl or 0)|brl }}</span></div>
+          </div>
+        </div>
+        <div class="bg-deep border border-white/[0.06] rounded-xl p-3.5">
+          <div class="text-offwhite font-medium mb-1">TWR (Sistema de Cotas Base 100)</div>
+          <code class="num text-[11px] text-marine block mb-2">{{ twr.formula }}</code>
+          <div class="num text-[11px] space-y-0.5">
+            <div>Snapshots diários: <span class="text-offwhite">{{ s.snapshots_count }}</span></div>
+            <div>Cota atual: <span class="text-offwhite">{{ '%.2f'|format(quota_list[-1].quota)|replace('.', ',') if quota_list else '100,00' }}</span></div>
+            <div class="text-muted">{{ twr.notes }}</div>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Bloco 1: Crescimento Mensal de Proventos + Ranking de Pagadores -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      <!-- Gráfico de Barras Mensais de Proventos -->
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6 flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2 mb-5">
+          <div>
+            <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
+              <i class="mdi mdi-cash-multiple text-sage text-base"></i>
+              <span>Crescimento Mensal de Proventos</span>
+            </h2>
+            <p class="text-xs text-muted mt-0.5">
+              Últimos {{ monthly_income_bars|length }} meses efetivamente recebidos{% if ticker_filter %} ({{ ticker_filter }}){% endif %}.
+            </p>
+          </div>
+          {% if monthly_income_bars %}
+            <div class="text-right">
+              <div class="text-[11px] text-muted">Último mês</div>
+              <div class="num text-sm font-semibold text-sage">{{ monthly_income_bars[-1].value|brl }}</div>
+            </div>
+          {% endif %}
+        </div>
+
+        {% if monthly_income_bars %}
+          <div class="flex items-end justify-between gap-2 pt-4 pb-1" style="height: 210px;">
+            {% for bar in monthly_income_bars %}
+              <div class="flex-1 flex flex-col items-center justify-end h-full min-w-0">
+                <span class="num text-[10px] text-offwhite mb-1 truncate">
+                  {{ '%.2f'|format(bar.value)|replace('.', ',') }}
+                </span>
+                <div class="w-full max-w-[34px] rounded-t-lg bg-sage/80 hover:bg-sage transition-colors"
+                     style="height: {{ bar.pct_height }}%;"
+                     title="{{ bar.label }}: {{ bar.value|brl }}">
+                </div>
+                <span class="num text-[10px] text-muted mt-2 truncate">{{ bar.label }}</span>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="py-12 text-center text-xs text-muted">
+            Sem proventos registrados para o filtro atual.
+          </div>
+        {% endif %}
+      </div>
+
+      <!-- Ranking de Maiores Pagadores -->
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
+              <i class="mdi mdi-trophy-outline text-amber-400 text-base"></i>
+              <span>Proventos por Ativo</span>
+            </h2>
+            <p class="text-xs text-muted mt-0.5">Participação acumulada na renda recebida.</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            {% for tkey, tval in income.by_type_brl.items() %}
+              <span class="px-2.5 py-0.5 rounded-full bg-deep border border-white/[0.08] text-muted">
+                {{ 'FIIs' if tkey == 'rendimento_fii' else ('Dividendos' if tkey == 'dividendo' else tkey|upper) }}:
+                <strong class="num text-offwhite">{{ tval|brl }}</strong>
+              </span>
+            {% endfor %}
+          </div>
+        </div>
+
+        {% if ticker_bars %}
+          <div class="space-y-2.5 max-h-[240px] overflow-y-auto pr-1">
+            {% for item in ticker_bars %}
+              <div>
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <a href="/evolucao?ticker={{ item.ticker }}&aba={{ active_tab }}"
+                     class="font-medium text-offwhite hover:text-marine transition-colors">
+                    {{ item.ticker }}
+                  </a>
+                  <span class="num text-offwhite">
+                    {{ item.value|brl }}
+                    <span class="text-muted text-[11px]">({{ item.share_pct|pct(1) }})</span>
+                  </span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-deep overflow-hidden">
+                  <div class="h-full rounded-full bg-marine" style="width: {{ item.share_pct }}%;"></div>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="py-12 text-center text-xs text-muted">Sem proventos por ativo.</div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Bloco 2: Evolução de Capital Acumulado + Curva de Cotas (TWR) -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      <!-- Capital Acumulado Mensal -->
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6">
+        <div class="flex items-start justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
+              <i class="mdi mdi-trending-up text-marine text-base"></i>
+              <span>Evolução do Capital Aportado (Acumulado)</span>
+            </h2>
+            <p class="text-xs text-muted mt-0.5">
+              Fluxo líquido acumulado de compras/aportes menos vendas/resgates.
+            </p>
+          </div>
+          {% if recent_flows %}
+            <div class="text-right">
+              <div class="text-[11px] text-muted">Acumulado</div>
+              <div class="num text-sm font-semibold text-offwhite">{{ recent_flows[-1].cumulative_net_brl|brl }}</div>
+            </div>
+          {% endif %}
+        </div>
+
+        {% if recent_flows %}
+          <div class="bg-deep border border-white/[0.06] rounded-xl p-3 mb-4">
+            <svg viewBox="0 0 560 140" class="w-full h-36 overflow-visible">
+              <defs>
+                <linearGradient id="midasFlowGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#2174c4" stop-opacity="0.35"></stop>
+                  <stop offset="100%" stop-color="#2174c4" stop-opacity="0.02"></stop>
+                </linearGradient>
+              </defs>
+              {% if flow_chart.area %}
+                <polygon points="{{ flow_chart.area }}" fill="url(#midasFlowGrad)"></polygon>
+                <polyline points="{{ flow_chart.points }}" fill="none" stroke="#2174c4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></polyline>
+              {% endif %}
+              {% for dot in flow_chart.dots %}
+                <circle cx="{{ dot[0] }}" cy="{{ dot[1] }}" r="3.5" fill="#719a72" stroke="#01161c" stroke-width="1.5">
+                  <title>{{ flow_labels[loop.index0] }}: {{ recent_flows[loop.index0].cumulative_net_brl|brl }} (fluxo mês: {{ recent_flows[loop.index0].net_flow_brl|brl }})</title>
+                </circle>
+              {% endfor %}
+            </svg>
+            <div class="flex items-center justify-between text-[10px] text-muted num mt-1 px-1">
+              <span>{{ flow_labels[0] }}</span>
+              <span>Mín: {{ flow_chart.min_val|brl }} · Máx: {{ flow_chart.max_val|brl }}</span>
+              <span>{{ flow_labels[-1] }}</span>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
+                  <th class="py-1.5 font-medium">Mês</th>
+                  <th class="py-1.5 text-right font-medium">Aportes</th>
+                  <th class="py-1.5 text-right font-medium">Resgates</th>
+                  <th class="py-1.5 text-right font-medium">Fluxo Líq.</th>
+                  <th class="py-1.5 text-right font-medium">Proventos</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/[0.05] num">
+                {% for fl in recent_flows[-6:]|reverse %}
+                  <tr>
+                    <td class="py-1.5 text-offwhite">{{ fl.month }}</td>
+                    <td class="py-1.5 text-right text-offwhite">{{ fl.invested_brl|brl }}</td>
+                    <td class="py-1.5 text-right text-muted">{{ fl.withdrawn_brl|brl }}</td>
+                    <td class="py-1.5 text-right {{ 'text-sage' if fl.net_flow_brl >= 0 else 'text-rose-400' }}">
+                      {{ '+' if fl.net_flow_brl > 0 else '' }}{{ fl.net_flow_brl|brl }}
+                    </td>
+                    <td class="py-1.5 text-right text-sage">{{ fl.income_brl|brl }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <div class="py-10 text-center text-xs text-muted">Sem fluxos mensais registrados.</div>
+        {% endif %}
+      </div>
+
+      <!-- Curva de Cotas (TWR Base 100) -->
+      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6 flex flex-col justify-between">
+        <div>
+          <div class="flex items-start justify-between gap-2 mb-4">
+            <div>
+              <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
+                <i class="mdi mdi-chart-line text-sage text-base"></i>
+                <span>Rentabilidade por Cotas (TWR — Base 100)</span>
+              </h2>
+              <p class="text-xs text-muted mt-0.5">
+                Mede a performance pura da estratégia, imune ao tamanho dos aportes.
+              </p>
+            </div>
+            <div class="text-right">
+              <div class="text-[11px] text-muted">TWR Acumulado</div>
+              <div class="num text-sm font-semibold {{ 'text-sage' if (twr.value is not none and twr.value >= 0) else ('text-rose-400' if twr.value is not none else 'text-offwhite') }}">
+                {% if twr.value is not none %}
+                  {{ '%+.2f%%'|format(twr.value)|replace('.', ',') }}
+                {% else %}
+                  Base 100,00
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          {% if quota_list|length >= 2 %}
+            <div class="bg-deep border border-white/[0.06] rounded-xl p-3 mb-4">
+              <svg viewBox="0 0 560 140" class="w-full h-36 overflow-visible">
+                <defs>
+                  <linearGradient id="midasQuotaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#719a72" stop-opacity="0.35"></stop>
+                    <stop offset="100%" stop-color="#719a72" stop-opacity="0.02"></stop>
+                  </linearGradient>
+                </defs>
+                <polygon points="{{ quota_chart.area }}" fill="url(#midasQuotaGrad)"></polygon>
+                <polyline points="{{ quota_chart.points }}" fill="none" stroke="#719a72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></polyline>
+              </svg>
+              <div class="flex items-center justify-between text-[10px] text-muted num mt-1 px-1">
+                <span>{{ quota_list[0].date }}</span>
+                <span>Cota mín: {{ '%.2f'|format(quota_chart.min_val)|replace('.', ',') }} · máx: {{ '%.2f'|format(quota_chart.max_val)|replace('.', ',') }}</span>
+                <span>{{ quota_list[-1].date }}</span>
+              </div>
+            </div>
+          {% else %}
+            <div class="bg-deep border border-white/[0.06] rounded-xl p-5 mb-4">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-sage/15 border border-sage/30 flex items-center justify-center shrink-0">
+                  <span class="num text-xs font-semibold text-sage">100</span>
+                </div>
+                <div class="text-xs text-muted leading-relaxed">
+                  <strong class="text-offwhite block mb-0.5">Ponto inicial da cota gravado!</strong>
+                  {% if quota_list %}
+                    Primeiro snapshot salvo em <span class="num text-offwhite">{{ quota_list[-1].date }}</span> com patrimônio de <span class="num text-offwhite">{{ quota_list[-1].total_value_brl|brl }}</span>. A partir dos próximos fechamentos diários automáticos (19h BRT), a curva de TWR será desenhada automaticamente aqui.
+                  {% else %}
+                    Rode uma sincronização para gravar o primeiro ponto da cota.
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          {% endif %}
+        </div>
+
+        {% if quota_list %}
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead>
+                <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
+                  <th class="py-1.5 font-medium">Data</th>
+                  <th class="py-1.5 text-right font-medium">Patrimônio</th>
+                  <th class="py-1.5 text-right font-medium">Fluxo Dia</th>
+                  <th class="py-1.5 text-right font-medium">Cota</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/[0.05] num">
+                {% for q in quota_list[-6:]|reverse %}
+                  <tr>
+                    <td class="py-1.5 text-offwhite">{{ q.date }}</td>
+                    <td class="py-1.5 text-right text-offwhite">{{ q.total_value_brl|brl }}</td>
+                    <td class="py-1.5 text-right text-muted">{{ q.net_flow_brl|brl }}</td>
+                    <td class="py-1.5 text-right text-sage font-medium">{{ '%.2f'|format(q.quota)|replace('.', ',') }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Bloco 3: Extrato Detalhado do Ledger (Proventos / Movimentações) -->
+    <section class="bg-surface border border-white/[0.08] rounded-2xl p-6">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div class="flex items-center gap-2">
+          <a href="/evolucao?aba=proventos{% if ticker_filter %}&ticker={{ ticker_filter }}{% endif %}"
+             class="px-3.5 py-2 rounded-xl text-xs font-medium transition-colors {{ 'bg-marine/20 text-offwhite border border-marine/40' if active_tab == 'proventos' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
+            Proventos (<span class="num">{{ income.events_count }}</span>)
+          </a>
+          <a href="/evolucao?aba=transacoes{% if ticker_filter %}&ticker={{ ticker_filter }}{% endif %}"
+             class="px-3.5 py-2 rounded-xl text-xs font-medium transition-colors {{ 'bg-marine/20 text-offwhite border border-marine/40' if active_tab == 'transacoes' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
+            Movimentações (<span class="num">{{ transactions|length }}</span>)
+          </a>
+        </div>
+
+        <form method="get" action="/evolucao" class="flex items-center gap-2 text-xs">
+          <input type="hidden" name="aba" value="{{ active_tab }}">
+          <label for="evolucao-ticker-filter" class="text-muted">Ativo:</label>
+          <select id="evolucao-ticker-filter" name="ticker" onchange="this.form.submit()"
+                  class="bg-deep border border-white/[0.08] rounded-xl px-3 py-1.5 text-xs text-offwhite focus:border-marine focus:outline-none">
+            <option value="">Todos os ativos</option>
+            {% for tk in all_tickers %}
+              <option value="{{ tk }}" {% if ticker_filter == tk|upper %}selected{% endif %}>{{ tk }}</option>
+            {% endfor %}
+          </select>
+          {% if ticker_filter %}
+            <a href="/evolucao?aba={{ active_tab }}" class="text-muted hover:text-offwhite underline ml-1">Limpar</a>
+          {% endif %}
+        </form>
+      </div>
+
+      {% if active_tab == 'proventos' %}
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
+                <th class="py-2 font-medium">Data</th>
+                <th class="py-2 font-medium">Ativo</th>
+                <th class="py-2 font-medium">Tipo</th>
+                <th class="py-2 text-right font-medium">Valor Líquido</th>
+                <th class="py-2 text-right font-medium">Origem</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-white/[0.05]">
+              {% for ev in income.events %}
+                <tr class="hover:bg-white/[0.02]">
+                  <td class="py-2 num text-muted">{{ ev.pay_date }}</td>
+                  <td class="py-2 font-medium text-offwhite">{{ ev.ticker }}</td>
+                  <td class="py-2">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sage/15 text-sage border border-sage/30">
+                      {{ 'Rendimento FII' if ev.income_type == 'rendimento_fii' else ('Dividendo' if ev.income_type == 'dividendo' else ev.income_type|upper) }}
+                    </span>
+                  </td>
+                  <td class="py-2 text-right num font-medium text-sage">+{{ ev.net_amount_brl|brl }}</td>
+                  <td class="py-2 text-right text-muted">{{ ev.source }}</td>
+                </tr>
+              {% else %}
+                <tr>
+                  <td colspan="5" class="py-8 text-center text-muted">Nenhum provento encontrado.</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
+                <th class="py-2 font-medium">Data</th>
+                <th class="py-2 font-medium">Ativo</th>
+                <th class="py-2 font-medium">Operação</th>
+                <th class="py-2 text-right font-medium">Qtd.</th>
+                <th class="py-2 text-right font-medium">Preço Un.</th>
+                <th class="py-2 text-right font-medium">Taxas</th>
+                <th class="py-2 text-right font-medium">Total</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-white/[0.05]">
+              {% for tx in transactions %}
+                {% set is_in = tx.tx_type.value in ['buy', 'deposit'] %}
+                <tr class="hover:bg-white/[0.02]">
+                  <td class="py-2 num text-muted">{{ tx.trade_date }}</td>
+                  <td class="py-2 font-medium text-offwhite">{{ tx.ticker }}</td>
+                  <td class="py-2">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-medium {{ 'bg-marine/20 text-marine border border-marine/30' if is_in else 'bg-amber-400/15 text-amber-300 border border-amber-400/30' }}">
+                      {{ 'Compra' if tx.tx_type.value == 'buy' else ('Venda' if tx.tx_type.value == 'sell' else ('Aporte RF' if tx.tx_type.value == 'deposit' else ('Resgate RF' if tx.tx_type.value == 'withdraw' else tx.tx_type.value|upper))) }}
+                    </span>
+                  </td>
+                  <td class="py-2 text-right num text-muted">{{ '%.0f'|format(tx.quantity) if tx.quantity and tx.quantity == tx.quantity|int else ('%.4f'|format(tx.quantity)|replace('.', ',') if tx.quantity else '—') }}</td>
+                  <td class="py-2 text-right num text-muted">{{ tx.unit_price|brl if tx.unit_price > 0 else '—' }}</td>
+                  <td class="py-2 text-right num text-muted">{{ tx.fees|brl if tx.fees > 0 else '—' }}</td>
+                  <td class="py-2 text-right num font-medium text-offwhite">{{ tx.total_amount|brl }}</td>
+                </tr>
+              {% else %}
+                <tr>
+                  <td colspan="7" class="py-8 text-center text-muted">Nenhuma movimentação encontrada.</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

@@ -187,6 +187,7 @@ def build_performance_report(session: Session) -> dict[str, object]:
     )
 
     income_12m = build_income_report(session, months=12)
+    monthly_flows = _build_monthly_flow_series(txs, incomes)
 
     return {
         "has_ledger": bool(txs or incomes),
@@ -216,6 +217,7 @@ def build_performance_report(session: Session) -> dict[str, object]:
             "by_type_brl": income_12m["by_type_brl"],
             "monthly": income_12m["monthly"],
         },
+        "monthly_flows": monthly_flows,
         "quota_curve": [
             {
                 "date": snap.ref_date.isoformat(),
@@ -227,3 +229,52 @@ def build_performance_report(session: Session) -> dict[str, object]:
             for snap in snapshots[-365:]
         ],
     }
+
+
+def _build_monthly_flow_series(
+    txs: list[Transaction],
+    incomes: list[IncomeEvent],
+) -> list[dict[str, object]]:
+    """Agrega aportes, resgates, proventos e capital acumulado mês a mês."""
+    buckets: dict[str, dict[str, float]] = {}
+
+    def _bucket(month_key: str) -> dict[str, float]:
+        if month_key not in buckets:
+            buckets[month_key] = {
+                "invested": 0.0,
+                "withdrawn": 0.0,
+                "income": 0.0,
+            }
+        return buckets[month_key]
+
+    for tx in txs:
+        b = _bucket(tx.trade_date.strftime("%Y-%m"))
+        if tx.tx_type in (TransactionType.BUY, TransactionType.DEPOSIT):
+            b["invested"] += tx.total_amount + max(0.0, tx.fees)
+        elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
+            b["withdrawn"] += tx.total_amount
+
+    for inc in incomes:
+        b = _bucket(inc.pay_date.strftime("%Y-%m"))
+        b["income"] += max(0.0, inc.net_amount)
+
+    series: list[dict[str, object]] = []
+    cumulative = 0.0
+    for month in sorted(buckets):
+        vals = buckets[month]
+        invested = round(vals["invested"], 2)
+        withdrawn = round(vals["withdrawn"], 2)
+        income = round(vals["income"], 2)
+        net_flow = round(invested - withdrawn, 2)
+        cumulative = round(cumulative + net_flow, 2)
+        series.append(
+            {
+                "month": month,
+                "invested_brl": invested,
+                "withdrawn_brl": withdrawn,
+                "net_flow_brl": net_flow,
+                "cumulative_net_brl": cumulative,
+                "income_brl": income,
+            }
+        )
+    return series

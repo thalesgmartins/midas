@@ -14,12 +14,19 @@ from sqlmodel import Session, col, select
 
 from app.core import config
 from app.core.config import BASE_DIR
-from app.database.models import Asset, AssetStatus, BandMode, MarketEvent
+from app.database.models import (
+    Asset,
+    AssetStatus,
+    BandMode,
+    MarketEvent,
+    Transaction,
+)
 from app.database.session import get_session
 from app.services import (
     analytics,
     events,
     jobs,
+    performance,
     pluggy,
     portfolio,
     scheduler,
@@ -213,6 +220,190 @@ def estatisticas_page(
     ctx = _base_context(request, session, "estatisticas")
     ctx.update({"s": summary, "statuses": list(AssetStatus), "query": q.strip()})
     return templates.TemplateResponse(request, "estatisticas.html", ctx)
+
+
+def _format_month_br(ym: str) -> str:
+    months = (
+        "Jan",
+        "Fev",
+        "Mar",
+        "Abr",
+        "Mai",
+        "Jun",
+        "Jul",
+        "Ago",
+        "Set",
+        "Out",
+        "Nov",
+        "Dez",
+    )
+    parts = ym.split("-")
+    if len(parts) != 2:
+        return ym
+    try:
+        idx = int(parts[1]) - 1
+        return f"{months[idx]}/{parts[0][2:]}"
+    except (ValueError, IndexError):
+        return ym
+
+
+def _build_svg_line(
+    values: list[float],
+    width: int = 560,
+    height: int = 140,
+    pad: int = 12,
+) -> dict[str, object]:
+    """Gera pontos SVG (polyline + área) para gráficos leves sem JS externo."""
+    if not values:
+        return {"points": "", "area": "", "min_val": 0.0, "max_val": 0.0, "dots": []}
+    lo = min(values)
+    hi = max(values)
+    span = hi - lo if hi > lo else 1.0
+    n = len(values)
+    inner_w = width - 2 * pad
+    inner_h = height - 2 * pad
+    coords: list[tuple[float, float]] = []
+    for i, val in enumerate(values):
+        x = pad + (inner_w * i / (n - 1)) if n > 1 else width / 2.0
+        y = height - pad - ((val - lo) / span) * inner_h
+        coords.append((round(x, 1), round(y, 1)))
+    pts = " ".join(f"{x},{y}" for x, y in coords)
+    first_x = coords[0][0]
+    last_x = coords[-1][0]
+    area = f"{first_x},{height - pad} {pts} {last_x},{height - pad}"
+    return {
+        "points": pts,
+        "area": area,
+        "min_val": round(lo, 2),
+        "max_val": round(hi, 2),
+        "dots": coords,
+    }
+
+
+@router.get("/evolucao", response_class=HTMLResponse)
+def evolucao_page(
+    request: Request,
+    session: SessionDep,
+    ticker: str = "",
+    aba: str = "proventos",
+) -> HTMLResponse:
+    """Painel de evolução patrimonial, proventos recebidos e extrato do ledger.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        ticker: Filtro opcional por código de ativo.
+        aba: Aba ativa do extrato (``proventos`` ou ``transacoes``).
+
+    Returns:
+        Página HTML com gráficos SVG, memória de cálculo Ward e extrato.
+    """
+    ensure_classes(session)
+    norm_ticker = ticker.strip().upper()
+    active_tab = aba if aba in ("proventos", "transacoes") else "proventos"
+
+    perf = performance.build_performance_report(session)
+    income_all = performance.build_income_report(
+        session, months=0, ticker=norm_ticker or None
+    )
+
+    tx_stmt = select(Transaction)
+    if norm_ticker:
+        tx_stmt = tx_stmt.where(
+            col(Transaction.ticker).in_([norm_ticker, ticker.strip()])
+        )
+    tx_rows = list(
+        session.exec(
+            tx_stmt.order_by(
+                col(Transaction.trade_date).desc(), col(Transaction.id).desc()
+            ).limit(150)
+        ).all()
+    )
+
+    all_tickers = sorted(
+        {t for t in session.exec(select(Transaction.ticker)).all() if t}
+    )
+
+    raw_monthly_inc = income_all.get("monthly")
+    monthly_inc_list = raw_monthly_inc if isinstance(raw_monthly_inc, list) else []
+    max_inc = max(
+        (
+            float(m["net_amount_brl"])
+            for m in monthly_inc_list
+            if isinstance(m, dict) and isinstance(m.get("net_amount_brl"), (int, float))
+        ),
+        default=1.0,
+    )
+    monthly_income_bars = [
+        {
+            "month": str(m["month"]),
+            "label": _format_month_br(str(m["month"])),
+            "value": float(m["net_amount_brl"]),
+            "pct_height": round(
+                max(4.0, (float(m["net_amount_brl"]) / max_inc) * 100.0), 1
+            )
+            if max_inc > 0
+            else 0.0,
+        }
+        for m in monthly_inc_list[-12:]
+        if isinstance(m, dict)
+    ]
+
+    raw_flows = perf.get("monthly_flows")
+    flows_list = raw_flows if isinstance(raw_flows, list) else []
+    recent_flows = [f for f in flows_list[-12:] if isinstance(f, dict)]
+    cum_values = [float(f["cumulative_net_brl"]) for f in recent_flows]
+    flow_chart = _build_svg_line(cum_values)
+    flow_labels = [_format_month_br(str(f["month"])) for f in recent_flows]
+
+    raw_quotas = perf.get("quota_curve")
+    quota_list = (
+        [q for q in raw_quotas if isinstance(q, dict)]
+        if isinstance(raw_quotas, list)
+        else []
+    )
+    quota_chart = _build_svg_line([float(q["quota"]) for q in quota_list])
+
+    raw_by_ticker = income_all.get("by_ticker")
+    by_ticker_list = raw_by_ticker if isinstance(raw_by_ticker, list) else []
+    raw_total_inc = income_all.get("total_net_brl")
+    total_inc_val = (
+        float(raw_total_inc) if isinstance(raw_total_inc, (int, float)) else 0.0
+    )
+    ticker_bars = [
+        {
+            "ticker": str(row["ticker"]),
+            "value": float(row["net_amount_brl"]),
+            "share_pct": round(
+                (float(row["net_amount_brl"]) / total_inc_val) * 100.0, 1
+            )
+            if total_inc_val > 0
+            else 0.0,
+        }
+        for row in by_ticker_list
+        if isinstance(row, dict)
+    ]
+
+    ctx = _base_context(request, session, "evolucao")
+    ctx.update(
+        {
+            "perf": perf,
+            "income": income_all,
+            "monthly_income_bars": monthly_income_bars,
+            "ticker_bars": ticker_bars,
+            "recent_flows": recent_flows,
+            "flow_chart": flow_chart,
+            "flow_labels": flow_labels,
+            "quota_list": quota_list,
+            "quota_chart": quota_chart,
+            "transactions": tx_rows,
+            "all_tickers": all_tickers,
+            "ticker_filter": norm_ticker,
+            "active_tab": active_tab,
+            "pluggy": pluggy.get_webhook_status(),
+        }
+    )
+    return templates.TemplateResponse(request, "evolucao.html", ctx)
 
 
 @router.get("/valuation", response_class=HTMLResponse)
