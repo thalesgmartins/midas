@@ -2,6 +2,13 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.12.0](https://github.com/thalesgmartins/midas/compare/v0.11.0...v0.12.0) (2026-12-03)
+
+
+### Features
+
+* **ui:** aplicar estética Precision Chiaroscuro com contraste legível ([628f34e](https://github.com/thalesgmartins/midas/commit/628f34e920fb5dcd9421d9723fc3fdd32d3840a4))
+
 ## [0.11.0](https://github.com/thalesgmartins/midas/compare/v0.10.0...v0.11.0) (2026-12-02)
 
 
