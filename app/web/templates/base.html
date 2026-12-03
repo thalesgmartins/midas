@@ -5,25 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Midas{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/static/css/tailwind.min.css">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="/static/css/midas.css">
+  <link rel="stylesheet" href="/static/css/midas.css?v=3">
   <script src="/static/js/htmx.min.js"></script>
-  <script src="/static/js/midas.js" defer></script>
+  <script src="/static/js/midas.js?v=2" defer></script>
 </head>
 <body class="bg-ink text-offwhite font-sans antialiased min-h-screen flex">
-  <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-ink/70 backdrop-blur-sm hidden lg:hidden"></div>
-  <!-- Sidebar Fixa Agrupada por Propósito -->
-  <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-60 bg-deep border-r border-white/[0.08] flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
-    <div class="h-16 px-6 flex items-center gap-3 border-b border-white/[0.08]">
-      <img src="/static/images/midas-logo.svg" alt="Midas" class="w-8 h-8 rounded-lg shrink-0">
-      <div>
-        <span class="font-semibold tracking-wide text-offwhite text-base">Midas</span>
-        <span class="block text-[10px] uppercase tracking-widest text-muted">Copiloto de Carteira</span>
-      </div>
+  <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-ink/70 hidden lg:hidden"></div>
+
+  <!-- Sidebar Fixa -->
+  <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-60 bg-surface border-r border-white/[0.08] flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
+    <div class="h-16 px-5 flex items-center gap-3 border-b border-white/[0.08]">
+      <a href="/" class="flex items-center gap-3 min-w-0">
+        <img src="/static/images/midas-logo.svg" alt="Midas" class="w-8 h-8 shrink-0">
+        <div class="min-w-0">
+          <span class="pc-display font-bold tracking-wide text-offwhite text-xl leading-none block">MIDAS</span>
+          <span class="text-[11px] text-muted block mt-0.5">Copiloto de Carteira</span>
+        </div>
+      </a>
     </div>
 
-    <nav class="flex-1 px-3 py-4 space-y-5 text-sm overflow-y-auto">
+    <nav class="flex-1 px-3 py-5 space-y-6 text-sm overflow-y-auto">
       {% set sections = [
         ('Decisão', [
           ('dashboard', '/', 'Central de Aporte', 'mdi-compass-outline', None),
@@ -44,19 +50,19 @@
 
       {% for section_title, items in sections %}
       <div>
-        <div class="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-muted/60">
+        <div class="px-3 mb-2 pc-kicker">
           {{ section_title }}
         </div>
         <div class="space-y-1">
           {% for key, href, label, icon, badge in items %}
           <a href="{{ href }}"
-             class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl transition-colors {{ 'bg-marine/20 text-offwhite border border-marine/40 font-medium' if active_nav == key else 'text-muted hover:text-offwhite hover:bg-white/[0.04]' }}">
-            <span class="flex items-center gap-3 min-w-0">
-              <i class="mdi {{ icon }} text-lg leading-none shrink-0 {{ 'text-marine' if active_nav == key else 'text-muted' }}"></i>
+             class="flex items-center justify-between gap-2 px-3 py-2 text-[13px] transition-colors border-l-2 {{ 'bg-hero text-offwhite border-white font-medium' if active_nav == key else 'border-transparent text-muted hover:text-offwhite hover:bg-white/[0.04]' }}">
+            <span class="flex items-center gap-2.5 min-w-0">
+              <i class="mdi {{ icon }} text-base leading-none shrink-0 {{ 'text-offwhite' if active_nav == key else 'text-muted' }}"></i>
               <span class="truncate">{{ label }}</span>
             </span>
             {% if badge and badge > 0 %}
-            <span class="num text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 shrink-0">{{ badge }}</span>
+            <span class="num text-[11px] font-medium px-1.5 py-0.5 bg-deep text-offwhite border border-white/[0.12] shrink-0">{{ badge }}</span>
             {% endif %}
           </a>
           {% endfor %}
@@ -67,7 +73,7 @@
 
     <div class="p-4 border-t border-white/[0.08]">
       <button hx-post="/cotacoes/atualizar" hx-target="#quote-msg" hx-indicator="#quote-spin"
-              class="w-full flex items-center justify-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite rounded-xl px-3 py-2 text-xs font-medium transition-colors">
+              class="w-full flex items-center justify-center gap-2 bg-hero hover:bg-white/[0.04] border border-white/[0.12] text-offwhite px-3 py-2 text-xs font-medium transition-colors">
         <i class="mdi mdi-refresh text-sage text-sm leading-none"></i>
         <span>Atualizar cotações</span>
       </button>
@@ -87,44 +93,49 @@
   <!-- Conteúdo Principal -->
   <div class="flex-1 flex flex-col min-w-0 lg:pl-60">
     <!-- Header Superior -->
-    <header class="sticky top-0 z-30 h-16 bg-ink/85 backdrop-blur border-b border-white/[0.08] px-4 lg:px-8 flex items-center justify-between gap-4">
+    <header class="sticky top-0 z-30 h-16 bg-ink border-b border-white/[0.08] px-4 lg:px-8 flex items-center justify-between gap-4">
       <div class="flex items-center gap-3 flex-1 max-w-md">
         <button id="sidebar-toggle-btn" type="button"
-                class="lg:hidden p-2 rounded-lg bg-surface border border-white/[0.08] text-muted hover:text-offwhite" aria-label="Menu">
+                class="lg:hidden p-2 bg-surface border border-white/[0.08] text-muted hover:text-offwhite" aria-label="Menu">
           <i class="mdi mdi-menu text-lg leading-none"></i>
         </button>
         <form action="/estatisticas" method="get" class="relative flex-1">
           <i class="mdi mdi-magnify text-muted text-base leading-none absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
           <input id="global-ticker-search" name="q" value="{{ query|default('') }}" placeholder="Buscar ticker ou segmento..."
-                 class="w-full bg-deep border border-white/[0.08] focus:border-marine focus:outline-none rounded-xl pl-9 pr-3 py-1.5 text-sm text-offwhite placeholder:text-muted/70 transition-colors">
+                 class="w-full bg-surface border border-white/[0.08] focus:border-marine focus:outline-none pl-9 pr-3 py-1.5 text-sm text-offwhite transition-colors">
         </form>
       </div>
 
       <div class="flex items-center gap-3">
-        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface border border-white/[0.08] text-xs text-muted">
-          <i class="mdi mdi-circle text-[8px] {{ 'text-sage' if last_quote_at else 'text-muted/50' }}"></i>
+        <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-surface border border-white/[0.08] text-xs text-muted">
+          <span class="pc-dot inline-block w-1.5 h-1.5" style="background-color: {{ '#22c55e' if last_quote_at else '#8c8c96' }};"></span>
           <span>
             {% if last_quote_at %}
               Cotações: <span class="num text-offwhite">{{ last_quote_at|brt }}</span>
             {% else %}
-              Cotações do CSV
+              Modo local
             {% endif %}
           </span>
         </div>
         {% if auth_enabled %}
         <a href="/logout" title="Sair da sessão"
-           class="p-2 rounded-xl bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">
+           class="p-2 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">
           <i class="mdi mdi-logout text-base leading-none"></i>
         </a>
+        {% else %}
+        <a href="/login" title="Pré-visualizar tela de login"
+           class="px-2.5 py-1.5 bg-surface hover:bg-hero border border-white/[0.08] text-xs text-muted hover:text-offwhite transition-colors">
+          Login
+        </a>
         {% endif %}
-        <div class="w-8 h-8 rounded-full bg-hero border border-marine/30 flex items-center justify-center text-xs font-semibold text-offwhite"
+        <div class="w-8 h-8 bg-surface border border-white/[0.12] flex items-center justify-center text-xs pc-mono font-medium text-offwhite"
              title="{{ current_user.email if current_user else 'Uso local' }}">
           {{ (current_user.name or current_user.email)[:2]|upper if current_user else 'MD' }}
         </div>
       </div>
     </header>
 
-    <main class="flex-1 px-4 lg:px-8 py-6 max-w-[1400px] w-full mx-auto">
+    <main class="flex-1 px-4 lg:px-8 py-7 max-w-[1400px] w-full mx-auto">
       {% block content %}{% endblock %}
     </main>
   </div>

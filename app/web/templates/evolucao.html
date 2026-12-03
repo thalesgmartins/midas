@@ -7,14 +7,13 @@
   {% set twr = audits.twr_quota %}
 
   <!-- Cabeçalho + Botão de Sync Pluggy -->
-  <section class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <section class="flex flex-wrap items-end justify-between gap-4 mb-6 pb-5 border-b border-white/[0.08]">
     <div>
-      <h1 class="text-xl font-semibold text-offwhite flex items-center gap-2">
-        <i class="mdi mdi-chart-areaspline text-sage"></i>
-        <span>Evolução, Rentabilidade &amp; Proventos</span>
+      <h1 class="text-3xl font-bold text-offwhite leading-none">
+        Evolução, Rentabilidade &amp; Proventos
       </h1>
-      <p class="text-xs text-muted mt-1">
-        Histórico auditável do ledger (estilo Ward): TIR real, curva de cotas, crescimento mensal de proventos e extrato completo.
+      <p class="text-xs text-muted mt-1.5">
+        Histórico auditável do ledger: TIR real, curva de cotas, crescimento mensal de proventos e extrato completo.
       </p>
     </div>
     <div class="flex items-center gap-3">
@@ -25,14 +24,14 @@
       </div>
       {% if pluggy and pluggy.enabled and pluggy.active_item_id %}
         <button hx-post="/pluggy/sincronizar" hx-target="#evolucao-sync-msg"
-                class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
-          <i class="mdi mdi-sync text-base leading-none"></i>
+                class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5">
+          <i class="mdi mdi-sync text-sm leading-none"></i>
           <span>Sincronizar Pluggy</span>
         </button>
       {% else %}
         <a href="/importar"
-           class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
-          <i class="mdi mdi-connection text-marine text-base leading-none"></i>
+           class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite pc-mono uppercase text-[11px] tracking-wider px-4 py-2.5 transition-colors">
+          <i class="mdi mdi-connection text-sm leading-none"></i>
           <span>Configurar Pluggy</span>
         </a>
       {% endif %}
@@ -40,30 +39,30 @@
   </section>
 
   {% if not perf.has_ledger %}
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-8 text-center mb-6">
-      <i class="mdi mdi-chart-timeline-variant text-4xl text-marine"></i>
-      <h2 class="text-base font-semibold text-offwhite mt-3">Ledger ainda sem movimentações</h2>
-      <p class="text-xs text-muted mt-1 max-w-md mx-auto">
-        Conecte sua conta via Open Finance (Pluggy) em <a href="/importar" class="text-marine underline">Importar &amp; Sync</a> e clique em <strong>Sincronizar carteira e ledger</strong> para popular todo o histórico de compras, vendas e proventos.
+    <div class="pc-frame p-10 text-center mb-6">
+      <i class="mdi mdi-chart-timeline-variant text-4xl text-offwhite"></i>
+      <h2 class="text-2xl font-bold text-offwhite mt-3">Ledger ainda sem movimentações</h2>
+      <p class="text-xs text-muted mt-1.5 max-w-md mx-auto">
+        Conecte sua conta via Open Finance (Pluggy) em <a href="/importar" class="text-offwhite underline">Importar &amp; Sync</a> e clique em <strong>Sincronizar carteira e ledger</strong> para popular todo o histórico de compras, vendas e proventos.
       </p>
     </div>
   {% else %}
     <!-- 4 KPIs Principais -->
-    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">Patrimônio Atual</div>
-        <div class="num text-2xl font-semibold text-offwhite mt-2">{{ s.current_value_brl|brl }}</div>
-        <div class="text-xs text-muted mt-1.5">
-          Investido líquido: <span class="num text-offwhite">{{ s.net_pocket_invested_brl|brl }}</span>
+    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">Patrimônio Atual</div>
+        <div class="num text-2xl font-medium text-offwhite mt-2">{{ s.current_value_brl|brl }}</div>
+        <div class="text-xs text-muted mt-2 pt-2 border-t border-white/[0.06]">
+          Investido líq.: <span class="num text-offwhite">{{ s.net_pocket_invested_brl|brl }}</span>
         </div>
       </div>
 
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">Lucro Total (Preço + Proventos)</div>
-        <div class="num text-2xl font-semibold mt-2 {{ 'text-sage' if s.total_profit_brl >= 0 else 'text-rose-400' }}">
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">Lucro Total (Preço + Renda)</div>
+        <div class="num text-2xl font-medium mt-2 {{ 'text-sage' if s.total_profit_brl >= 0 else 'text-rose-400' }}">
           {{ '+' if s.total_profit_brl > 0 else '' }}{{ s.total_profit_brl|brl }}
         </div>
-        <div class="text-xs text-muted mt-1.5">
+        <div class="text-xs text-muted mt-2 pt-2 border-t border-white/[0.06]">
           {% if s.simple_return_on_net_invested_pct is not none %}
             <span class="num {{ 'text-sage' if s.simple_return_on_net_invested_pct >= 0 else 'text-rose-400' }}">
               {{ '%+.2f%%'|format(s.simple_return_on_net_invested_pct)|replace('.', ',') }}
@@ -75,61 +74,61 @@
         </div>
       </div>
 
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">TIR / XIRR Real (Anualizada)</div>
-        <div class="num text-2xl font-semibold mt-2 {{ 'text-sage' if (xirr.value is not none and xirr.value >= 0) else ('text-rose-400' if xirr.value is not none else 'text-muted') }}">
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">TIR / XIRR Real (Anual)</div>
+        <div class="num text-2xl font-medium mt-2 {{ 'text-sage' if (xirr.value is not none and xirr.value >= 0) else 'text-rose-400' }}">
           {% if xirr.value is not none %}
             {{ '%+.2f%%'|format(xirr.value)|replace('.', ',') }} <span class="text-xs font-normal text-muted">a.a.</span>
           {% else %}
             —
           {% endif %}
         </div>
-        <div class="text-xs text-muted mt-1.5">
-          Base: <span class="num text-offwhite">{{ s.transactions_count }}</span> movs · desde <span class="num text-offwhite">{{ s.first_transaction_date or '—' }}</span>
+        <div class="text-xs text-muted mt-2 pt-2 border-t border-white/[0.06]">
+          <span class="num">{{ s.transactions_count }}</span> movs · desde <span class="num">{{ s.first_transaction_date or '—' }}</span>
         </div>
       </div>
 
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">Proventos Recebidos (Total)</div>
-        <div class="num text-2xl font-semibold text-sage mt-2">{{ s.total_income_received_brl|brl }}</div>
-        <div class="text-xs text-muted mt-1.5">
-          Média: <span class="num text-offwhite">{{ income.monthly_avg_brl|brl }}/mês</span> · <span class="num text-offwhite">{{ s.income_events_count }}</span> pagamentos
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">Proventos Recebidos (Total)</div>
+        <div class="num text-2xl font-medium text-sage mt-2">{{ s.total_income_received_brl|brl }}</div>
+        <div class="text-xs text-muted mt-2 pt-2 border-t border-white/[0.06]">
+          Média <span class="num text-offwhite">{{ income.monthly_avg_brl|brl }}/mês</span> · <span class="num">{{ s.income_events_count }}</span> pgts
         </div>
       </div>
     </section>
 
-    <!-- Memória de Cálculo Auditável (estilo Ward) -->
-    <details class="bg-surface border border-white/[0.08] rounded-2xl p-4 mb-6 group">
+    <!-- Memória de Cálculo Auditável -->
+    <details class="pc-frame p-4 mb-6 group">
       <summary class="cursor-pointer text-xs font-medium text-offwhite flex items-center justify-between list-none">
         <span class="flex items-center gap-2">
-          <i class="mdi mdi-calculator-variant-outline text-marine text-base"></i>
-          <span>Memória de Cálculo Auditável (estilo Ward)</span>
+          <i class="mdi mdi-calculator-variant-outline text-muted text-base"></i>
+          <span>Memória de cálculo auditável (TIR, Lucro Total e TWR)</span>
         </span>
         <i class="mdi mdi-chevron-down text-muted group-open:rotate-180 transition-transform"></i>
       </summary>
-      <div class="mt-3 pt-3 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-muted leading-relaxed">
-        <div class="bg-deep border border-white/[0.06] rounded-xl p-3.5">
-          <div class="text-offwhite font-medium mb-1">Lucro Total (sem dupla contagem)</div>
-          <code class="num text-[11px] text-marine block mb-2">Patrimônio + Resgates + Proventos - Aportes</code>
+      <div class="mt-4 pt-4 border-t border-white/[0.08] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-muted leading-relaxed">
+        <div class="bg-deep border border-white/[0.08] p-3.5">
+          <div class="pc-kicker mb-1">Lucro Total (sem dupla contagem)</div>
+          <code class="num text-[11px] text-offwhite block mb-2">Patrimônio + Resgates + Proventos - Aportes</code>
           <div class="num text-[11px] space-y-0.5">
             <div>Patrimônio: <span class="text-offwhite">{{ s.current_value_brl|brl }}</span></div>
             <div>Resgates: <span class="text-offwhite">+{{ s.total_withdrawn_brl|brl }}</span></div>
             <div>Proventos: <span class="text-sage">+{{ s.total_income_received_brl|brl }}</span></div>
-            <div>Aportes (+ taxas): <span class="text-rose-400">-{{ s.total_invested_brl|brl }}</span></div>
+            <div>Aportes (+ taxas): <span class="text-offwhite">-{{ s.total_invested_brl|brl }}</span></div>
           </div>
         </div>
-        <div class="bg-deep border border-white/[0.06] rounded-xl p-3.5">
-          <div class="text-offwhite font-medium mb-1">XIRR / TIR do Bolso</div>
-          <code class="num text-[11px] text-marine block mb-2">{{ xirr.formula }}</code>
+        <div class="bg-deep border border-white/[0.08] p-3.5">
+          <div class="pc-kicker mb-1">XIRR / TIR do Bolso</div>
+          <code class="num text-[11px] text-offwhite block mb-2">{{ xirr.formula }}</code>
           <div class="num text-[11px] space-y-0.5">
             <div>Fluxos avaliados: <span class="text-offwhite">{{ xirr.inputs.cash_flows_count }}</span></div>
             <div>Saídas totais: <span class="text-offwhite">{{ (xirr.inputs.total_outflows_brl or 0)|brl }}</span></div>
             <div>Entradas + valor atual: <span class="text-offwhite">{{ (xirr.inputs.total_inflows_brl or 0)|brl }}</span></div>
           </div>
         </div>
-        <div class="bg-deep border border-white/[0.06] rounded-xl p-3.5">
-          <div class="text-offwhite font-medium mb-1">TWR (Sistema de Cotas Base 100)</div>
-          <code class="num text-[11px] text-marine block mb-2">{{ twr.formula }}</code>
+        <div class="bg-deep border border-white/[0.08] p-3.5">
+          <div class="pc-kicker mb-1">TWR (Sistema de Cotas Base 100)</div>
+          <code class="num text-[11px] text-offwhite block mb-2">{{ twr.formula }}</code>
           <div class="num text-[11px] space-y-0.5">
             <div>Snapshots diários: <span class="text-offwhite">{{ s.snapshots_count }}</span></div>
             <div>Cota atual: <span class="text-offwhite">{{ '%.2f'|format(quota_list[-1].quota)|replace('.', ',') if quota_list else '100,00' }}</span></div>
@@ -142,12 +141,11 @@
     <!-- Bloco 1: Crescimento Mensal de Proventos + Ranking de Pagadores -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
       <!-- Gráfico de Barras Mensais de Proventos -->
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6 flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2 mb-5">
+      <div class="pc-frame p-6 flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2 mb-5 pb-3 border-b border-white/[0.08]">
           <div>
-            <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
-              <i class="mdi mdi-cash-multiple text-sage text-base"></i>
-              <span>Crescimento Mensal de Proventos</span>
+            <h2 class="text-sm font-semibold text-offwhite">
+              Crescimento Mensal de Proventos
             </h2>
             <p class="text-xs text-muted mt-0.5">
               Últimos {{ monthly_income_bars|length }} meses efetivamente recebidos{% if ticker_filter %} ({{ ticker_filter }}){% endif %}.
@@ -155,26 +153,32 @@
           </div>
           {% if monthly_income_bars %}
             <div class="text-right">
-              <div class="text-[11px] text-muted">Último mês</div>
-              <div class="num text-sm font-semibold text-sage">{{ monthly_income_bars[-1].value|brl }}</div>
+              <div class="pc-kicker">Último mês</div>
+              <div class="num text-base font-medium text-sage mt-0.5">{{ monthly_income_bars[-1].value|brl }}</div>
             </div>
           {% endif %}
         </div>
 
         {% if monthly_income_bars %}
-          <div class="flex items-end justify-between gap-2 pt-4 pb-1" style="height: 210px;">
-            {% for bar in monthly_income_bars %}
-              <div class="flex-1 flex flex-col items-center justify-end h-full min-w-0">
-                <span class="num text-[10px] text-offwhite mb-1 truncate">
-                  {{ '%.2f'|format(bar.value)|replace('.', ',') }}
-                </span>
-                <div class="w-full max-w-[34px] rounded-t-lg bg-sage/80 hover:bg-sage transition-colors"
-                     style="height: {{ bar.pct_height }}%;"
-                     title="{{ bar.label }}: {{ bar.value|brl }}">
+          <div class="bg-deep border border-white/[0.08] p-4">
+            <div class="flex items-end justify-between gap-2 pt-4 pb-1 border-b border-white/[0.12]" style="height: 200px;">
+              {% for bar in monthly_income_bars %}
+                <div class="flex-1 flex flex-col items-center justify-end h-full min-w-0">
+                  <span class="num text-[10px] text-offwhite mb-1.5 truncate">
+                    {{ '%.2f'|format(bar.value)|replace('.', ',') }}
+                  </span>
+                  <div class="w-full max-w-[28px] transition-colors"
+                       style="height: {{ bar.pct_height }}%; background-color: {{ '#22c55e' if loop.last else '#e4e4e7' }};"
+                       title="{{ bar.label }}: {{ bar.value|brl }}">
+                  </div>
                 </div>
-                <span class="num text-[10px] text-muted mt-2 truncate">{{ bar.label }}</span>
-              </div>
-            {% endfor %}
+              {% endfor %}
+            </div>
+            <div class="flex items-center justify-between gap-2 mt-2">
+              {% for bar in monthly_income_bars %}
+                <span class="flex-1 text-center num text-[10px] text-muted truncate">{{ bar.label }}</span>
+              {% endfor %}
+            </div>
           </div>
         {% else %}
           <div class="py-12 text-center text-xs text-muted">
@@ -184,18 +188,14 @@
       </div>
 
       <!-- Ranking de Maiores Pagadores -->
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <div class="pc-frame p-6">
+        <div class="flex flex-wrap items-start justify-between gap-2 mb-4 pb-3 border-b border-white/[0.08]">
           <div>
-            <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
-              <i class="mdi mdi-trophy-outline text-amber-400 text-base"></i>
-              <span>Proventos por Ativo</span>
-            </h2>
-            <p class="text-xs text-muted mt-0.5">Participação acumulada na renda recebida.</p>
+            <h2 class="text-sm font-semibold text-offwhite">Proventos por Ativo</h2>
           </div>
           <div class="flex flex-wrap gap-1.5 text-[11px]">
             {% for tkey, tval in income.by_type_brl.items() %}
-              <span class="px-2.5 py-0.5 rounded-full bg-deep border border-white/[0.08] text-muted">
+              <span class="px-2 py-0.5 bg-deep border border-white/[0.08] text-muted">
                 {{ 'FIIs' if tkey == 'rendimento_fii' else ('Dividendos' if tkey == 'dividendo' else tkey|upper) }}:
                 <strong class="num text-offwhite">{{ tval|brl }}</strong>
               </span>
@@ -204,12 +204,12 @@
         </div>
 
         {% if ticker_bars %}
-          <div class="space-y-2.5 max-h-[240px] overflow-y-auto pr-1">
+          <div class="space-y-3 max-h-[250px] overflow-y-auto pr-1">
             {% for item in ticker_bars %}
               <div>
                 <div class="flex items-center justify-between text-xs mb-1">
                   <a href="/evolucao?ticker={{ item.ticker }}&aba={{ active_tab }}"
-                     class="font-medium text-offwhite hover:text-marine transition-colors">
+                     class="pc-mono font-medium text-offwhite hover:underline">
                     {{ item.ticker }}
                   </a>
                   <span class="num text-offwhite">
@@ -217,8 +217,8 @@
                     <span class="text-muted text-[11px]">({{ item.share_pct|pct(1) }})</span>
                   </span>
                 </div>
-                <div class="w-full h-1.5 rounded-full bg-deep overflow-hidden">
-                  <div class="h-full rounded-full bg-marine" style="width: {{ item.share_pct }}%;"></div>
+                <div class="w-full h-1.5 bg-deep overflow-hidden">
+                  <div class="h-full" style="width: {{ item.share_pct }}%; background-color: {{ '#22c55e' if loop.first else '#e4e4e7' }};"></div>
                 </div>
               </div>
             {% endfor %}
@@ -232,47 +232,49 @@
     <!-- Bloco 2: Evolução de Capital Acumulado + Curva de Cotas (TWR) -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
       <!-- Capital Acumulado Mensal -->
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6">
-        <div class="flex items-start justify-between gap-2 mb-4">
+      <div class="pc-frame p-6">
+        <div class="flex items-start justify-between gap-2 mb-4 pb-3 border-b border-white/[0.08]">
           <div>
-            <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
-              <i class="mdi mdi-trending-up text-marine text-base"></i>
-              <span>Evolução do Capital Aportado (Acumulado)</span>
-            </h2>
+            <h2 class="text-sm font-semibold text-offwhite">Evolução do Capital Aportado</h2>
             <p class="text-xs text-muted mt-0.5">
               Fluxo líquido acumulado de compras/aportes menos vendas/resgates.
             </p>
           </div>
           {% if recent_flows %}
             <div class="text-right">
-              <div class="text-[11px] text-muted">Acumulado</div>
-              <div class="num text-sm font-semibold text-offwhite">{{ recent_flows[-1].cumulative_net_brl|brl }}</div>
+              <div class="pc-kicker">Acumulado</div>
+              <div class="num text-sm font-medium text-offwhite mt-0.5">{{ recent_flows[-1].cumulative_net_brl|brl }}</div>
             </div>
           {% endif %}
         </div>
 
         {% if recent_flows %}
-          <div class="bg-deep border border-white/[0.06] rounded-xl p-3 mb-4">
+          <div class="bg-deep border border-white/[0.08] p-3 mb-4">
             <svg viewBox="0 0 560 140" class="w-full h-36 overflow-visible">
               <defs>
                 <linearGradient id="midasFlowGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#2174c4" stop-opacity="0.35"></stop>
-                  <stop offset="100%" stop-color="#2174c4" stop-opacity="0.02"></stop>
+                  <stop offset="0%" stop-color="#f4f4f5" stop-opacity="0.14"></stop>
+                  <stop offset="100%" stop-color="#f4f4f5" stop-opacity="0.0"></stop>
                 </linearGradient>
               </defs>
+              <line x1="12" y1="35" x2="548" y2="35" stroke="#222228" stroke-width="1" stroke-dasharray="2 3"></line>
+              <line x1="12" y1="70" x2="548" y2="70" stroke="#222228" stroke-width="1" stroke-dasharray="2 3"></line>
+              <line x1="12" y1="105" x2="548" y2="105" stroke="#222228" stroke-width="1" stroke-dasharray="2 3"></line>
               {% if flow_chart.area %}
                 <polygon points="{{ flow_chart.area }}" fill="url(#midasFlowGrad)"></polygon>
-                <polyline points="{{ flow_chart.points }}" fill="none" stroke="#2174c4" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></polyline>
+                <polyline points="{{ flow_chart.points }}" fill="none" stroke="#f4f4f5" stroke-width="1.75" stroke-linejoin="miter" stroke-linecap="square"></polyline>
               {% endif %}
               {% for dot in flow_chart.dots %}
-                <circle cx="{{ dot[0] }}" cy="{{ dot[1] }}" r="3.5" fill="#719a72" stroke="#01161c" stroke-width="1.5">
+                <rect x="{{ dot[0] - 2.5 }}" y="{{ dot[1] - 2.5 }}" width="5" height="5"
+                      fill="{{ '#22c55e' if loop.last else '#09090b' }}"
+                      stroke="{{ '#22c55e' if loop.last else '#f4f4f5' }}" stroke-width="1.2">
                   <title>{{ flow_labels[loop.index0] }}: {{ recent_flows[loop.index0].cumulative_net_brl|brl }} (fluxo mês: {{ recent_flows[loop.index0].net_flow_brl|brl }})</title>
-                </circle>
+                </rect>
               {% endfor %}
             </svg>
-            <div class="flex items-center justify-between text-[10px] text-muted num mt-1 px-1">
+            <div class="flex items-center justify-between text-[11px] text-muted num mt-1.5 pt-1.5 border-t border-white/[0.06] px-1">
               <span>{{ flow_labels[0] }}</span>
-              <span>Mín: {{ flow_chart.min_val|brl }} · Máx: {{ flow_chart.max_val|brl }}</span>
+              <span>Mín {{ flow_chart.min_val|brl }} · Máx {{ flow_chart.max_val|brl }}</span>
               <span>{{ flow_labels[-1] }}</span>
             </div>
           </div>
@@ -280,12 +282,12 @@
           <div class="overflow-x-auto">
             <table class="w-full text-xs">
               <thead>
-                <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
-                  <th class="py-1.5 font-medium">Mês</th>
-                  <th class="py-1.5 text-right font-medium">Aportes</th>
-                  <th class="py-1.5 text-right font-medium">Resgates</th>
-                  <th class="py-1.5 text-right font-medium">Fluxo Líq.</th>
-                  <th class="py-1.5 text-right font-medium">Proventos</th>
+                <tr class="text-left border-b border-white/[0.08]">
+                  <th class="py-1.5">Mês</th>
+                  <th class="py-1.5 text-right">Aportes</th>
+                  <th class="py-1.5 text-right">Resgates</th>
+                  <th class="py-1.5 text-right">Fluxo Líq.</th>
+                  <th class="py-1.5 text-right">Proventos</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-white/[0.05] num">
@@ -294,7 +296,7 @@
                     <td class="py-1.5 text-offwhite">{{ fl.month }}</td>
                     <td class="py-1.5 text-right text-offwhite">{{ fl.invested_brl|brl }}</td>
                     <td class="py-1.5 text-right text-muted">{{ fl.withdrawn_brl|brl }}</td>
-                    <td class="py-1.5 text-right {{ 'text-sage' if fl.net_flow_brl >= 0 else 'text-rose-400' }}">
+                    <td class="py-1.5 text-right {{ 'text-offwhite' if fl.net_flow_brl >= 0 else 'text-muted' }}">
                       {{ '+' if fl.net_flow_brl > 0 else '' }}{{ fl.net_flow_brl|brl }}
                     </td>
                     <td class="py-1.5 text-right text-sage">{{ fl.income_brl|brl }}</td>
@@ -309,58 +311,58 @@
       </div>
 
       <!-- Curva de Cotas (TWR Base 100) -->
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-6 flex flex-col justify-between">
+      <div class="pc-frame p-6 flex flex-col justify-between">
         <div>
-          <div class="flex items-start justify-between gap-2 mb-4">
+          <div class="flex items-start justify-between gap-2 mb-4 pb-3 border-b border-white/[0.08]">
             <div>
-              <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
-                <i class="mdi mdi-chart-line text-sage text-base"></i>
-                <span>Rentabilidade por Cotas (TWR — Base 100)</span>
-              </h2>
+              <h2 class="text-sm font-semibold text-offwhite">Rentabilidade por Cotas (Base 100)</h2>
               <p class="text-xs text-muted mt-0.5">
-                Mede a performance pura da estratégia, imune ao tamanho dos aportes.
+                Performance pura da estratégia, imune ao timing dos aportes.
               </p>
             </div>
             <div class="text-right">
-              <div class="text-[11px] text-muted">TWR Acumulado</div>
-              <div class="num text-sm font-semibold {{ 'text-sage' if (twr.value is not none and twr.value >= 0) else ('text-rose-400' if twr.value is not none else 'text-offwhite') }}">
+              <div class="pc-kicker">TWR Acumulado</div>
+              <div class="num text-sm font-medium mt-0.5 {{ 'text-sage' if (twr.value is not none and twr.value >= 0) else 'text-rose-400' }}">
                 {% if twr.value is not none %}
                   {{ '%+.2f%%'|format(twr.value)|replace('.', ',') }}
                 {% else %}
-                  Base 100,00
+                  100,00
                 {% endif %}
               </div>
             </div>
           </div>
 
           {% if quota_list|length >= 2 %}
-            <div class="bg-deep border border-white/[0.06] rounded-xl p-3 mb-4">
+            <div class="bg-deep border border-white/[0.08] p-3 mb-4">
               <svg viewBox="0 0 560 140" class="w-full h-36 overflow-visible">
                 <defs>
                   <linearGradient id="midasQuotaGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="#719a72" stop-opacity="0.35"></stop>
-                    <stop offset="100%" stop-color="#719a72" stop-opacity="0.02"></stop>
+                    <stop offset="0%" stop-color="#22c55e" stop-opacity="0.16"></stop>
+                    <stop offset="100%" stop-color="#22c55e" stop-opacity="0.0"></stop>
                   </linearGradient>
                 </defs>
+                <line x1="12" y1="35" x2="548" y2="35" stroke="#222228" stroke-width="1" stroke-dasharray="2 3"></line>
+                <line x1="12" y1="70" x2="548" y2="70" stroke="#222228" stroke-width="1" stroke-dasharray="2 3"></line>
+                <line x1="12" y1="105" x2="548" y2="105" stroke="#222228" stroke-width="1" stroke-dasharray="2 3"></line>
                 <polygon points="{{ quota_chart.area }}" fill="url(#midasQuotaGrad)"></polygon>
-                <polyline points="{{ quota_chart.points }}" fill="none" stroke="#719a72" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></polyline>
+                <polyline points="{{ quota_chart.points }}" fill="none" stroke="#f4f4f5" stroke-width="1.75" stroke-linejoin="miter"></polyline>
               </svg>
-              <div class="flex items-center justify-between text-[10px] text-muted num mt-1 px-1">
+              <div class="flex items-center justify-between text-[11px] text-muted num mt-1.5 pt-1.5 border-t border-white/[0.06] px-1">
                 <span>{{ quota_list[0].date }}</span>
-                <span>Cota mín: {{ '%.2f'|format(quota_chart.min_val)|replace('.', ',') }} · máx: {{ '%.2f'|format(quota_chart.max_val)|replace('.', ',') }}</span>
+                <span>Mín {{ '%.2f'|format(quota_chart.min_val)|replace('.', ',') }} · Máx {{ '%.2f'|format(quota_chart.max_val)|replace('.', ',') }}</span>
                 <span>{{ quota_list[-1].date }}</span>
               </div>
             </div>
           {% else %}
-            <div class="bg-deep border border-white/[0.06] rounded-xl p-5 mb-4">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl bg-sage/15 border border-sage/30 flex items-center justify-center shrink-0">
-                  <span class="num text-xs font-semibold text-sage">100</span>
+            <div class="bg-deep border border-white/[0.08] p-5 mb-4">
+              <div class="flex items-center gap-4">
+                <div class="w-12 h-12 bg-surface border border-white/[0.14] flex items-center justify-center shrink-0">
+                  <span class="num text-xs font-medium text-sage">100,0</span>
                 </div>
                 <div class="text-xs text-muted leading-relaxed">
-                  <strong class="text-offwhite block mb-0.5">Ponto inicial da cota gravado!</strong>
+                  <strong class="text-offwhite text-xs block mb-1">Cota base inicializada</strong>
                   {% if quota_list %}
-                    Primeiro snapshot salvo em <span class="num text-offwhite">{{ quota_list[-1].date }}</span> com patrimônio de <span class="num text-offwhite">{{ quota_list[-1].total_value_brl|brl }}</span>. A partir dos próximos fechamentos diários automáticos (19h BRT), a curva de TWR será desenhada automaticamente aqui.
+                    Primeiro snapshot salvo em <span class="num text-offwhite">{{ quota_list[-1].date }}</span> (<span class="num text-offwhite">{{ quota_list[-1].total_value_brl|brl }}</span>). Os próximos fechamentos diários automáticos (19h BRT) desenharão a curva TWR aqui.
                   {% else %}
                     Rode uma sincronização para gravar o primeiro ponto da cota.
                   {% endif %}
@@ -374,11 +376,11 @@
           <div class="overflow-x-auto">
             <table class="w-full text-xs">
               <thead>
-                <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
-                  <th class="py-1.5 font-medium">Data</th>
-                  <th class="py-1.5 text-right font-medium">Patrimônio</th>
-                  <th class="py-1.5 text-right font-medium">Fluxo Dia</th>
-                  <th class="py-1.5 text-right font-medium">Cota</th>
+                <tr class="text-left border-b border-white/[0.08]">
+                  <th class="py-1.5">Data</th>
+                  <th class="py-1.5 text-right">Patrimônio</th>
+                  <th class="py-1.5 text-right">Fluxo Dia</th>
+                  <th class="py-1.5 text-right">Cota</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-white/[0.05] num">
@@ -398,31 +400,31 @@
     </section>
 
     <!-- Bloco 3: Extrato Detalhado do Ledger (Proventos / Movimentações) -->
-    <section class="bg-surface border border-white/[0.08] rounded-2xl p-6">
-      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+    <section class="pc-frame p-6">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-white/[0.08]">
         <div class="flex items-center gap-2">
           <a href="/evolucao?aba=proventos{% if ticker_filter %}&ticker={{ ticker_filter }}{% endif %}"
-             class="px-3.5 py-2 rounded-xl text-xs font-medium transition-colors {{ 'bg-marine/20 text-offwhite border border-marine/40' if active_tab == 'proventos' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
+             class="px-3.5 py-1.5 text-xs font-medium transition-colors {{ 'pc-btn-primary' if active_tab == 'proventos' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
             Proventos (<span class="num">{{ income.events_count }}</span>)
           </a>
           <a href="/evolucao?aba=transacoes{% if ticker_filter %}&ticker={{ ticker_filter }}{% endif %}"
-             class="px-3.5 py-2 rounded-xl text-xs font-medium transition-colors {{ 'bg-marine/20 text-offwhite border border-marine/40' if active_tab == 'transacoes' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
+             class="px-3.5 py-1.5 text-xs font-medium transition-colors {{ 'pc-btn-primary' if active_tab == 'transacoes' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
             Movimentações (<span class="num">{{ transactions|length }}</span>)
           </a>
         </div>
 
         <form method="get" action="/evolucao" class="flex items-center gap-2 text-xs">
+          <label for="evolucao-ticker-filter" class="text-muted">Filtrar:</label>
           <input type="hidden" name="aba" value="{{ active_tab }}">
-          <label for="evolucao-ticker-filter" class="text-muted">Ativo:</label>
           <select id="evolucao-ticker-filter" name="ticker" onchange="this.form.submit()"
-                  class="bg-deep border border-white/[0.08] rounded-xl px-3 py-1.5 text-xs text-offwhite focus:border-marine focus:outline-none">
+                  class="bg-deep border border-white/[0.08] px-3 py-1.5 text-xs text-offwhite">
             <option value="">Todos os ativos</option>
             {% for tk in all_tickers %}
               <option value="{{ tk }}" {% if ticker_filter == tk|upper %}selected{% endif %}>{{ tk }}</option>
             {% endfor %}
           </select>
           {% if ticker_filter %}
-            <a href="/evolucao?aba={{ active_tab }}" class="text-muted hover:text-offwhite underline ml-1">Limpar</a>
+            <a href="/evolucao?aba={{ active_tab }}" class="text-xs text-muted hover:text-offwhite underline ml-1">Limpar</a>
           {% endif %}
         </form>
       </div>
@@ -431,26 +433,26 @@
         <div class="overflow-x-auto">
           <table class="w-full text-xs">
             <thead>
-              <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
-                <th class="py-2 font-medium">Data</th>
-                <th class="py-2 font-medium">Ativo</th>
-                <th class="py-2 font-medium">Tipo</th>
-                <th class="py-2 text-right font-medium">Valor Líquido</th>
-                <th class="py-2 text-right font-medium">Origem</th>
+              <tr class="text-left border-b border-white/[0.08]">
+                <th class="py-2">Data</th>
+                <th class="py-2">Ativo</th>
+                <th class="py-2">Tipo</th>
+                <th class="py-2 text-right">Valor Líquido</th>
+                <th class="py-2 text-right">Origem</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-white/[0.05]">
               {% for ev in income.events %}
                 <tr class="hover:bg-white/[0.02]">
                   <td class="py-2 num text-muted">{{ ev.pay_date }}</td>
-                  <td class="py-2 font-medium text-offwhite">{{ ev.ticker }}</td>
+                  <td class="py-2 pc-mono font-medium text-offwhite">{{ ev.ticker }}</td>
                   <td class="py-2">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sage/15 text-sage border border-sage/30">
+                    <span class="pc-tag px-2 py-0.5 bg-deep text-offwhite border border-white/[0.08]">
                       {{ 'Rendimento FII' if ev.income_type == 'rendimento_fii' else ('Dividendo' if ev.income_type == 'dividendo' else ev.income_type|upper) }}
                     </span>
                   </td>
                   <td class="py-2 text-right num font-medium text-sage">+{{ ev.net_amount_brl|brl }}</td>
-                  <td class="py-2 text-right text-muted">{{ ev.source }}</td>
+                  <td class="py-2 text-right text-xs text-muted">{{ ev.source }}</td>
                 </tr>
               {% else %}
                 <tr>
@@ -464,14 +466,14 @@
         <div class="overflow-x-auto">
           <table class="w-full text-xs">
             <thead>
-              <tr class="text-left text-[11px] text-muted border-b border-white/[0.08]">
-                <th class="py-2 font-medium">Data</th>
-                <th class="py-2 font-medium">Ativo</th>
-                <th class="py-2 font-medium">Operação</th>
-                <th class="py-2 text-right font-medium">Qtd.</th>
-                <th class="py-2 text-right font-medium">Preço Un.</th>
-                <th class="py-2 text-right font-medium">Taxas</th>
-                <th class="py-2 text-right font-medium">Total</th>
+              <tr class="text-left border-b border-white/[0.08]">
+                <th class="py-2">Data</th>
+                <th class="py-2">Ativo</th>
+                <th class="py-2">Operação</th>
+                <th class="py-2 text-right">Qtd.</th>
+                <th class="py-2 text-right">Preço Un.</th>
+                <th class="py-2 text-right">Taxas</th>
+                <th class="py-2 text-right">Total</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-white/[0.05]">
@@ -479,9 +481,9 @@
                 {% set is_in = tx.tx_type.value in ['buy', 'deposit'] %}
                 <tr class="hover:bg-white/[0.02]">
                   <td class="py-2 num text-muted">{{ tx.trade_date }}</td>
-                  <td class="py-2 font-medium text-offwhite">{{ tx.ticker }}</td>
+                  <td class="py-2 pc-mono font-medium text-offwhite">{{ tx.ticker }}</td>
                   <td class="py-2">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-medium {{ 'bg-marine/20 text-marine border border-marine/30' if is_in else 'bg-amber-400/15 text-amber-300 border border-amber-400/30' }}">
+                    <span class="pc-tag px-2 py-0.5 bg-deep border {{ 'border-white/[0.14] text-offwhite' if is_in else 'border-white/[0.08] text-muted' }}">
                       {{ 'Compra' if tx.tx_type.value == 'buy' else ('Venda' if tx.tx_type.value == 'sell' else ('Aporte RF' if tx.tx_type.value == 'deposit' else ('Resgate RF' if tx.tx_type.value == 'withdraw' else tx.tx_type.value|upper))) }}
                     </span>
                   </td>

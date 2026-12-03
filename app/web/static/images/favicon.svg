@@ -1,15 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="midasFavBg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0b3a4a"/>
-      <stop offset="100%" stop-color="#031b22"/>
-    </linearGradient>
-    <linearGradient id="midasFavStroke" x1="14" y1="46" x2="50" y2="16" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2174c4"/>
-      <stop offset="100%" stop-color="#719a72"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#midasFavBg)" stroke="#2174c4" stroke-opacity="0.4" stroke-width="2"/>
-  <path d="M16 45V23L27 35L36 25L48 18V45" stroke="url(#midasFavStroke)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="48" cy="18" r="3.2" fill="#f0f4f5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <rect x="1" y="1" width="30" height="30" rx="2" fill="#050505" stroke="#3A3A40" stroke-width="1.5"/>
+  <path d="M8 23V11L14 17.5L19 12.5L24 9V23" stroke="#F4F4F5" stroke-width="2" stroke-linecap="square"/>
+  <rect x="23" y="8" width="2.5" height="2.5" fill="#22C55E"/>
 </svg>

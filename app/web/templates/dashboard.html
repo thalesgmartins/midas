@@ -2,79 +2,79 @@
 {% block title %}Central de Aporte — Midas{% endblock %}
 {% block content %}
 {% if not s.groups or s.total == 0 %}
-  <div class="bg-surface border border-white/[0.08] rounded-2xl p-8 text-center max-w-lg mx-auto mt-10">
-    <i class="mdi mdi-briefcase-plus-outline text-4xl text-sage"></i>
-    <h1 class="text-lg font-semibold text-offwhite mt-3 mb-2">Carteira vazia</h1>
-    <p class="text-sm text-muted mb-5">Importe sua planilha CSV para começar a simular aportes e acompanhar metas.</p>
-    <a href="/importar" class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+  <div class="pc-frame p-10 text-center max-w-lg mx-auto mt-10">
+    <i class="mdi mdi-briefcase-plus-outline text-4xl text-offwhite"></i>
+    <h1 class="text-2xl font-bold text-offwhite mt-3 mb-2">Carteira vazia</h1>
+    <p class="text-sm text-muted mb-6">Importe sua planilha B3/CSV ou conecte via Pluggy Open Finance para simular aportes e acompanhar metas.</p>
+    <a href="/importar" class="pc-btn-primary inline-flex items-center gap-2 px-5 py-2.5">
       <i class="mdi mdi-file-upload-outline"></i>
-      <span>Importar CSV</span>
+      <span>Importar ou Conectar</span>
     </a>
   </div>
 {% else %}
-  <!-- Faixa de Sinais do Dia (Atalhos de Decisão) -->
+  <!-- Faixa de Resumo -->
   <section class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-    <a href="/valuation" class="group bg-surface hover:bg-hero border border-white/[0.08] rounded-2xl p-4 flex items-center justify-between transition-colors">
+    <a href="/valuation" class="pc-frame group hover:border-white/[0.14] p-4 flex items-center justify-between transition-colors">
       <div>
-        <div class="text-[11px] uppercase tracking-wider text-muted">Renda Mensal Estimada</div>
-        <div class="num text-xl font-semibold text-sage mt-1">{{ v.est_monthly_income|brl }}<span class="text-xs text-muted font-normal">/mês</span></div>
-        <div class="text-[11px] text-muted mt-0.5">DY médio <span class="num text-offwhite">{{ v.weighted_dy_pct|pct(1) }}</span> · {{ v.opportunity_count }} abaixo do teto</div>
+        <div class="pc-kicker">Renda Mensal Estimada</div>
+        <div class="num text-2xl font-medium text-offwhite mt-1.5">{{ v.est_monthly_income|brl }}<span class="text-xs text-muted font-normal">/mês</span></div>
+        <div class="text-xs text-muted mt-1">DY <span class="num text-offwhite">{{ v.weighted_dy_pct|pct(1) }}</span> · <span class="num text-sage">{{ v.opportunity_count }}</span> abaixo do teto</div>
       </div>
-      <i class="mdi mdi-cash-multiple text-2xl text-sage/70 group-hover:text-sage transition-colors"></i>
+      <i class="mdi mdi-cash-multiple text-xl text-muted group-hover:text-offwhite transition-colors"></i>
     </a>
 
-    <a href="/eventos" class="group bg-surface hover:bg-hero border border-white/[0.08] rounded-2xl p-4 flex items-center justify-between transition-colors">
+    <a href="/eventos" class="pc-frame group hover:border-white/[0.14] p-4 flex items-center justify-between transition-colors">
       <div>
-        <div class="text-[11px] uppercase tracking-wider text-muted">Eventos CVM & FIIs</div>
-        <div class="num text-xl font-semibold {{ 'text-amber-400' if unread_events else 'text-offwhite' }} mt-1">
+        <div class="pc-kicker">Eventos CVM &amp; FIIs</div>
+        <div class="num text-2xl font-medium text-offwhite mt-1.5">
           {{ unread_events|default(0) }} <span class="text-xs text-muted font-normal">{{ 'não lido' if unread_events == 1 else 'não lidos' }}</span>
         </div>
-        <div class="text-[11px] text-muted mt-0.5">Fatos relevantes e relatórios gerenciais</div>
+        <div class="text-xs text-muted mt-1">Fatos relevantes e relatórios gerenciais</div>
       </div>
-      <i class="mdi mdi-newspaper-variant-outline text-2xl {{ 'text-amber-400/80' if unread_events else 'text-muted/60' }} group-hover:text-offwhite transition-colors"></i>
+      <i class="mdi mdi-newspaper-variant-outline text-xl text-muted group-hover:text-offwhite transition-colors"></i>
     </a>
 
-    <a href="/estatisticas" class="group bg-surface hover:bg-hero border border-white/[0.08] rounded-2xl p-4 flex items-center justify-between transition-colors">
+    <a href="/estatisticas" class="pc-frame group hover:border-white/[0.14] p-4 flex items-center justify-between transition-colors">
       <div>
-        <div class="text-[11px] uppercase tracking-wider text-muted">Patrimônio & Equilíbrio</div>
-        <div class="num text-xl font-semibold text-offwhite mt-1">{{ s.total|brl }}</div>
-        <div class="text-[11px] text-muted mt-0.5">
-          Aderência <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-marine' }}">{{ s.adherence_pct|pct(0) }}</span>
-          {% if s.review_count %} · <span class="text-amber-400">{{ s.review_count }} em revisão</span>{% endif %}
+        <div class="pc-kicker">Patrimônio &amp; Equilíbrio</div>
+        <div class="num text-2xl font-medium text-offwhite mt-1.5">{{ s.total|brl }}</div>
+        <div class="text-xs text-muted mt-1">
+          Aderência <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }}">{{ s.adherence_pct|pct(0) }}</span>
+          {% if s.review_count %} · {{ s.review_count }} em revisão{% endif %}
         </div>
       </div>
-      <i class="mdi mdi-briefcase-outline text-2xl text-marine/80 group-hover:text-marine transition-colors"></i>
+      <i class="mdi mdi-briefcase-outline text-xl text-muted group-hover:text-offwhite transition-colors"></i>
     </a>
   </section>
 
   <!-- Card Hero: Simulador de Aporte Rápido + Prioridades Dinâmicas -->
-  <section class="bg-hero border border-marine/25 rounded-2xl p-6 mb-6 grid grid-cols-1 xl:grid-cols-12 gap-6 items-center relative overflow-hidden">
+  <section class="pc-frame pc-frame--hero p-6 mb-6 grid grid-cols-1 xl:grid-cols-12 gap-6 items-center">
     <div class="xl:col-span-6">
-      <span class="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-widest text-marine font-semibold mb-1">
-        <i class="mdi mdi-compass-outline text-sm"></i>
+      <div class="pc-kicker mb-1.5 flex items-center gap-2">
+        <span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#22c55e;"></span>
         <span>Onde aportar hoje</span>
-      </span>
-      <h1 class="text-2xl font-semibold text-offwhite tracking-tight">Quanto você vai investir agora?</h1>
-      <p class="text-xs text-muted mt-1 leading-relaxed">
-        O motor prioriza classes fora da banda, respeita o preço teto (manual ou consenso) e ignora ativos em revisão.
+      </div>
+      <h1 class="text-3xl font-bold text-offwhite leading-tight">Quanto você vai investir agora?</h1>
+      <p class="text-xs text-muted mt-1.5 leading-relaxed max-w-lg">
+        Prioriza classes fora da banda, respeita o preço teto efetivo (manual ou consenso) e ignora ativos em revisão.
       </p>
-      <form id="sim-form" hx-post="/aporte/simular" hx-target="#plan" class="mt-4 flex flex-wrap gap-3 items-end">
+      <form id="sim-form" hx-post="/aporte/simular" hx-target="#plan" class="mt-5 flex flex-wrap gap-3 items-end">
         <label class="block">
-          <span class="text-xs text-muted block mb-1.5">Valor do aporte (R$)</span>
+          <span class="pc-kicker block mb-1.5">Valor do aporte (R$)</span>
           <input id="aporte-valor" name="valor" value="{{ default_amount }}"
-                 class="num w-44 bg-deep border border-white/[0.12] focus:border-marine focus:outline-none rounded-xl px-3.5 py-2.5 text-offwhite text-base font-medium">
+                 class="num w-44 bg-deep border border-white/[0.12] px-3.5 py-2.5 text-offwhite text-base font-medium">
         </label>
-        <button class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
-          <i class="mdi mdi-calculator-variant-outline text-base leading-none"></i>
+        <button class="pc-btn-primary inline-flex items-center gap-2 px-5 py-3">
+          <i class="mdi mdi-calculator-variant-outline text-sm leading-none"></i>
           <span>Simular aporte</span>
         </button>
       </form>
-      <div class="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-        <span class="text-muted">Atalhos:</span>
+      <div class="mt-3.5 flex flex-wrap items-center gap-1.5 text-xs">
+        <span class="text-muted mr-1">Atalhos:</span>
         {% for preset in (200, 400, 800, 1500) %}
         <button type="button"
                 onclick="document.getElementById('aporte-valor').value='{{ preset }}'; htmx.trigger('#sim-form', 'submit')"
-                class="num px-2.5 py-1 rounded-lg bg-deep/80 hover:bg-ink border border-white/[0.08] text-muted hover:text-offwhite transition-colors">
+                class="num px-2.5 py-1 bg-deep hover:bg-hero border border-white/[0.08] hover:border-white/[0.14] text-muted hover:text-offwhite transition-colors">
           R$ {{ preset }}
         </button>
         {% endfor %}
@@ -92,50 +92,48 @@
       {% endif %}
     </div>
 
-    <!-- Coluna Direita (35%): Alocação, Atalhos e Importação -->
+    <!-- Coluna Direita (35%): Alocação e Acesso Rápido -->
     <div class="xl:col-span-4 space-y-5">
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
-            <i class="mdi mdi-chart-donut text-marine"></i>
-            <span>Alocação por Classe</span>
-          </h2>
-          <a href="/metas" class="text-xs text-marine hover:underline">Ajustar</a>
+      <div class="pc-frame p-5">
+        <div class="flex items-center justify-between mb-4 pb-3 border-b border-white/[0.08]">
+          <h2 class="text-sm font-semibold text-offwhite">Alocação por Classe</h2>
+          <a href="/metas" class="text-xs text-muted hover:text-offwhite underline">Ajustar</a>
         </div>
-        <div class="space-y-3">
+        <div class="space-y-3.5">
           {% for g in s.groups %}
           <div>
-            <div class="flex justify-between text-xs mb-1">
+            <div class="flex justify-between text-xs mb-1.5">
               <span class="text-offwhite font-medium">{{ g.asset_class.name }}</span>
               <span class="num text-muted">
                 <span class="text-offwhite">{{ g.pct|pct }}</span> / {{ g.asset_class.target_pct|pct(0) }}
               </span>
             </div>
-            <div class="relative h-2 bg-deep rounded-full overflow-hidden">
-              <div class="h-full rounded-full {{ 'bg-sage' if g.state == 'ok' else ('bg-amber-400/80' if g.state == 'acima' else 'bg-marine') }}"
-                   style="width: {{ [g.pct, 100]|min }}%"></div>
+            <div class="relative h-1.5 bg-deep overflow-hidden">
+              <div class="h-full"
+                   style="width: {{ [g.pct, 100]|min }}%; background-color: {{ '#22c55e' if g.state == 'ok' else ('#71717a' if g.state == 'acima' else '#f4f4f5') }};"></div>
             </div>
           </div>
           {% endfor %}
         </div>
       </div>
 
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <h2 class="text-sm font-semibold text-offwhite mb-3 flex items-center gap-2">
-          <i class="mdi mdi-lightning-bolt-outline text-sage"></i>
-          <span>Acesso Rápido</span>
-        </h2>
-        <div class="space-y-2 text-xs">
-          <a href="/screener?escopo=qualidade" class="flex items-center justify-between p-2.5 rounded-xl bg-deep/70 hover:bg-ink border border-white/[0.06] text-offwhite transition-colors">
-            <span class="flex items-center gap-2"><i class="mdi mdi-radar text-marine"></i> Oportunidades de alta qualidade</span>
+      <div class="pc-frame p-5">
+        <h2 class="text-sm font-semibold text-offwhite mb-3.5">Acesso Rápido</h2>
+        <div class="space-y-1.5 text-xs">
+          <a href="/evolucao" class="flex items-center justify-between p-2.5 bg-deep hover:bg-white/[0.04] border border-white/[0.08] hover:border-white/[0.14] text-offwhite transition-colors">
+            <span class="flex items-center gap-2"><i class="mdi mdi-chart-areaspline text-muted"></i> Evolução, XIRR e proventos recebidos</span>
             <i class="mdi mdi-chevron-right text-muted"></i>
           </a>
-          <a href="/risco" class="flex items-center justify-between p-2.5 rounded-xl bg-deep/70 hover:bg-ink border border-white/[0.06] text-offwhite transition-colors">
-            <span class="flex items-center gap-2"><i class="mdi mdi-shield-check-outline text-sage"></i> Ver risco, correlação e cenários</span>
+          <a href="/screener?escopo=qualidade" class="flex items-center justify-between p-2.5 bg-deep hover:bg-white/[0.04] border border-white/[0.08] hover:border-white/[0.14] text-offwhite transition-colors">
+            <span class="flex items-center gap-2"><i class="mdi mdi-radar text-muted"></i> Oportunidades de alta qualidade</span>
             <i class="mdi mdi-chevron-right text-muted"></i>
           </a>
-          <a href="/importar" class="flex items-center justify-between p-2.5 rounded-xl bg-deep/70 hover:bg-ink border border-white/[0.06] text-offwhite transition-colors">
-            <span class="flex items-center gap-2"><i class="mdi mdi-file-upload-outline text-muted"></i> Reimportar planilha CSV</span>
+          <a href="/risco" class="flex items-center justify-between p-2.5 bg-deep hover:bg-white/[0.04] border border-white/[0.08] hover:border-white/[0.14] text-offwhite transition-colors">
+            <span class="flex items-center gap-2"><i class="mdi mdi-shield-check-outline text-muted"></i> Ver risco, correlação e cenários</span>
+            <i class="mdi mdi-chevron-right text-muted"></i>
+          </a>
+          <a href="/importar" class="flex items-center justify-between p-2.5 bg-deep hover:bg-white/[0.04] border border-white/[0.08] hover:border-white/[0.14] text-offwhite transition-colors">
+            <span class="flex items-center gap-2"><i class="mdi mdi-connection text-muted"></i> Open Finance Pluggy / Importar B3</span>
             <i class="mdi mdi-chevron-right text-muted"></i>
           </a>
         </div>

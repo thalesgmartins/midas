@@ -5,77 +5,79 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Midas — Acesso à Carteira</title>
   <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/static/css/tailwind.min.css">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
-  <style>
-    .beam-pillar-1 {
-      background: linear-gradient(to top, rgba(113, 154, 114, 0.85) 0%, rgba(33, 116, 196, 0.7) 45%, rgba(33, 116, 196, 0) 100%);
-    }
-    .beam-pillar-2 {
-      background: linear-gradient(to top, rgba(240, 244, 245, 0.88) 0%, rgba(33, 116, 196, 0.85) 38%, rgba(9, 46, 59, 0.3) 75%, rgba(9, 46, 59, 0) 100%);
-    }
-    .beam-pillar-3 {
-      background: linear-gradient(to top, rgba(33, 116, 196, 0.9) 0%, rgba(9, 46, 59, 0.65) 55%, rgba(9, 46, 59, 0) 100%);
-    }
-    .beam-pillar-4 {
-      background: linear-gradient(to top, rgba(113, 154, 114, 0.6) 0%, rgba(9, 46, 59, 0.4) 50%, rgba(9, 46, 59, 0) 100%);
-    }
-    .beam-ambient {
-      background: radial-gradient(ellipse at 25% 100%, rgba(33, 116, 196, 0.55) 0%, rgba(1, 22, 28, 0) 70%);
-    }
-  </style>
+  <link rel="stylesheet" href="/static/css/midas.css?v=3">
 </head>
 <body class="bg-ink text-offwhite min-h-screen flex items-center justify-center p-3 sm:p-6 lg:p-10 font-sans antialiased">
 
-  <main class="w-full max-w-5xl bg-surface rounded-[24px] p-3 sm:p-4 border border-white/[0.08] shadow-2xl grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[520px]">
+  <main class="pc-frame pc-frame--hero w-full max-w-5xl bg-surface p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[520px]">
 
-    <!-- Painel Esquerdo: Apresentação Visual com Feixes Verticais -->
-    <section class="hidden lg:flex lg:col-span-5 bg-deep rounded-[18px] p-8 sm:p-10 flex-col justify-between relative overflow-hidden border border-white/[0.06] min-h-full">
-      <div class="relative z-20 space-y-4">
-        <h1 class="text-2xl sm:text-3xl lg:text-[32px] font-semibold text-offwhite tracking-tight leading-[1.2]">
+    <!-- Painel Esquerdo: Estética Chiaroscuro com Gravura Dither Estática Sutil -->
+    <section class="hidden lg:flex lg:col-span-5 bg-ink p-8 flex-col justify-between relative overflow-hidden border border-white/[0.08] min-h-full" style="border-radius: 4px;">
+      <canvas id="pc-dither-canvas" class="absolute inset-0 w-full h-full pointer-events-none z-0"></canvas>
+
+      <div class="relative z-10 flex items-center justify-between text-xs text-muted">
+        <span class="pc-kicker">Midas · Carteira Pessoal</span>
+        <span class="inline-flex items-center gap-1.5 text-offwhite pc-mono text-[11px]">
+          <span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#22c55e;"></span>
+          Online
+        </span>
+      </div>
+
+      <div class="relative z-10 space-y-4 py-8">
+        <h1 class="pc-display text-3xl lg:text-[32px] font-bold text-offwhite leading-[1.2]">
           Aloque seus aportes com precisão e clareza.
         </h1>
         <p class="text-sm text-muted leading-relaxed max-w-xs">
-          Rebalanceamento por bandas, preço teto multi-método, análise de risco e fatos relevantes da CVM em um único cofre pessoal.
+          Rebalanceamento por bandas, preço teto multi-método, Open Finance e fatos relevantes da CVM em um único cofre pessoal.
         </p>
       </div>
 
-      <!-- Feixes verticais na paleta Midas (Sage Green + Bright Marine) -->
-      <div class="beam-ambient absolute inset-0 pointer-events-none z-0"></div>
-      <div class="absolute bottom-0 left-0 right-0 h-72 flex items-end pointer-events-none z-10 opacity-90">
-        <div class="w-12 sm:w-14 h-48 beam-pillar-1 blur-[2px] border-r border-white/10"></div>
-        <div class="w-14 sm:w-16 h-64 beam-pillar-2 blur-[1px] border-r border-white/20"></div>
-        <div class="w-14 sm:w-16 h-56 beam-pillar-3 blur-[1px] border-r border-white/10"></div>
-        <div class="w-14 sm:w-16 h-40 beam-pillar-4 blur-[2px] border-r border-white/5"></div>
-        <div class="w-14 sm:w-16 h-24 beam-pillar-4 opacity-50 blur-[4px]"></div>
+      <div class="relative z-10 pt-5 border-t border-white/[0.08] grid grid-cols-3 gap-3 text-xs">
+        <div>
+          <div class="pc-kicker">Aporte</div>
+          <div class="text-offwhite mt-1 font-medium">Bandas</div>
+        </div>
+        <div>
+          <div class="pc-kicker">Auditoria</div>
+          <div class="text-offwhite mt-1 font-medium">TWR &amp; TIR</div>
+        </div>
+        <div>
+          <div class="pc-kicker">Fontes</div>
+          <div class="text-offwhite mt-1 font-medium">B3 · Pluggy</div>
+        </div>
       </div>
     </section>
 
     <!-- Painel Direito: Acesso Exclusivo Google -->
-    <section class="lg:col-span-7 bg-surface rounded-[18px] px-4 py-6 sm:px-12 sm:py-10 flex flex-col justify-center">
+    <section class="lg:col-span-7 bg-surface px-4 py-6 sm:px-12 sm:py-10 flex flex-col justify-center">
       <div class="w-full max-w-md mx-auto">
 
         <!-- Marca Midas -->
         <div class="flex items-center gap-3 mb-7">
-          <img src="/static/images/midas-logo.svg" alt="Midas" class="w-10 h-10 rounded-xl shadow-md shrink-0">
+          <img src="/static/images/midas-logo.svg" alt="Midas" class="w-10 h-10 shrink-0">
           <div>
-            <span class="text-xl font-bold tracking-tight text-offwhite">Midas</span>
-            <span class="block text-[10px] uppercase tracking-widest text-muted">Copiloto de Carteira</span>
+            <span class="pc-display text-2xl font-bold tracking-wide text-offwhite leading-none block">MIDAS</span>
+            <span class="text-xs text-muted block mt-0.5">Copiloto de Carteira</span>
           </div>
         </div>
 
         <!-- Cabeçalho -->
         <div class="pb-6 mb-6 border-b border-white/[0.08]">
-          <h2 class="text-2xl sm:text-3xl font-bold text-offwhite tracking-tight">
+          <h2 class="pc-display text-2xl sm:text-3xl font-bold text-offwhite leading-tight">
             Bem-vindo de volta
           </h2>
           <p class="text-sm text-muted mt-1.5">
-            Acesse sua carteira com sua conta Google autorizada
+            Acesse sua carteira com sua conta Google autorizada.
           </p>
         </div>
 
         {% if error_message %}
-        <div class="mb-6 p-3.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs flex items-center gap-2.5">
+        <div class="mb-6 p-3.5 bg-rose-500/15 text-rose-300 text-xs flex items-center gap-2.5" style="border-radius: 4px;">
           <i class="mdi mdi-shield-alert-outline text-base leading-none shrink-0"></i>
           <span>{{ error_message }}</span>
         </div>
@@ -83,23 +85,24 @@
 
         <!-- Botão Principal Google OAuth -->
         <a href="/auth/google"
-           class="w-full flex items-center justify-center gap-3 py-3.5 px-5 bg-marine hover:bg-marine/90 text-offwhite font-semibold text-sm rounded-xl shadow-lg shadow-marine/25 transition-all">
+           class="pc-btn-primary w-full flex items-center justify-center gap-3 py-3.5 px-5 text-sm" style="border-radius: 4px;">
           <i class="mdi mdi-google text-lg leading-none"></i>
           <span>Continuar com Google</span>
         </a>
 
         {% if not oauth_configured %}
-        <div class="mt-4 p-3 rounded-xl bg-amber-400/10 border border-amber-400/25 text-amber-300 text-[11px] leading-relaxed">
-          Modo desenvolvimento local: <code class="num">GOOGLE_CLIENT_ID</code> não definido no <code>.env</code>. Você pode <a href="/" class="underline text-offwhite">acessar direto</a>.
+        <div class="mt-4 p-3.5 bg-deep border border-white/[0.08] text-muted text-xs leading-relaxed" style="border-radius: 4px;">
+          Modo desenvolvimento local: <code class="num text-offwhite">GOOGLE_CLIENT_ID</code> não configurado.
+          <a href="/" class="underline text-offwhite font-medium ml-1">Ir para o painel</a>
         </div>
         {% endif %}
 
-        <div class="mt-8 pt-5 border-t border-white/[0.06] flex items-center justify-between text-[11px] text-muted">
+        <div class="mt-8 pt-5 border-t border-white/[0.08] flex items-center justify-between text-xs text-muted">
           <span class="inline-flex items-center gap-1.5">
             <i class="mdi mdi-lock-outline text-sage"></i> Acesso restrito
           </span>
           <span class="inline-flex items-center gap-1.5">
-            <i class="mdi mdi-shield-check-outline text-marine"></i> Cookie assinado HttpOnly
+            <i class="mdi mdi-shield-check-outline text-offwhite"></i> Cookie assinado HttpOnly
           </span>
         </div>
 
@@ -107,5 +110,54 @@
     </section>
 
   </main>
+
+  <script>
+    (function () {
+      var canvas = document.getElementById("pc-dither-canvas");
+      if (!canvas) return;
+      var ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      var bayer = [
+        [0, 8, 2, 10],
+        [12, 4, 14, 6],
+        [3, 11, 1, 9],
+        [15, 7, 13, 5]
+      ];
+
+      function render() {
+        var rect = canvas.getBoundingClientRect();
+        var w = Math.max(1, Math.floor(rect.width));
+        var h = Math.max(1, Math.floor(rect.height));
+        canvas.width = w;
+        canvas.height = h;
+        ctx.fillStyle = "#050505";
+        ctx.fillRect(0, 0, w, h);
+
+        var step = 6;
+        var startY = Math.floor((h * 0.52) / step) * step;
+        var spanY = Math.max(1, h - startY);
+        for (var y = startY; y < h; y += step) {
+          var by = Math.floor(y / step) % 4;
+          for (var x = 0; x < w; x += step) {
+            var bx = Math.floor(x / step) % 4;
+            var nx = x * 0.012;
+            var ny = y * 0.012;
+            var wave = Math.sin(nx * 1.3) * Math.cos(ny * 0.9) + 0.4 * Math.sin((nx + ny) * 0.8);
+            var val = (wave + 1.4) / 2.8;
+            var threshold = bayer[by][bx] / 16.0;
+            if (val > threshold) {
+              var fade = (y - startY) / spanY;
+              ctx.fillStyle = "rgba(244, 244, 245, " + (fade * 0.16).toFixed(3) + ")";
+              ctx.fillRect(x, y, 2, 2);
+            }
+          }
+        }
+      }
+
+      render();
+      window.addEventListener("resize", render);
+    })();
+  </script>
 </body>
 </html>

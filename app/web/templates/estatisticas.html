@@ -11,33 +11,33 @@
   {% set rv_var = (s.variable_value / s.variable_cost - 1) * 100 if s.variable_cost else 0 %}
 
   <!-- Linha de KPIs (4 colunas) -->
-  <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-      <div class="text-xs text-muted">Patrimônio Total</div>
-      <div class="num text-2xl font-semibold text-offwhite mt-2">{{ s.total|brl }}</div>
-      <div class="mt-2 inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full {{ 'bg-sage/15 text-sage' if rv_var >= 0 else 'bg-rose-500/15 text-rose-400' }}">
+  <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+    <div class="pc-frame p-5">
+      <div class="pc-kicker">Patrimônio Total</div>
+      <div class="num text-2xl font-medium text-offwhite mt-2">{{ s.total|brl }}</div>
+      <div class="mt-2 inline-flex items-center gap-1 text-xs px-2 py-0.5 bg-deep border border-white/[0.08] {{ 'text-sage' if rv_var >= 0 else 'text-rose-400' }}">
         <span class="num">{{ '%+.1f'|format(rv_var)|replace('.', ',') }}%</span>
-        <span>em renda variável</span>
+        <span class="text-muted">na RV</span>
       </div>
     </div>
 
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-      <div class="text-xs text-muted">Renda Variável (Custo → Mercado)</div>
-      <div class="num text-lg font-semibold text-offwhite mt-2">{{ s.variable_value|brl }}</div>
-      <div class="text-xs text-muted mt-1.5">Custo: <span class="num text-offwhite/80">{{ s.variable_cost|brl }}</span></div>
+    <div class="pc-frame p-5">
+      <div class="pc-kicker">Renda Variável</div>
+      <div class="num text-2xl font-medium text-offwhite mt-2">{{ s.variable_value|brl }}</div>
+      <div class="text-xs text-muted mt-2">Custo: <span class="num text-offwhite">{{ s.variable_cost|brl }}</span></div>
     </div>
 
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-      <div class="text-xs text-muted">Aderência às Metas</div>
-      <div class="num text-2xl font-semibold {{ 'text-sage' if s.adherence_pct >= 80 else 'text-marine' }} mt-2">{{ s.adherence_pct|pct }}</div>
-      <div class="w-full h-1.5 bg-deep rounded-full mt-3 overflow-hidden">
-        <div class="h-full rounded-full {{ 'bg-sage' if s.adherence_pct >= 80 else 'bg-marine' }}" style="width: {{ [s.adherence_pct, 100]|min }}%"></div>
+    <div class="pc-frame p-5">
+      <div class="pc-kicker">Aderência às Metas</div>
+      <div class="num text-2xl font-medium {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }} mt-2">{{ s.adherence_pct|pct }}</div>
+      <div class="w-full h-1.5 bg-deep mt-3 overflow-hidden">
+        <div class="h-full" style="width: {{ [s.adherence_pct, 100]|min }}%; background-color: {{ '#22c55e' if s.adherence_pct >= 80 else '#e4e4e7' }};"></div>
       </div>
     </div>
 
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-      <div class="text-xs text-muted">Ativos na Carteira</div>
-      <div class="num text-2xl font-semibold text-offwhite mt-2">{{ s.asset_count }}</div>
+    <div class="pc-frame p-5">
+      <div class="pc-kicker">Ativos na Carteira</div>
+      <div class="num text-2xl font-medium text-offwhite mt-2">{{ s.asset_count }}</div>
       <div class="text-xs text-muted mt-2">
         {% if s.review_count %}
           <span class="text-amber-400">{{ s.review_count }} em revisão</span> · {{ s.asset_count - s.review_count }} ativos
