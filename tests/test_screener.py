@@ -124,3 +124,123 @@ def test_screener_cobertura_besst_e_watchlist() -> None:
         toggled = toggle_watchlist(session, cand.id)
         assert toggled is not None
         assert toggled.in_watchlist is False
+
+
+def test_screener_fii_value_trap_detecta_dy_extremo_e_queda_proventos() -> None:
+    """Corrige retorno antecipado de FIIs: detecta DY > 18% e queda de proventos."""
+    fii_trap = WatchlistAsset(
+        ticker="TRAP11",
+        class_name="FIIs",
+        segment="Papel · High Yield",
+        current_price=50.0,
+        vpa=85.0,
+        pvp=0.59,
+        div_12m=10.0,  # DY = 20% (> 18%)
+        div_avg_5y=13.0,  # 10.0 < 0.85 * 13.0 (11.05)
+        drawdown_52w=-35.0,
+    )
+    val = evaluate_asset(
+        ValuationInput(
+            ticker=fii_trap.ticker,
+            class_name=fii_trap.class_name,
+            segment=fii_trap.segment,
+            current_price=50.0,
+            vpa=fii_trap.vpa,
+            pvp=fii_trap.pvp,
+            div_12m=fii_trap.div_12m,
+            div_avg_5y=fii_trap.div_avg_5y,
+        )
+    )
+    flags = risk_flags(fii_trap, val)
+    assert any("Queda forte" in f for f in flags)
+    assert any("Desconto extremo" in f for f in flags)
+    assert any("DY extremo" in f for f in flags)
+    assert any("Queda de proventos" in f for f in flags)
+
+
+def test_screener_calibracao_pegy_financeiras_teto_45_e_breakdown() -> None:
+    """Valida PEGY, compensação financeira, payout>100%, teto 45 e sub_class."""
+    from app.services.screener import score_candidate_with_breakdown
+
+    # Seguradora asset-light com ROE alto e PEGY baixo -> compensação financeira +10
+    bbse = WatchlistAsset(
+        ticker="BBSE3",
+        class_name="Ações",
+        segment="Seguros",
+        is_perennial=True,
+        current_price=36.0,
+        lpa=4.0,
+        vpa=6.0,
+        pl=9.0,
+        pvp=6.0,
+        roe=0.65,
+        payout=0.85,
+        div_12m=3.60,
+        div_avg_5y=3.20,
+        profit_margin=0.40,
+        drawdown_52w=-5.0,
+    )
+    val_bbse = evaluate_asset(
+        ValuationInput(
+            ticker=bbse.ticker,
+            class_name=bbse.class_name,
+            segment=bbse.segment,
+            current_price=36.0,
+            lpa=bbse.lpa,
+            vpa=bbse.vpa,
+            pl=bbse.pl,
+            pvp=bbse.pvp,
+            roe=bbse.roe,
+            payout=bbse.payout,
+            div_12m=bbse.div_12m,
+            div_avg_5y=bbse.div_avg_5y,
+            drawdown_52w=bbse.drawdown_52w,
+            profit_margin=bbse.profit_margin,
+        )
+    )
+    score_bbse, breakdown_bbse = score_candidate_with_breakdown(bbse, val_bbse)
+    assert score_bbse >= 85
+    assert any("Financeira ROE" in line for line in breakdown_bbse)
+    assert any("PEGY" in line for line in breakdown_bbse)
+
+    # FII com 2+ flags e excelente margem/P/VP fica travado no teto 45
+    trap_fii = WatchlistAsset(
+        ticker="VGHF11",
+        class_name="FIIs",
+        segment="Papel · Multiestratégia",
+        current_price=5.0,
+        vpa=8.5,  # P/VP = 0.59 (< 0.65 -> flag 1)
+        pvp=0.59,
+        div_12m=0.80,  # DY = 16% (dentro da faixa alvo 12.5%+4%)
+        div_avg_5y=1.10,  # corte > 15% -> flag 2
+        drawdown_52w=-10.0,
+    )
+    val_trap = evaluate_asset(
+        ValuationInput(
+            ticker=trap_fii.ticker,
+            class_name=trap_fii.class_name,
+            segment=trap_fii.segment,
+            current_price=5.0,
+            vpa=trap_fii.vpa,
+            pvp=trap_fii.pvp,
+            div_12m=trap_fii.div_12m,
+            div_avg_5y=trap_fii.div_avg_5y,
+            drawdown_52w=trap_fii.drawdown_52w,
+        )
+    )
+    score_trap, breakdown_trap = score_candidate_with_breakdown(trap_fii, val_trap)
+    assert len(val_trap.risk_flags) >= 2
+    assert score_trap <= 45
+    assert any("Teto anti-value-trap" in line for line in breakdown_trap)
+
+    # Screener report preenche sub_class e score_breakdown
+    with Session(engine) as session:
+        session.add(bbse)
+        session.add(trap_fii)
+        session.commit()
+        rep = screener_report(session)
+        by_tk = {item.record.ticker: item for item in rep.items}
+        assert by_tk["BBSE3"].sub_class == "Seguradora"
+        assert by_tk["VGHF11"].sub_class == "FII Papel"
+        assert by_tk["BBSE3"].score_breakdown
+        assert by_tk["VGHF11"].score <= 45

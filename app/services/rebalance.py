@@ -43,6 +43,7 @@ class AssetInput:
     divisible: bool = False
     frozen: bool = False
     price_ceiling: float | None = None
+    risk_flags: tuple[str, ...] = ()
 
 
 @dataclass
@@ -130,6 +131,28 @@ class Plan:
         grouped: dict[str, list[str]] = defaultdict(list)
         for item in self.excluded:
             grouped[item.reason].append(item.ticker)
+        return list(grouped.items())
+
+    @property
+    def excluded_by_category(self) -> list[tuple[str, list[tuple[str, str]]]]:
+        """Agrupa excluídos por motivo canônico preservando detalhe entre parênteses.
+
+        Usa ``item.reason.split(" (", 1)[0]`` como chave canônica e extrai o
+        conteúdo entre parênteses como detalhe de cada ativo.
+
+        Returns:
+            Lista de ``(motivo_canonico, [(ticker, detalhe), ...])``.
+        """
+        grouped: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        for item in self.excluded:
+            parts = item.reason.split(" (", 1)
+            category = parts[0].strip()
+            if len(parts) == 2:
+                raw_detail = parts[1].strip()
+                detail = raw_detail[:-1] if raw_detail.endswith(")") else raw_detail
+            else:
+                detail = ""
+            grouped[category].append((item.ticker, detail))
         return list(grouped.items())
 
 
@@ -222,6 +245,8 @@ def _class_reports(
         if r.name in eligible:
             r.eligible = True
             r.reason = prefix + rule
+        elif r.current_pct > r.band_high:
+            r.reason = prefix + "acima da banda (sobrealocada)"
         elif r.current_pct > r.target_pct:
             r.reason = prefix + "acima da meta"
         else:
@@ -235,6 +260,9 @@ def _exclusion_reason(asset: AssetInput) -> str | None:
         return "Em revisão (tese congelada)"
     if asset.weight <= 0:
         return "Peso/meta 0% (não aportar)"
+    if len(asset.risk_flags) >= 2:
+        joined = "; ".join(asset.risk_flags)
+        return f"Alerta anti-value-trap: {joined}"
     if asset.price_ceiling is not None and asset.price > asset.price_ceiling:
         price = format_brl(asset.price)
         ceiling = format_brl(asset.price_ceiling)
@@ -259,7 +287,7 @@ def _best_purchase(
             continue
         if asset.divisible:
             spend = min(gap, cash)
-        elif asset.price <= cash and asset.price <= rem_class + 1e-9:
+        elif asset.price <= cash:
             spend = asset.price
         else:
             continue
@@ -376,6 +404,7 @@ def plan_contribution(
             reason = f"Classe {asset.class_name}: {state}"
             excluded.append(Excluded(asset.ticker, reason))
 
+    flags_by_ticker = {a.ticker: a.risk_flags for a in buyable}
     for buy in buys.values():
         report = reports[buy.class_name]
         remaining = format_brl(max(deficit[buy.ticker], 0))
@@ -384,33 +413,50 @@ def plan_contribution(
             f"(meta {report.target_pct:.0f}%)",
             f"ainda faltam {remaining} para a meta do ativo",
         ]
+        ticker_flags = flags_by_ticker.get(buy.ticker, ())
+        if len(ticker_flags) == 1:
+            buy.reasons.append(f"Atenção (anti-value-trap): {ticker_flags[0]}")
 
+    total = sum(a.value for a in assets)
+    total_after = total + amount
     spent_rounded = sum(round(b.amount, 2) for b in buys.values())
     leftover = round(max(0.0, amount - spent_rounded), 2)
     reserve = next((a for a in candidates if a.divisible), None)
     if leftover > 0 and reserve is not None:
-        is_only_leftover = reserve.ticker not in buys
-        default_val = value_by_ticker[reserve.ticker]
-        reserve_target = target_by_ticker.get(reserve.ticker, default_val)
-        buy = buys.setdefault(
-            reserve.ticker,
-            Buy(
-                ticker=reserve.ticker,
-                class_name=reserve.class_name,
-                units=0,
-                price=0,
-                amount=0.0,
-                value_before=value_by_ticker[reserve.ticker],
-                target_value=reserve_target,
-                is_leftover=is_only_leftover,
-            ),
+        res_report = reports[reserve.class_name]
+        res_class_spent = sum(
+            b.amount for b in buys.values() if b.class_name == reserve.class_name
         )
-        buy.units += leftover
-        buy.amount += leftover
-        prefix = f"sobra de {format_brl(leftover)}"
-        buy.reasons.append(f"{prefix} (não dá para comprar mais cotas)")
-        excluded = [e for e in excluded if e.ticker != reserve.ticker]
-        leftover = 0.0
+        projected_res_val = res_report.value + res_class_spent + leftover
+        projected_res_pct = (
+            (projected_res_val / total_after * 100.0) if total_after > 0 else 0.0
+        )
+        if (
+            res_report.current_pct <= res_report.band_high + 1e-9
+            and projected_res_pct <= res_report.band_high + 1e-9
+        ):
+            is_only_leftover = reserve.ticker not in buys
+            default_val = value_by_ticker[reserve.ticker]
+            reserve_target = target_by_ticker.get(reserve.ticker, default_val)
+            buy = buys.setdefault(
+                reserve.ticker,
+                Buy(
+                    ticker=reserve.ticker,
+                    class_name=reserve.class_name,
+                    units=0,
+                    price=0,
+                    amount=0.0,
+                    value_before=value_by_ticker[reserve.ticker],
+                    target_value=reserve_target,
+                    is_leftover=is_only_leftover,
+                ),
+            )
+            buy.units += leftover
+            buy.amount += leftover
+            prefix = f"sobra de {format_brl(leftover)}"
+            buy.reasons.append(f"{prefix} (não dá para comprar mais cotas)")
+            excluded = [e for e in excluded if e.ticker != reserve.ticker]
+            leftover = 0.0
 
     divisible = {a.ticker for a in assets if a.divisible}
     for buy in buys.values():
@@ -419,11 +465,10 @@ def plan_contribution(
         if buy.ticker not in divisible:
             buy.units = int(round(buy.units))
 
-    total = sum(a.value for a in assets)
     return Plan(
         amount=amount,
         total_before=total,
-        total_after=total + amount,
+        total_after=total_after,
         classes=sorted(reports.values(), key=lambda r: -r.target_pct),
         buys=sorted(buys.values(), key=lambda b: -b.amount),
         excluded=excluded,

@@ -1,8 +1,15 @@
 """Testes unitários das agregações, relatórios e aplicação de aportes."""
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from app.database.models import Asset, AssetClass, AssetFundamentals, AssetStatus
+from app.database.models import (
+    Asset,
+    AssetClass,
+    AssetFundamentals,
+    AssetStatus,
+    Transaction,
+    TransactionType,
+)
 from app.database.session import engine
 from app.services import portfolio
 from app.services.rebalance import Buy, ClassReport, Plan
@@ -244,3 +251,20 @@ def test_apply_contribution_plan_atualiza_pm_e_saldo() -> None:
         assert by_t["OLD3"].quantity == 20.0
         assert by_t["OLD3"].avg_price == 15.0
         assert by_t["CDB"].balance == 600.0
+
+        txs = list(session.exec(select(Transaction)).all())
+        assert len(txs) == 3
+        tx_by_ticker = {tx.ticker: tx for tx in txs}
+        assert tx_by_ticker["NEW3"].tx_type == TransactionType.BUY
+        assert tx_by_ticker["NEW3"].quantity == 5.0
+        assert tx_by_ticker["NEW3"].unit_price == 20.0
+        assert tx_by_ticker["NEW3"].total_amount == 100.0
+        assert tx_by_ticker["NEW3"].source == "aporte"
+        assert tx_by_ticker["OLD3"].tx_type == TransactionType.BUY
+        assert tx_by_ticker["OLD3"].quantity == 10.0
+        assert tx_by_ticker["OLD3"].total_amount == 200.0
+        assert tx_by_ticker["OLD3"].source == "aporte"
+        assert tx_by_ticker["CDB"].tx_type == TransactionType.DEPOSIT
+        assert tx_by_ticker["CDB"].quantity == 0.0
+        assert tx_by_ticker["CDB"].total_amount == 100.0
+        assert tx_by_ticker["CDB"].source == "aporte"

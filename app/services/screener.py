@@ -2,15 +2,23 @@
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sqlmodel import Session, select
 
 from app.database.models import Asset, WatchlistAsset
 from app.services.b3_catalog import fetch_b3_liquid_universe
-from app.services.fundamentals import fetch_many_snapshots
-from app.services.valuation import ValuationInput, ValuationResult, evaluate_asset
+from app.services.fundamentals import fetch_cvm_fii_vpa_map, fetch_many_snapshots
+from app.services.valuation import (
+    ValuationInput,
+    ValuationResult,
+    classify_asset_class,
+    detect_value_trap_flags,
+    evaluate_asset,
+    fii_target_yield_for_segment,
+    is_financial_segment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +83,8 @@ class ScreenerItem:
     score: int
     in_portfolio: bool
     flags: list[str]
+    sub_class: str = ""
+    score_breakdown: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -116,12 +126,8 @@ def ensure_default_universe(session: Session) -> int:
     return created
 
 
-_FINANCIAL_SEGMENTS = ("bancos", "seguros", "holding", "financeiro")
-
-
 def _is_financial(segment: str) -> bool:
-    low = segment.lower()
-    return any(term in low for term in _FINANCIAL_SEGMENTS)
+    return is_financial_segment(segment)
 
 
 def risk_flags(record: WatchlistAsset, val: ValuationResult) -> list[str]:
@@ -134,29 +140,198 @@ def risk_flags(record: WatchlistAsset, val: ValuationResult) -> list[str]:
     Returns:
         Lista de alertas curtos (vazia se o ativo estiver saudável).
     """
-    flags: list[str] = []
-    if record.drawdown_52w is not None and record.drawdown_52w <= -30.0:
-        flags.append(f"Queda forte ({record.drawdown_52w:.0f}%)")
+    return detect_value_trap_flags(
+        kind=classify_asset_class(record.class_name),
+        pvp=val.pvp,
+        pl=val.pl,
+        dy_pct=val.dy_pct,
+        payout=record.payout,
+        div_12m=record.div_12m,
+        div_avg_5y=record.div_avg_5y,
+        drawdown_52w=record.drawdown_52w,
+        debt_to_equity=record.debt_to_equity,
+        profit_margin=record.profit_margin,
+        is_financial=_is_financial(record.segment),
+    )
 
-    is_fii = record.class_name.lower().startswith("fii")
-    if is_fii:
-        if val.pvp is not None and val.pvp < 0.65:
-            flags.append("Desconto extremo (revisar)")
-        return flags
 
-    if (
-        not _is_financial(record.segment)
-        and record.debt_to_equity is not None
-        and record.debt_to_equity > 150.0
-    ):
-        flags.append("Alavancagem alta")
-    if record.profit_margin is not None and record.profit_margin < 0.05:
-        flags.append("Margem baixa")
-    if (val.pl is not None and 0 < val.pl < 3.0) or (
-        val.dy_pct is not None and val.dy_pct > 18.0
-    ):
-        flags.append("Possível distorção")
-    return flags
+def _resolve_sub_class(record: WatchlistAsset) -> str:
+    kind = classify_asset_class(record.class_name)
+    if kind == "fii":
+        if fii_target_yield_for_segment(record.segment) > 0.11:
+            return "FII Papel"
+        return "FII Tijolo"
+    if kind == "stock":
+        seg = record.segment.lower()
+        if "segur" in seg or "corretor" in seg:
+            return "Seguradora"
+        if "banco" in seg or "holding" in seg or "financeir" in seg:
+            return "Banco"
+        return "Ação"
+    return record.class_name or "Outro"
+
+
+def score_candidate_with_breakdown(
+    record: WatchlistAsset,
+    val: ValuationResult,
+) -> tuple[int, list[str]]:
+    """Calcula score (0–100) e decomposição auditável de cada critério.
+
+    Args:
+        record: Dados brutos do ativo candidato.
+        val: Resultado do motor de valuation multi-método.
+
+    Returns:
+        Tupla ``(score_0_100, breakdown)`` com os pontos e regras aplicadas.
+    """
+    score = 0
+    breakdown: list[str] = []
+
+    margin = val.margin_of_safety_pct
+    if margin is not None:
+        if margin >= 25.0:
+            score += 30
+            breakdown.append("Margem >= 25% (+30)")
+        elif margin >= 10.0:
+            score += 22
+            breakdown.append("Margem >= 10% (+22)")
+        elif margin >= 0.0:
+            score += 12
+            breakdown.append("Margem >= 0% (+12)")
+        elif margin >= -10.0:
+            score += 4
+            breakdown.append("Margem >= -10% (+4)")
+
+    if record.drawdown_52w is not None:
+        if record.drawdown_52w <= -45.0:
+            score -= 25
+            breakdown.append(f"Queda 52s {record.drawdown_52w:.0f}% (-25)")
+        elif record.drawdown_52w <= -30.0:
+            score -= 15
+            breakdown.append(f"Queda 52s {record.drawdown_52w:.0f}% (-15)")
+
+    kind = classify_asset_class(record.class_name)
+    if kind == "fii":
+        if val.pvp is not None and val.pvp > 0:
+            if 0.70 <= val.pvp <= 0.95:
+                score += 25
+                breakdown.append(f"P/VP {val.pvp:.2f} ótimo (+25)")
+            elif val.pvp <= 1.02:
+                score += 15
+                breakdown.append(f"P/VP {val.pvp:.2f} justo (+15)")
+            elif val.pvp < 0.65:
+                score -= 10
+                breakdown.append(f"P/VP {val.pvp:.2f} extremo (-10)")
+        if val.dy_pct is not None:
+            target = val.fii_target_yield_pct or 10.0
+            if val.dy_pct > 18.0:
+                score -= 15
+                breakdown.append(f"DY {val.dy_pct:.1f}% > 18% (-15)")
+            elif (target - 1.5) <= val.dy_pct <= (target + 4.0):
+                score += 25
+                breakdown.append(f"DY na faixa alvo {target:.1f}% (+25)")
+            elif (target - 3.0) <= val.dy_pct < (target - 1.5):
+                score += 15
+                breakdown.append(f"DY próximo do alvo {target:.1f}% (+15)")
+        if record.div_avg_5y and record.div_avg_5y > 0:
+            score += 15
+            breakdown.append("Histórico proventos 5a (+15)")
+        if (
+            record.div_12m is not None
+            and record.div_avg_5y is not None
+            and record.div_avg_5y > 0
+            and record.div_12m < 0.85 * record.div_avg_5y
+        ):
+            score -= 10
+            breakdown.append("Corte de proventos > 15% (-10)")
+    else:
+        if val.roe_pct is not None:
+            if val.roe_pct >= 15.0:
+                score += 18
+                breakdown.append(f"ROE {val.roe_pct:.1f}% >= 15% (+18)")
+            elif val.roe_pct >= 10.0:
+                score += 10
+                breakdown.append(f"ROE {val.roe_pct:.1f}% >= 10% (+10)")
+            elif val.roe_pct > 0:
+                score += 4
+                breakdown.append(f"ROE {val.roe_pct:.1f}% positivo (+4)")
+
+        if record.profit_margin is not None:
+            if record.profit_margin >= 0.12:
+                score += 12
+                breakdown.append("Margem líq. >= 12% (+12)")
+            elif record.profit_margin >= 0.07:
+                score += 6
+                breakdown.append("Margem líq. >= 7% (+6)")
+            elif record.profit_margin < 0.05:
+                score -= 12
+                breakdown.append("Margem líq. < 5% (-12)")
+
+        if _is_financial(record.segment):
+            if val.roe_pct is not None:
+                if val.roe_pct >= 18.0:
+                    score += 10
+                    breakdown.append("Financeira ROE >= 18% (+10)")
+                elif val.roe_pct >= 14.0:
+                    score += 6
+                    breakdown.append("Financeira ROE >= 14% (+6)")
+        elif record.debt_to_equity is not None:
+            if record.debt_to_equity <= 80.0:
+                score += 10
+                breakdown.append("Dívida/PL <= 80% (+10)")
+            elif record.debt_to_equity > 150.0:
+                score -= 15
+                breakdown.append("Alavancagem D/PL > 150% (-15)")
+
+        if val.pl is not None and val.pl > 0:
+            if 3.0 <= val.pl <= 10.0:
+                score += 12
+                breakdown.append(f"P/L {val.pl:.1f} atrativo (+12)")
+            elif 10.0 < val.pl <= 15.0:
+                score += 6
+                breakdown.append(f"P/L {val.pl:.1f} moderado (+6)")
+            elif val.pl < 3.0:
+                score -= 10
+                breakdown.append(f"P/L {val.pl:.1f} distorcido (-10)")
+
+        pegy_metric = val.pegy if val.pegy is not None else val.peg
+        if pegy_metric is not None and pegy_metric > 0:
+            label_p = "PEGY" if val.pegy is not None else "PEG"
+            if pegy_metric <= 0.8:
+                score += 10
+                breakdown.append(f"{label_p} {pegy_metric:.2f} <= 0,8 (+10)")
+            elif pegy_metric <= 1.2:
+                score += 6
+                breakdown.append(f"{label_p} {pegy_metric:.2f} <= 1,2 (+6)")
+            elif pegy_metric > 2.5:
+                score -= 4
+                breakdown.append(f"{label_p} {pegy_metric:.2f} > 2,5 (-4)")
+
+        if val.dy_pct is not None:
+            if 6.0 <= val.dy_pct <= 16.0:
+                score += 10
+                breakdown.append(f"DY {val.dy_pct:.1f}% saudável (+10)")
+            elif val.dy_pct > 18.0:
+                score -= 10
+                breakdown.append(f"DY {val.dy_pct:.1f}% > 18% (-10)")
+
+        if record.payout is not None and record.payout > 1.0:
+            score -= 10
+            breakdown.append("Payout > 100% (-10)")
+
+        if record.div_avg_5y and record.div_avg_5y > 0:
+            score += 5
+            breakdown.append("Histórico proventos 5a (+5)")
+        if record.is_perennial:
+            score += 5
+            breakdown.append("Setor perene BESST (+5)")
+
+    score = max(0, min(100, score))
+    active_flags = val.risk_flags if val.risk_flags else tuple(risk_flags(record, val))
+    if len(active_flags) >= 2 and score > 45:
+        score = 45
+        breakdown.append("Teto anti-value-trap (>= 2 alertas -> máx 45)")
+    return score, breakdown
 
 
 def score_candidate(record: WatchlistAsset, val: ValuationResult) -> int:
@@ -169,88 +344,8 @@ def score_candidate(record: WatchlistAsset, val: ValuationResult) -> int:
     Returns:
         Pontuação inteira de 0 a 100.
     """
-    score = 0
-    margin = val.margin_of_safety_pct
-    if margin is not None:
-        if margin >= 25.0:
-            score += 30
-        elif margin >= 10.0:
-            score += 22
-        elif margin >= 0.0:
-            score += 12
-        elif margin >= -10.0:
-            score += 4
-
-    # Penalidade de faca caindo (momentum fortemente negativo)
-    if record.drawdown_52w is not None:
-        if record.drawdown_52w <= -45.0:
-            score -= 25
-        elif record.drawdown_52w <= -30.0:
-            score -= 15
-
-    is_fii = record.class_name.lower().startswith("fii")
-    if is_fii:
-        if val.pvp is not None and val.pvp > 0:
-            if 0.70 <= val.pvp <= 0.95:
-                score += 25
-            elif val.pvp <= 1.02:
-                score += 15
-            elif val.pvp < 0.65:
-                score -= 10
-        if val.dy_pct is not None:
-            if 10.0 <= val.dy_pct <= 16.0:
-                score += 25
-            elif val.dy_pct >= 8.5:
-                score += 15
-            elif val.dy_pct > 18.0:
-                score -= 10
-        if record.div_avg_5y and record.div_avg_5y > 0:
-            score += 15
-        return max(0, min(100, score))
-
-    # Ações: rentabilidade, margem, alavancagem, múltiplos e dividendos
-    if val.roe_pct is not None:
-        if val.roe_pct >= 15.0:
-            score += 18
-        elif val.roe_pct >= 10.0:
-            score += 10
-        elif val.roe_pct > 0:
-            score += 4
-
-    if record.profit_margin is not None:
-        if record.profit_margin >= 0.12:
-            score += 12
-        elif record.profit_margin >= 0.07:
-            score += 6
-        elif record.profit_margin < 0.05:
-            score -= 12
-
-    if not _is_financial(record.segment) and record.debt_to_equity is not None:
-        if record.debt_to_equity <= 80.0:
-            score += 10
-        elif record.debt_to_equity > 150.0:
-            score -= 15
-
-    if val.pl is not None and val.pl > 0:
-        if 3.0 <= val.pl <= 10.0:
-            score += 12
-        elif 10.0 < val.pl <= 15.0:
-            score += 6
-        elif val.pl < 3.0:
-            score -= 10
-
-    if val.peg is not None and 0 < val.peg <= 1.0:
-        score += 8
-    if val.dy_pct is not None:
-        if 6.0 <= val.dy_pct <= 16.0:
-            score += 10
-        elif val.dy_pct > 18.0:
-            score -= 10
-    if record.div_avg_5y and record.div_avg_5y > 0:
-        score += 5
-    if record.is_perennial:
-        score += 5
-    return max(0, min(100, score))
+    score, _ = score_candidate_with_breakdown(record, val)
+    return score
 
 
 def sync_b3_universe(session: Session) -> int:
@@ -312,6 +407,17 @@ def update_screener_data(
     snapshots, failed = fetch_many_snapshots(
         [r.ticker for r in records], on_progress=on_progress
     )
+    fii_missing_vpa = {
+        rec.ticker.upper()
+        for rec in records
+        if classify_asset_class(rec.class_name) == "fii"
+        and (
+            (snap := snapshots.get(rec.ticker)) is not None
+            and (snap.vpa is None or snap.vpa <= 0)
+        )
+    }
+    cvm_vpa_map = fetch_cvm_fii_vpa_map() if fii_missing_vpa else {}
+
     now = datetime.now(UTC)
     updated = 0
 
@@ -321,10 +427,20 @@ def update_screener_data(
             continue
         if snap.price is not None:
             rec.current_price = snap.price
+        effective_vpa = snap.vpa
+        effective_pvp = snap.pvp
+        tkr_upper = rec.ticker.upper()
+        if (effective_vpa is None or effective_vpa <= 0) and tkr_upper in cvm_vpa_map:
+            cvm_vpa = cvm_vpa_map[tkr_upper]
+            if cvm_vpa > 0:
+                effective_vpa = cvm_vpa
+                if rec.current_price and rec.current_price > 0:
+                    effective_pvp = round(rec.current_price / cvm_vpa, 4)
+
         rec.lpa = snap.lpa
-        rec.vpa = snap.vpa
+        rec.vpa = effective_vpa
         rec.pl = snap.pl
-        rec.pvp = snap.pvp
+        rec.pvp = effective_pvp
         rec.roe = snap.roe
         rec.payout = snap.payout
         rec.div_12m = snap.div_12m
@@ -445,15 +561,22 @@ def screener_report(
                 payout=rec.payout,
                 div_12m=rec.div_12m,
                 div_avg_5y=rec.div_avg_5y,
+                segment=rec.segment,
+                drawdown_52w=rec.drawdown_52w,
+                debt_to_equity=rec.debt_to_equity,
+                profit_margin=rec.profit_margin,
             )
         )
+        score_val, breakdown = score_candidate_with_breakdown(rec, val)
         all_items.append(
             ScreenerItem(
                 record=rec,
                 valuation=val,
-                score=score_candidate(rec, val),
+                score=score_val,
                 in_portfolio=rec.ticker.upper() in owned_tickers,
-                flags=risk_flags(rec, val),
+                flags=list(val.risk_flags),
+                sub_class=_resolve_sub_class(rec),
+                score_breakdown=breakdown,
             )
         )
 
