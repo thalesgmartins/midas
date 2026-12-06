@@ -2,6 +2,26 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.13.0](https://github.com/thalesgmartins/midas/compare/v0.12.0...v0.13.0) (2026-12-06)
+
+
+### Features
+
+* paridade Ward, CDI real, VPA CVM, Screener calibrado, Ledger B3 e Precision Chiaroscuro (Sprints 1 & 2) ([d08a70d](https://github.com/thalesgmartins/midas/commit/d08a70d437888f973989a608a17cf30551050921))
+* **rf,benchmarks,ledger:** adicionar RF CDI (BCB SGS 12), benchmarks, importador B3 e snapshots TWR ([a6607fc](https://github.com/thalesgmartins/midas/commit/a6607fcae28e408bdf30503fc9ad71276902771d))
+* **ui,a11y:** aplicar Precision Chiaroscuro, fix mobile, edição RF, extrato B3 e dropdowns WAI-ARIA ([e4b227d](https://github.com/thalesgmartins/midas/commit/e4b227d89be56ed655afe8c25f58d0e3f6a3f46a))
+* **valuation,screener,rebalance:** calibrar PEGY, VPA FIIs CVM, anti-value-trap e API v1 ([a333a7f](https://github.com/thalesgmartins/midas/commit/a333a7fe05f1a6309f77c59c10cbcb943fd834cd))
+
+
+### Bug Fixes
+
+* **quotes,pluggy:** otimizar cotações B3 e corrigir paginação e sync Pluggy ([0188cb7](https://github.com/thalesgmartins/midas/commit/0188cb75e25b79c87d87342ccd04cd990320d539))
+
+
+### Documentation
+
+* atualizar README, contrato API v1, GEMINI.md e gitignore ([a25c35c](https://github.com/thalesgmartins/midas/commit/a25c35c7723cc9fd469c4758628e49aefb0d33b4))
+
 ## [0.12.0](https://github.com/thalesgmartins/midas/compare/v0.11.0...v0.12.0) (2026-12-03)
 
 
