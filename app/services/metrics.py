@@ -225,23 +225,36 @@ def calculate_sharpe_ratio(
     daily_returns: Sequence[float],
     risk_free_annual: float = 0.105,
     trading_days: int = TRADING_DAYS_YEAR,
+    rf_daily_series: Sequence[float] | None = None,
 ) -> MetricAudit:
     """Calcula o Índice de Sharpe anualizado a partir de retornos diários.
+
+    Quando ``rf_daily_series`` é fornecida (mesmo tamanho de ``daily_returns``),
+    calcula o excesso diário ``e_t = r_t - rf_t``, desvio padrão amostral
+    (``ddof=1``) e anualiza por ``sqrt(trading_days)``.
 
     Args:
         daily_returns: Sequência de retornos diários decimais da carteira.
         risk_free_annual: Taxa livre de risco anual decimal (ex.: 0.105 = 10.5%).
         trading_days: Número de pregões no ano (padrão 252).
+        rf_daily_series: Série opcional de retornos diários da taxa livre de risco
+            (ex.: CDI diário do BCB SGS 12).
 
     Returns:
         MetricAudit com o Índice de Sharpe e decomposição de retorno/risco.
 
     Raises:
-        ValueError: Se houver valores não finitos ou trading_days <= 0.
+        ValueError: Se houver valores não finitos, ``trading_days <= 0`` ou
+            tamanhos incompatíveis entre ``daily_returns`` e ``rf_daily_series``.
     """
     _validate_finite(daily_returns, "daily_returns")
     if trading_days <= 0 or not math.isfinite(risk_free_annual):
         raise ValueError("Parâmetros trading_days e risk_free_annual inválidos.")
+    if rf_daily_series is not None:
+        _validate_finite(rf_daily_series, "rf_daily_series")
+        if len(rf_daily_series) != len(daily_returns):
+            msg = "rf_daily_series deve ter o mesmo tamanho de daily_returns."
+            raise ValueError(msg)
 
     n = len(daily_returns)
     if n < 2:
@@ -252,6 +265,39 @@ def calculate_sharpe_ratio(
             formula="(R_anual - Rf) / Vol_anual",
             inputs={"observations": n, "risk_free_annual_pct": risk_free_annual * 100},
             notes="Observações insuficientes para calcular Sharpe.",
+        )
+
+    if rf_daily_series is not None:
+        excess = [
+            ret - rf for ret, rf in zip(daily_returns, rf_daily_series, strict=True)
+        ]
+        mean_excess = sum(excess) / n
+        variance = sum((e - mean_excess) ** 2 for e in excess) / (n - 1)
+        std_excess = math.sqrt(variance)
+        annual_return = (sum(daily_returns) / n) * trading_days
+        annual_rf = (sum(rf_daily_series) / n) * trading_days
+        annual_excess = mean_excess * trading_days
+        annual_vol = std_excess * math.sqrt(trading_days)
+        sharpe = (
+            round((mean_excess / std_excess) * math.sqrt(trading_days), 4)
+            if std_excess > 0
+            else None
+        )
+        return MetricAudit(
+            name="Sharpe",
+            value=sharpe,
+            unit="ratio",
+            formula="(mean(r_t - rf_t) / std(r_t - rf_t, ddof=1)) * sqrt(252)",
+            inputs={
+                "observations": n,
+                "trading_days": trading_days,
+                "annualized_return_pct": round(annual_return * 100.0, 2),
+                "risk_free_annual_pct": round(annual_rf * 100.0, 2),
+                "excess_return_pct": round(annual_excess * 100.0, 2),
+                "annualized_vol_pct": round(annual_vol * 100.0, 2),
+                "risk_free_source": "cdi_daily_series",
+            },
+            notes="Excesso diário sobre série real de CDI anualizado por sqrt(252).",
         )
 
     mean_daily = sum(daily_returns) / n
@@ -287,23 +333,34 @@ def calculate_sortino_ratio(
     daily_returns: Sequence[float],
     risk_free_annual: float = 0.105,
     trading_days: int = TRADING_DAYS_YEAR,
+    rf_daily_series: Sequence[float] | None = None,
 ) -> MetricAudit:
     """Calcula o Índice de Sortino anualizado penalizando apenas queda (downside).
+
+    Quando ``rf_daily_series`` é fornecida, usa o excesso diário ``e_t = r_t - rf_t``,
+    downside ``sqrt(sum(min(0, e_t)^2) / n)`` e anualiza por ``sqrt(trading_days)``.
 
     Args:
         daily_returns: Sequência de retornos diários decimais da carteira.
         risk_free_annual: Taxa livre de risco anual decimal (MAR).
         trading_days: Número de pregões no ano (padrão 252).
+        rf_daily_series: Série opcional de retornos diários da taxa livre de risco.
 
     Returns:
         MetricAudit com o Índice de Sortino e desvio negativo anualizado.
 
     Raises:
-        ValueError: Se houver valores não finitos ou trading_days <= 0.
+        ValueError: Se houver valores não finitos, ``trading_days <= 0`` ou
+            tamanhos incompatíveis entre ``daily_returns`` e ``rf_daily_series``.
     """
     _validate_finite(daily_returns, "daily_returns")
     if trading_days <= 0 or not math.isfinite(risk_free_annual):
         raise ValueError("Parâmetros trading_days e risk_free_annual inválidos.")
+    if rf_daily_series is not None:
+        _validate_finite(rf_daily_series, "rf_daily_series")
+        if len(rf_daily_series) != len(daily_returns):
+            msg = "rf_daily_series deve ter o mesmo tamanho de daily_returns."
+            raise ValueError(msg)
 
     n = len(daily_returns)
     if n < 2:
@@ -314,6 +371,36 @@ def calculate_sortino_ratio(
             formula="(R_anual - Rf) / Downside_Dev_anual",
             inputs={"observations": n, "risk_free_annual_pct": risk_free_annual * 100},
             notes="Observações insuficientes para calcular Sortino.",
+        )
+
+    if rf_daily_series is not None:
+        excess = [
+            ret - rf for ret, rf in zip(daily_returns, rf_daily_series, strict=True)
+        ]
+        mean_excess = sum(excess) / n
+        downside_dev_daily = math.sqrt(sum(min(0.0, e) ** 2 for e in excess) / n)
+        downside_dev_annual = downside_dev_daily * math.sqrt(trading_days)
+        annual_return = (sum(daily_returns) / n) * trading_days
+        annual_rf = (sum(rf_daily_series) / n) * trading_days
+        sortino = (
+            round((mean_excess / downside_dev_daily) * math.sqrt(trading_days), 4)
+            if downside_dev_daily > 0
+            else None
+        )
+        return MetricAudit(
+            name="Sortino",
+            value=sortino,
+            unit="ratio",
+            formula="(mean(r_t - rf_t) / downside_dev(r_t - rf_t)) * sqrt(252)",
+            inputs={
+                "observations": n,
+                "trading_days": trading_days,
+                "annualized_return_pct": round(annual_return * 100.0, 2),
+                "risk_free_annual_pct": round(annual_rf * 100.0, 2),
+                "downside_vol_annual_pct": round(downside_dev_annual * 100.0, 2),
+                "risk_free_source": "cdi_daily_series",
+            },
+            notes="Excesso diário sobre série real de CDI por unidade de downside.",
         )
 
     daily_rf = (1.0 + risk_free_annual) ** (1.0 / trading_days) - 1.0

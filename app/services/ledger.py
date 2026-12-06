@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import math
 import unicodedata
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
-from app.database.models import IncomeType, TransactionType
+from sqlmodel import Session, col, select
+
+from app.database.models import (
+    Asset,
+    IncomeEvent,
+    IncomeType,
+    PortfolioSnapshot,
+    PricePoint,
+    Transaction,
+    TransactionType,
+)
+from app.services import benchmarks
+
+BRT = ZoneInfo("America/Sao_Paulo")
 
 _INCOME_TX_TYPES = frozenset({"INTEREST", "DIVIDEND", "TAX_EXEMPT_INCOME", "INCOME"})
 _INCOME_DESC_TERMS = (
@@ -234,7 +249,7 @@ def classify_pluggy_transaction(
 
     Trata peculiaridades reais do Open Finance Brasil (ex.: rendimentos de FIIs
     enviados como ``type="SELL"`` com ``description="Rendimento"`` e
-    ``quantity=None``).
+    ``quantity=None`` ou ``0.0``).
 
     Args:
         meta: Metadados normalizados do investimento pai.
@@ -264,7 +279,7 @@ def classify_pluggy_transaction(
     )
 
     is_income_type = tx_type_upper in _INCOME_TX_TYPES
-    is_income_desc = qty is None and any(
+    is_income_desc = (qty is None or qty == 0.0) and any(
         term in desc_folded for term in _INCOME_DESC_TERMS
     )
     if is_income_type or is_income_desc:
@@ -333,3 +348,266 @@ def classify_pluggy_transaction(
         fees=fees,
         notes=desc_raw,
     )
+
+
+@dataclass
+class _RebuildState:
+    """Estado cumulativo de posições e fluxos durante o rebuild de snapshots."""
+
+    rv_qty: dict[str, float]
+    rv_last_price: dict[str, float]
+    rf_balance: dict[str, float]
+    price_series: dict[str, list[tuple[date, float]]]
+    price_cursors: dict[str, int]
+    assets_by_ticker: dict[str, Asset]
+
+
+def _latest_price_up_to(
+    state: _RebuildState,
+    ticker: str,
+    target_date: date,
+) -> float | None:
+    series = state.price_series.get(ticker)
+    if not series:
+        return None
+    idx = state.price_cursors.get(ticker, -1)
+    while idx + 1 < len(series) and series[idx + 1][0] <= target_date:
+        idx += 1
+    state.price_cursors[ticker] = idx
+    if idx >= 0 and series[idx][1] > 0:
+        return series[idx][1]
+    return None
+
+
+def _accrue_rf_for_day(
+    state: _RebuildState,
+    cdi_rate: float,
+) -> None:
+    if cdi_rate == 0.0 or not math.isfinite(cdi_rate):
+        return
+    for ticker, bal in list(state.rf_balance.items()):
+        if bal <= 0:
+            continue
+        asset = state.assets_by_ticker.get(ticker)
+        rate_pct = (
+            asset.rf_rate_pct
+            if asset is not None
+            and asset.rf_rate_pct is not None
+            and asset.rf_rate_pct > 0
+            else 100.0
+        )
+        factor = rate_pct / 100.0
+        state.rf_balance[ticker] = max(0.0, bal * (1.0 + factor * cdi_rate))
+
+
+def _apply_day_transactions(
+    state: _RebuildState,
+    day_txs: Sequence[Transaction],
+) -> tuple[float, float, float, float]:
+    buys_d = 0.0
+    deposits_d = 0.0
+    sells_d = 0.0
+    withdraws_d = 0.0
+
+    for tx in day_txs:
+        fees = max(0.0, tx.fees)
+        tk = tx.ticker
+        if tx.tx_type == TransactionType.BUY:
+            qty = max(0.0, tx.quantity)
+            if qty > 0:
+                state.rv_qty[tk] = state.rv_qty.get(tk, 0.0) + qty
+                if tx.unit_price > 0:
+                    state.rv_last_price[tk] = tx.unit_price
+                elif tx.total_amount > 0:
+                    state.rv_last_price[tk] = tx.total_amount / qty
+            buys_d += max(0.0, tx.total_amount) + fees
+        elif tx.tx_type == TransactionType.SELL:
+            qty = max(0.0, tx.quantity)
+            if qty > 0:
+                rem = max(0.0, state.rv_qty.get(tk, 0.0) - qty)
+                state.rv_qty[tk] = 0.0 if rem <= 1e-8 else rem
+                if tx.unit_price > 0:
+                    state.rv_last_price[tk] = tx.unit_price
+                elif tx.total_amount > 0:
+                    state.rv_last_price[tk] = tx.total_amount / qty
+            sells_d += max(0.0, tx.total_amount - fees)
+        elif tx.tx_type in (TransactionType.BONUS, TransactionType.SPLIT):
+            qty = max(0.0, tx.quantity)
+            if qty > 0:
+                state.rv_qty[tk] = state.rv_qty.get(tk, 0.0) + qty
+        elif tx.tx_type == TransactionType.DEPOSIT:
+            amt = max(0.0, tx.total_amount)
+            if amt > 0:
+                state.rf_balance[tk] = state.rf_balance.get(tk, 0.0) + amt
+            deposits_d += amt + fees
+        elif tx.tx_type == TransactionType.WITHDRAW:
+            amt = max(0.0, tx.total_amount)
+            if amt > 0:
+                state.rf_balance[tk] = max(0.0, state.rf_balance.get(tk, 0.0) - amt)
+            withdraws_d += max(0.0, amt - fees)
+
+    return buys_d, deposits_d, sells_d, withdraws_d
+
+
+def _evaluate_day_portfolio(state: _RebuildState, ref_date: date) -> float:
+    total = 0.0
+    for ticker, qty in state.rv_qty.items():
+        if qty <= 0:
+            continue
+        price = _latest_price_up_to(state, ticker, ref_date)
+        asset = state.assets_by_ticker.get(ticker)
+        if price is None and asset is not None and asset.avg_price > 0:
+            price = asset.avg_price
+        if price is None:
+            last_px = state.rv_last_price.get(ticker, 0.0)
+            if last_px > 0:
+                price = last_px
+        if price is None and asset is not None and asset.current_price > 0:
+            price = asset.current_price
+        if price is not None and price > 0:
+            total += qty * price
+
+    for bal in state.rf_balance.values():
+        if bal > 0:
+            total += bal
+
+    return round(total, 2)
+
+
+def rebuild_portfolio_snapshots(
+    session: Session,
+    as_of: date | None = None,
+) -> int:
+    """Reconstrói a curva diária de ``PortfolioSnapshot`` (TWR) a partir do ledger.
+
+    Percorre da primeira movimentação/provento até ``as_of`` (hoje em BRT) nas
+    datas de pregão existentes em ``PricePoint`` somadas às datas de eventos do
+    ledger. Avalia posições RV pelo último ``PricePoint <= d`` (fallback
+    ``Asset.avg_price`` ou último ``unit_price``) e RF pelo saldo acumulado
+    corrigido pelo índice ``^CDI`` quando disponível.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        as_of: Data limite opcional (usa data atual em BRT quando omitida).
+
+    Returns:
+        Quantidade de registros ``PortfolioSnapshot`` gravados ou atualizados.
+    """
+    txs = list(
+        session.exec(
+            select(Transaction).order_by(
+                col(Transaction.trade_date), col(Transaction.id)
+            )
+        ).all()
+    )
+    incomes = list(
+        session.exec(
+            select(IncomeEvent).order_by(col(IncomeEvent.pay_date), col(IncomeEvent.id))
+        ).all()
+    )
+    if not txs and not incomes:
+        return 0
+
+    event_dates: set[date] = {tx.trade_date for tx in txs} | {
+        inc.pay_date for inc in incomes
+    }
+    first_date = min(event_dates)
+    today = as_of or datetime.now(BRT).date()
+    if first_date > today:
+        today = first_date
+
+    assets_by_ticker = {a.ticker: a for a in session.exec(select(Asset)).all()}
+    price_rows = list(
+        session.exec(
+            select(PricePoint)
+            .where(PricePoint.ref_date <= today)
+            .order_by(col(PricePoint.ref_date))
+        ).all()
+    )
+
+    price_series: dict[str, list[tuple[date, float]]] = defaultdict(list)
+    trading_dates: set[date] = set()
+    for pt in price_rows:
+        price_series[pt.ticker].append((pt.ref_date, pt.close))
+        if first_date <= pt.ref_date <= today:
+            trading_dates.add(pt.ref_date)
+
+    cdi_rates = dict(benchmarks.load_cached_daily_rates(session, benchmarks.CDI_TICKER))
+
+    txs_by_date: dict[date, list[Transaction]] = defaultdict(list)
+    for tx in txs:
+        if tx.trade_date <= today:
+            txs_by_date[tx.trade_date].append(tx)
+
+    incomes_by_date: dict[date, list[IncomeEvent]] = defaultdict(list)
+    for inc in incomes:
+        if inc.pay_date <= today:
+            incomes_by_date[inc.pay_date].append(inc)
+
+    timeline = sorted(trading_dates | {d for d in event_dates if d <= today} | {today})
+    existing_snaps = {
+        snap.ref_date: snap for snap in session.exec(select(PortfolioSnapshot)).all()
+    }
+
+    state = _RebuildState(
+        rv_qty={},
+        rv_last_price={},
+        rf_balance={},
+        price_series=price_series,
+        price_cursors={},
+        assets_by_ticker=assets_by_ticker,
+    )
+
+    prev_val: float | None = None
+    prev_quota = 100.0
+    now = datetime.now(UTC)
+    written = 0
+
+    for day in timeline:
+        if day in cdi_rates:
+            _accrue_rf_for_day(state, cdi_rates[day])
+
+        buys_d, deposits_d, sells_d, withdraws_d = _apply_day_transactions(
+            state, txs_by_date.get(day, ())
+        )
+        income_d = sum(max(0.0, inc.net_amount) for inc in incomes_by_date.get(day, ()))
+
+        val_d = _evaluate_day_portfolio(state, day)
+        effective_net_flow_d = (
+            (buys_d + deposits_d) - (sells_d + withdraws_d) - income_d
+        )
+
+        if prev_val is None or prev_val <= 0:
+            quota_d = 100.0 if val_d > 0 else prev_quota
+            if val_d > 0:
+                prev_val = val_d
+                prev_quota = quota_d
+        else:
+            quota_d = compute_next_quota(
+                prev_val, prev_quota, val_d, effective_net_flow_d
+            )
+            prev_val = val_d
+            prev_quota = quota_d
+
+        snap = existing_snaps.get(day)
+        if snap is None:
+            snap = PortfolioSnapshot(
+                ref_date=day,
+                total_value=val_d,
+                net_flow=round(effective_net_flow_d, 2),
+                quota_value=quota_d,
+                income_received=round(income_d, 2),
+                created_at=now,
+            )
+            existing_snaps[day] = snap
+        else:
+            snap.total_value = val_d
+            snap.net_flow = round(effective_net_flow_d, 2)
+            snap.quota_value = quota_d
+            snap.income_received = round(income_d, 2)
+            snap.created_at = now
+        session.add(snap)
+        written += 1
+
+    session.commit()
+    return written

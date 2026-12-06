@@ -3,19 +3,31 @@
 import logging
 import math
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
+import httpx
 import numpy as np
 import pandas as pd
 import polars as pl
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, col, delete, select
 
-from app.database.models import Asset, PricePoint
+from app.database.models import Asset, PortfolioSnapshot, PricePoint
+from app.services import benchmarks
 
 logger = logging.getLogger(__name__)
 
 TRADING_DAYS_YEAR = 252
 BENCHMARK_TICKER = "^BVSP"
+IFIX_PRIMARY_SYMBOL = "IFIX.SA"
+IFIX_FALLBACK_SYMBOL = "XFIX11.SA"
+_BENCHMARK_INTERNAL_TICKERS = frozenset(
+    {
+        BENCHMARK_TICKER,
+        benchmarks.IFIX_TICKER,
+        benchmarks.CDI_TICKER,
+        benchmarks.IPCA_TICKER,
+    }
+)
 # Descarta ticks corrompidos do Yahoo (ex.: -99% / +75000% em FIIs)
 MAX_ABS_DAILY_RETURN = 0.45
 DEFAULT_MILESTONES: tuple[float, ...] = (
@@ -160,27 +172,60 @@ def _extract_close_series(
     return pd.Series(dtype=float)
 
 
+def _extract_valid_points(series: pd.Series) -> dict[date, float]:
+    points_by_date: dict[date, float] = {}
+    for idx, val in series.items():
+        try:
+            ref = _parse_ref_date(idx)
+        except (ValueError, TypeError):
+            continue
+        close_val = float(val)
+        if math.isfinite(close_val) and close_val > 0:
+            points_by_date[ref] = round(close_val, 4)
+    return points_by_date
+
+
+def _save_price_points(
+    session: Session, ticker: str, points_by_date: dict[date, float]
+) -> None:
+    session.exec(
+        delete(PricePoint).where(
+            PricePoint.ticker == ticker  # type: ignore[arg-type]
+        )
+    )
+    for ref_date, close_val in points_by_date.items():
+        session.add(PricePoint(ticker=ticker, ref_date=ref_date, close=close_val))
+
+
 def update_price_history(
     session: Session,
     period: str = "2y",
+    bcb_transport: httpx.BaseTransport | None = None,
 ) -> tuple[int, list[str]]:
-    """Baixa fechamentos diários (2 anos) dos ativos da carteira + IBOV em lote.
+    """Baixa fechamentos diários (2 anos) dos ativos da carteira e benchmarks.
+
+    Coleta ativos de renda variável, ``^BVSP`` (IBOV) e ``IFIX.SA`` (com
+    fallback para ``XFIX11.SA``, salvo sob o ticker ``IFIX``), além de ``^CDI``
+    (BCB SGS 12) e ``^IPCA`` (BCB SGS 433).
 
     Args:
         session: Sessão do banco.
         period: Janela histórica do yfinance (padrão ``"2y"``).
+        bcb_transport: Transporte ``httpx`` opcional para testes isolados do BCB.
 
     Returns:
-        Quantidade de séries atualizadas e lista de tickers sem dados.
+        Quantidade de séries de ativos atualizadas e lista de tickers sem dados.
     """
     import yfinance as yf
 
     assets = [a for a in session.exec(select(Asset)).all() if not a.divisible]
     if not assets:
+        benchmarks.sync_bcb_benchmarks(session, years=2, transport=bcb_transport)
         return 0, []
 
     symbol_map = {f"{a.ticker}.SA": a.ticker for a in assets}
     symbol_map[BENCHMARK_TICKER] = BENCHMARK_TICKER
+    symbol_map[IFIX_PRIMARY_SYMBOL] = benchmarks.IFIX_TICKER
     symbols = list(symbol_map)
 
     try:
@@ -193,48 +238,60 @@ def update_price_history(
         )
     except _DOWNLOAD_ERRORS as exc:
         logger.warning("Falha ao baixar histórico de preços: %s", exc)
+        benchmarks.sync_bcb_benchmarks(session, years=2, transport=bcb_transport)
         return 0, [a.ticker for a in assets]
 
     if data is None or getattr(data, "empty", True):
+        benchmarks.sync_bcb_benchmarks(session, years=2, transport=bcb_transport)
         return 0, [a.ticker for a in assets]
 
     updated = 0
     failed: list[str] = []
     symbol_count = len(symbols)
+    ifix_saved = False
+    any_series_saved = False
 
     for sym, ticker in symbol_map.items():
         try:
             series = _extract_close_series(data, sym, symbol_count)
             if series.empty:
                 raise ValueError("série vazia")
-            points_by_date: dict[date, float] = {}
-            for idx, val in series.items():
-                try:
-                    ref = _parse_ref_date(idx)
-                except (ValueError, TypeError):
-                    continue
-                close_val = float(val)
-                if math.isfinite(close_val) and close_val > 0:
-                    points_by_date[ref] = round(close_val, 4)
+            points_by_date = _extract_valid_points(series)
             if not points_by_date:
                 raise ValueError("sem pontos positivos válidos")
+            if ticker == benchmarks.IFIX_TICKER and len(points_by_date) < 20:
+                raise ValueError("série IFIX insuficiente para benchmark")
         except (KeyError, ValueError, TypeError):
-            if ticker != BENCHMARK_TICKER:
+            if ticker not in _BENCHMARK_INTERNAL_TICKERS:
                 failed.append(ticker)
             continue
 
-        session.exec(
-            delete(PricePoint).where(
-                PricePoint.ticker == ticker  # type: ignore[arg-type]
-            )
-        )
-        for ref_date, close_val in points_by_date.items():
-            pt = PricePoint(ticker=ticker, ref_date=ref_date, close=close_val)
-            session.add(pt)
-        if ticker != BENCHMARK_TICKER:
+        _save_price_points(session, ticker, points_by_date)
+        any_series_saved = True
+        if ticker == benchmarks.IFIX_TICKER:
+            ifix_saved = True
+        elif ticker not in _BENCHMARK_INTERNAL_TICKERS:
             updated += 1
 
+    if not ifix_saved and any_series_saved:
+        try:
+            fb_data = yf.download(
+                [IFIX_FALLBACK_SYMBOL],
+                period=period,
+                progress=False,
+                auto_adjust=True,
+                threads=False,
+            )
+            if fb_data is not None and not getattr(fb_data, "empty", True):
+                fb_series = _extract_close_series(fb_data, IFIX_FALLBACK_SYMBOL, 1)
+                fb_points = _extract_valid_points(fb_series)
+                if fb_points:
+                    _save_price_points(session, benchmarks.IFIX_TICKER, fb_points)
+        except _DOWNLOAD_ERRORS as exc:
+            logger.warning("Fallback %s indisponível: %s", IFIX_FALLBACK_SYMBOL, exc)
+
     session.commit()
+    benchmarks.sync_bcb_benchmarks(session, years=2, transport=bcb_transport)
     return updated, failed
 
 
@@ -650,3 +707,232 @@ def compute_rv_daily_returns(session: Session) -> list[float]:
     weighted_expr = pl.sum_horizontal([pl.col(t) * norm_weights[t] for t in available])
     series = clean_df.select(weighted_expr.alias("port_ret"))["port_ret"]
     return [float(val) for val in series.to_list()]
+
+
+def _align_cdi_for_dates(
+    target_dates: list[date],
+    cdi_rates: list[tuple[date, float]],
+) -> list[float]:
+    if not target_dates or not cdi_rates:
+        return []
+    cdi_map = dict(cdi_rates)
+    mean_rate = sum(r for _, r in cdi_rates) / len(cdi_rates)
+    sorted_days = [d for d, _ in cdi_rates]
+
+    aligned: list[float] = []
+    idx = 0
+    last_seen: float | None = None
+    for ref in target_dates:
+        if ref in cdi_map:
+            rate = cdi_map[ref]
+            last_seen = rate
+            aligned.append(rate)
+            continue
+        while idx < len(sorted_days) and sorted_days[idx] <= ref:
+            last_seen = cdi_map[sorted_days[idx]]
+            idx += 1
+        aligned.append(last_seen if last_seen is not None else mean_rate)
+    return aligned
+
+
+def compute_portfolio_daily_series(
+    session: Session,
+) -> tuple[list[float], list[float]]:
+    """Retorna séries diárias alinhadas da carteira e do CDI real (``^CDI``).
+
+    Usa os retornos das cotas em ``PortfolioSnapshot`` quando houver ao menos
+    20 pontos válidos; caso contrário, usa proxy ponderado de RV + RF com
+    ``^CDI`` em ``PricePoint`` (ou taxa constante na parcela RF se ``^CDI``
+    ainda não estiver em cache).
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Tupla ``(retornos_carteira, retornos_cdi)``. ``retornos_cdi`` vem vazia
+        quando ``^CDI`` não possui histórico suficiente no banco.
+    """
+    cdi_rates = benchmarks.load_cached_daily_rates(session, benchmarks.CDI_TICKER)
+
+    snapshots = list(
+        session.exec(
+            select(PortfolioSnapshot)
+            .where(PortfolioSnapshot.quota_value > 0)
+            .order_by(col(PortfolioSnapshot.ref_date))
+        ).all()
+    )
+    if len(snapshots) >= 21:
+        snap_dates: list[date] = []
+        snap_returns: list[float] = []
+        for prev_s, cur_s in zip(snapshots, snapshots[1:], strict=False):
+            if prev_s.quota_value <= 0:
+                continue
+            ret = cur_s.quota_value / prev_s.quota_value - 1.0
+            if math.isfinite(ret) and abs(ret) <= MAX_ABS_DAILY_RETURN:
+                snap_dates.append(cur_s.ref_date)
+                snap_returns.append(ret)
+        if len(snap_returns) >= 20:
+            return snap_returns, _align_cdi_for_dates(snap_dates, cdi_rates)
+
+    assets = list(session.exec(select(Asset)).all())
+    variable = [a for a in assets if not a.divisible and a.value > 0]
+    rf_value = sum(a.value for a in assets if a.divisible and a.value > 0)
+
+    if not variable:
+        if rf_value > 0 and len(cdi_rates) >= 2:
+            rates = [r for _, r in cdi_rates]
+            return rates, list(rates)
+        return [], []
+
+    tickers = [a.ticker for a in variable]
+    points = list(
+        session.exec(
+            select(PricePoint).where(
+                PricePoint.ticker.in_(tickers)  # type: ignore[attr-defined]
+            )
+        ).all()
+    )
+    if not points:
+        return [], []
+
+    df = pl.DataFrame(
+        {
+            "ticker": [p.ticker for p in points],
+            "ref_date": [p.ref_date for p in points],
+            "close": [float(p.close) for p in points],
+        }
+    )
+    wide = (
+        df.sort("ref_date")
+        .pivot(on="ticker", index="ref_date", values="close", aggregate_function="last")
+        .sort("ref_date")
+    )
+    available = [a for a in variable if a.ticker in wide.columns]
+    if not available:
+        return [], []
+
+    avail_tickers = [a.ticker for a in available]
+    ret_exprs = [pl.col(t).pct_change().alias(t) for t in avail_tickers]
+    returns_df = wide.select(["ref_date", *ret_exprs]).drop_nulls()
+    if returns_df.height < 2:
+        return [], []
+
+    valid_mask = pl.all_horizontal(
+        [pl.col(t).abs() <= MAX_ABS_DAILY_RETURN for t in avail_tickers]
+    )
+    clean_df = returns_df.filter(valid_mask)
+    if clean_df.height < 2:
+        return [], []
+
+    analyzed_value = sum(a.value for a in available) + rf_value
+    if analyzed_value <= 0:
+        return [], []
+    rv_weights = {a.ticker: a.value / analyzed_value for a in available}
+    rf_weight = rf_value / analyzed_value
+
+    weighted_expr = pl.sum_horizontal(
+        [pl.col(t) * rv_weights[t] for t in avail_tickers]
+    )
+    rv_part = [
+        float(v)
+        for v in clean_df.select(weighted_expr.alias("rv_ret"))["rv_ret"].to_list()
+    ]
+    dates_list: list[date] = [d for d in clean_df["ref_date"].to_list()]
+    rf_series = _align_cdi_for_dates(dates_list, cdi_rates)
+
+    if rf_series:
+        port_returns = [
+            rv + rf_weight * rf for rv, rf in zip(rv_part, rf_series, strict=True)
+        ]
+        return port_returns, rf_series
+
+    fallback_daily_rf = (1.105 ** (1.0 / TRADING_DAYS_YEAR)) - 1.0
+    port_returns = [rv + rf_weight * fallback_daily_rf for rv in rv_part]
+    return port_returns, []
+
+
+def _benchmark_period_return(
+    points: list[tuple[date, float]],
+    target_start: date,
+) -> float | None:
+    if len(points) < 2:
+        return None
+    end_close = points[-1][1]
+    if end_close <= 0:
+        return None
+    base_close: float | None = None
+    for ref_date, close_val in points:
+        if ref_date <= target_start and close_val > 0:
+            base_close = close_val
+        elif ref_date > target_start:
+            break
+    if base_close is None:
+        for ref_date, close_val in points[:-1]:
+            if ref_date >= target_start and close_val > 0:
+                base_close = close_val
+                break
+    if base_close is None or base_close <= 0:
+        return None
+    return round((end_close / base_close - 1.0) * 100.0, 2)
+
+
+def compute_benchmarks_report(
+    session: Session,
+    start_date: date | None = None,
+) -> dict[str, dict[str, float | int | str | None]]:
+    """Calcula retornos acumulados (12m e desde o início) de CDI, IPCA, IBOV e IFIX.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        start_date: Data inicial opcional da carteira para cálculo ``since_start``.
+
+    Returns:
+        Dicionário indexado por ``CDI``, ``IPCA``, ``IBOV`` e ``IFIX``.
+    """
+    mapping = (
+        ("CDI", benchmarks.CDI_TICKER),
+        ("IPCA", benchmarks.IPCA_TICKER),
+        ("IBOV", BENCHMARK_TICKER),
+        ("IFIX", benchmarks.IFIX_TICKER),
+    )
+    tickers = [tkr for _, tkr in mapping]
+    rows = list(
+        session.exec(
+            select(PricePoint)
+            .where(PricePoint.ticker.in_(tickers))  # type: ignore[attr-defined]
+            .order_by(col(PricePoint.ref_date))
+        ).all()
+    )
+    by_ticker: dict[str, list[tuple[date, float]]] = {tkr: [] for tkr in tickers}
+    for pt in rows:
+        if pt.close > 0 and math.isfinite(pt.close):
+            by_ticker[pt.ticker].append((pt.ref_date, float(pt.close)))
+
+    report: dict[str, dict[str, float | int | str | None]] = {}
+    for label, tkr in mapping:
+        pts = by_ticker[tkr]
+        if len(pts) < 2:
+            report[label] = {
+                "ticker": tkr,
+                "return_12m_pct": None,
+                "return_since_start_pct": None,
+                "last_date": pts[-1][0].isoformat() if pts else None,
+                "points_count": len(pts),
+            }
+            continue
+
+        last_day = pts[-1][0]
+        ret_12m = _benchmark_period_return(pts, last_day - timedelta(days=365))
+        ret_since = (
+            _benchmark_period_return(pts, start_date)
+            if start_date is not None
+            else None
+        )
+        report[label] = {
+            "ticker": tkr,
+            "return_12m_pct": ret_12m,
+            "return_since_start_pct": ret_since,
+            "last_date": last_day.isoformat(),
+            "points_count": len(pts),
+        }
+    return report

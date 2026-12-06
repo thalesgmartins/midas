@@ -98,3 +98,22 @@ def test_calculate_max_drawdown_identifies_peak_and_trough() -> None:
     assert result.value == pytest.approx(-25.0)
     assert result.inputs["peak_index"] == 1
     assert result.inputs["trough_index"] == 3
+
+
+def test_sharpe_and_sortino_with_real_rf_daily_series() -> None:
+    """Série diária de CDI calcula excesso diário (ddof=1) e valida tamanhos."""
+    daily = [0.0020, 0.0015, -0.0005, 0.0025, 0.0010, -0.0002, 0.0018, 0.0012]
+    cdi = [0.0004] * len(daily)
+
+    sharpe = calculate_sharpe_ratio(daily, rf_daily_series=cdi)
+    sortino = calculate_sortino_ratio(daily, rf_daily_series=cdi)
+
+    assert sharpe.value is not None and sharpe.value > 0
+    assert sortino.value is not None and sortino.value > sharpe.value
+    assert sharpe.inputs["risk_free_source"] == "cdi_daily_series"
+    assert sortino.inputs["risk_free_source"] == "cdi_daily_series"
+
+    with pytest.raises(ValueError, match="mesmo tamanho"):
+        calculate_sharpe_ratio(daily, rf_daily_series=[0.0004, 0.0004])
+    with pytest.raises(ValueError, match="mesmo tamanho"):
+        calculate_sortino_ratio(daily, rf_daily_series=[0.0004])

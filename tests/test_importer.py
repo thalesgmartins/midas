@@ -290,3 +290,376 @@ def test_rota_importar_detecta_b3_xlsx_e_rejeita_invalido() -> None:
         },
     )
     assert bad.status_code == 422
+
+
+def _build_b3_negociacao_xlsx() -> bytes:
+    """Gera um .xlsx sintético no layout Negociação da Área do Investidor B3."""
+    import io
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Negociação"
+    ws.append(
+        [
+            "Data do Negócio",
+            "Tipo de Movimentação",
+            "Mercado",
+            "Código de Negociação",
+            "Quantidade",
+            "Preço",
+            "Valor",
+            "Taxas",
+        ]
+    )
+    ws.append(
+        ["10/01/2026", "Compra", "Mercado Fracionário", "BBAS3F", 10, 25.0, 250.0, 0.15]
+    )
+    ws.append(
+        ["10/01/2026", "Compra", "Mercado Fracionário", "BBAS3F", 10, 25.0, 250.0, 0.15]
+    )
+    ws.append(["20/01/2026", "Venda", "Mercado à Vista", "BBAS3", 5, 28.0, 140.0, 0.10])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_import_b3_ledger_csv_movimentacao_completo_e_idempotente() -> None:
+    """Importa Movimentação B3 CSV (trades, RF, proventos, eventos e ignorados)."""
+    from app.database.models import (
+        IncomeEvent,
+        IncomeType,
+        PortfolioSnapshot,
+        Transaction,
+        TransactionType,
+    )
+    from app.services.importer import import_b3_ledger_file
+
+    csv_rows = [
+        [
+            "Entrada/Saída",
+            "Data",
+            "Movimentação",
+            "Produto",
+            "Instituição",
+            "Quantidade",
+            "Preço unitário",
+            "Valor da Operação",
+        ],
+        [
+            "Credito",
+            "10/01/2026",
+            "Transferência - Liquidação",
+            "BBAS3 - BANCO DO BRASIL S.A.",
+            "Inter",
+            "10",
+            "R$ 25,00",
+            "R$ 250,00",
+        ],
+        [
+            "Debito",
+            "15/01/2026",
+            "Transferência - Liquidação",
+            "BBAS3F - BANCO DO BRASIL S.A.",
+            "Inter",
+            "2",
+            "R$ 27,00",
+            "R$ 54,00",
+        ],
+        [
+            "Credito",
+            "18/01/2026",
+            "Aplicação",
+            "CDB - Banco Inter 100% CDI",
+            "Inter",
+            "1",
+            "R$ 1.000,00",
+            "R$ 1.000,00",
+        ],
+        [
+            "Debito",
+            "25/01/2026",
+            "Resgate",
+            "CDB - Banco Inter 100% CDI",
+            "Inter",
+            "1",
+            "R$ 200,00",
+            "R$ 200,00",
+        ],
+        [
+            "Credito",
+            "20/01/2026",
+            "Dividendo",
+            "BBAS3 - BANCO DO BRASIL S.A.",
+            "Inter",
+            "10",
+            "R$ 0,50",
+            "R$ 5,00",
+        ],
+        [
+            "Credito",
+            "22/01/2026",
+            "Juros Sobre Capital Próprio",
+            "BBAS3 - BANCO DO BRASIL S.A.",
+            "Inter",
+            "10",
+            "R$ 0,30",
+            "R$ 3,00",
+        ],
+        [
+            "Credito",
+            "23/01/2026",
+            "Rendimento",
+            "HGLG11 - CSHG LOGISTICA",
+            "Inter",
+            "5",
+            "R$ 1,10",
+            "R$ 5,50",
+        ],
+        [
+            "Credito",
+            "24/01/2026",
+            "Leilão de Fração",
+            "ITSA3 - ITAUSA S.A.",
+            "Inter",
+            "1",
+            "R$ 8,40",
+            "R$ 8,40",
+        ],
+        [
+            "Credito",
+            "26/01/2026",
+            "Bonificação em Ativos",
+            "ITSA3 - ITAUSA S.A.",
+            "Inter",
+            "2",
+            "R$ 10,00",
+            "R$ 20,00",
+        ],
+        [
+            "Credito",
+            "27/01/2026",
+            "Desdobro",
+            "EGIE3 - ENGIE BRASIL",
+            "Inter",
+            "5",
+            "R$ 0,00",
+            "R$ 0,00",
+        ],
+        [
+            "Debito",
+            "28/01/2026",
+            "Empréstimo",
+            "BBAS3 - BANCO DO BRASIL S.A.",
+            "Inter",
+            "10",
+            "R$ 0,00",
+            "R$ 0,00",
+        ],
+        [
+            "Credito",
+            "28/01/2026",
+            "Direito de Subscrição",
+            "HGLG11 - CSHG LOGISTICA",
+            "Inter",
+            "2",
+            "R$ 0,00",
+            "R$ 0,00",
+        ],
+        [
+            "Credito",
+            "29/01/2026",
+            "Atualização",
+            "BBAS3 - BANCO DO BRASIL S.A.",
+            "Inter",
+            "10",
+            "R$ 0,00",
+            "R$ 0,00",
+        ],
+        [
+            "Debito",
+            "30/01/2026",
+            "Transferência",
+            "BBAS3 - BANCO DO BRASIL S.A.",
+            "Inter",
+            "8",
+            "R$ 0,00",
+            "R$ 0,00",
+        ],
+    ]
+    csv_lines = [";".join(row) for row in csv_rows]
+    raw_csv = ("\ufeff" + "\n".join(csv_lines)).encode("utf-8")
+
+    with Session(engine) as session:
+        res1 = import_b3_ledger_file(session, raw_csv, "movimentacao-b3.csv")
+        assert res1.transactions_added == 6
+        assert res1.income_events_added == 4
+        assert res1.skipped_count == 4
+        assert res1.snapshots_rebuilt >= 1
+        assert "CSV" in res1.source_label.upper()
+
+        txs = list(session.exec(select(Transaction)).all())
+        incs = list(session.exec(select(IncomeEvent)).all())
+        snaps = list(session.exec(select(PortfolioSnapshot)).all())
+        assert len(txs) == 6
+        assert len(incs) == 4
+        assert len(snaps) >= 1
+        assert all(tx.source == "b3_extrato" for tx in txs)
+        assert all(inc.source == "b3_extrato" for inc in incs)
+        assert {tx.tx_type for tx in txs} == {
+            TransactionType.BUY,
+            TransactionType.SELL,
+            TransactionType.DEPOSIT,
+            TransactionType.WITHDRAW,
+            TransactionType.BONUS,
+            TransactionType.SPLIT,
+        }
+        assert {inc.income_type for inc in incs} == {
+            IncomeType.DIVIDENDO,
+            IncomeType.JCP,
+            IncomeType.RENDIMENTO_FII,
+            IncomeType.OUTROS,
+        }
+        # BBAS3F normalizado para BBAS3
+        assert all(tx.ticker != "BBAS3F" for tx in txs)
+
+        # Reimportar o mesmo arquivo deve ser 100% idempotente
+        res2 = import_b3_ledger_file(session, raw_csv, "movimentacao-b3.csv")
+        assert res2.transactions_added == 0
+        assert res2.income_events_added == 0
+        assert res2.skipped_count == 14
+
+
+def test_import_b3_ledger_xlsx_negociacao_e_dup_seq_mesmo_dia() -> None:
+    """Importa Negociação .xlsx com duas compras idênticas no mesmo dia e taxas."""
+    from app.database.models import Transaction
+    from app.services.importer import import_b3_ledger_file
+
+    raw_xlsx = _build_b3_negociacao_xlsx()
+    with Session(engine) as session:
+        res1 = import_b3_ledger_file(session, raw_xlsx, "negociacao-b3.xlsx")
+        assert res1.transactions_added == 3
+        assert res1.income_events_added == 0
+        assert res1.skipped_count == 0
+        assert ".xlsx" in res1.source_label
+
+        txs = list(session.exec(select(Transaction)).all())
+        assert len(txs) == 3
+        assert all(tx.ticker == "BBAS3" for tx in txs)
+        assert len({tx.external_id for tx in txs}) == 3
+        assert sum(tx.fees for tx in txs) == pytest.approx(0.40)
+
+        # Reimportação gera os mesmos hashes dup_seq 0 e 1 -> tudo ignorado
+        res2 = import_b3_ledger_file(session, raw_xlsx, "negociacao-b3.xlsx")
+        assert res2.transactions_added == 0
+        assert res2.skipped_count == 3
+
+
+def test_import_b3_ledger_deduplica_cross_source_com_pluggy() -> None:
+    """Pula lançamentos B3 já existentes via Pluggy com diferença <= R$ 0,05."""
+    from datetime import UTC, date, datetime
+
+    from app.database.models import (
+        IncomeEvent,
+        IncomeType,
+        Transaction,
+        TransactionType,
+    )
+    from app.services.importer import import_b3_ledger_file
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        session.add(
+            Transaction(
+                external_id="pluggy:tx-dup-1",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 1, 10),
+                quantity=10.0,
+                unit_price=25.0,
+                total_amount=250.00,
+                fees=0.0,
+                source="pluggy",
+                created_at=now,
+            )
+        )
+        session.add(
+            IncomeEvent(
+                external_id="pluggy:inc-dup-1",
+                ticker="HGLG11",
+                income_type=IncomeType.RENDIMENTO_FII,
+                pay_date=date(2026, 1, 15),
+                net_amount=11.00,
+                source="pluggy",
+                created_at=now,
+            )
+        )
+        session.commit()
+
+        # CSV com vírgula e latin-1:
+        # 1) Compra BBAS3 diff=0.03 (<=0.05) -> pulada
+        # 2) Rendimento HGLG11 diff=0.01 (<=0.05) -> pulado
+        # 3) Compra BBAS3 outro valor diff=5.00 (>0.05) -> importada
+        dedup_rows = [
+            [
+                "Data",
+                "Entrada/Saída",
+                "Movimentação",
+                "Produto",
+                "Quantidade",
+                "Preço unitário",
+                "Valor da Operação",
+            ],
+            [
+                "10/01/2026",
+                "Credito",
+                "Transferência - Liquidação",
+                "BBAS3 - BANCO DO BRASIL",
+                "10",
+                "25.003",
+                "250.03",
+            ],
+            [
+                "15/01/2026",
+                "Credito",
+                "Rendimento",
+                "HGLG11 - CSHG LOGISTICA",
+                "10",
+                "1.10",
+                "11.01",
+            ],
+            [
+                "10/01/2026",
+                "Credito",
+                "Transferência - Liquidação",
+                "BBAS3 - BANCO DO BRASIL",
+                "10",
+                "25.50",
+                "255.00",
+            ],
+        ]
+        csv_text = "\n".join(",".join(row) for row in dedup_rows)
+        res = import_b3_ledger_file(
+            session, csv_text.encode("latin-1"), "extrato-latin1.csv"
+        )
+        assert res.transactions_added == 1
+        assert res.income_events_added == 0
+        assert res.skipped_count == 2
+
+
+def test_import_b3_ledger_rejeita_arquivos_invalidos() -> None:
+    """Rejeita vazio, extensão inválida, .xlsx corrompido e cabeçalho desconhecido."""
+    from app.services.importer import import_b3_ledger_file
+
+    with Session(engine) as session:
+        with pytest.raises(ValueError, match="vazio"):
+            import_b3_ledger_file(session, b"", "vazio.csv")
+        with pytest.raises(ValueError, match="Formato não suportado"):
+            import_b3_ledger_file(session, b"hello", "extrato.pdf")
+        with pytest.raises(ValueError, match="corrompido"):
+            import_b3_ledger_file(session, b"nao-zip", "extrato.xlsx")
+        with pytest.raises(ValueError, match="Cabeçalho"):
+            import_b3_ledger_file(session, b"colA;colB\n1;2\n", "extrato.csv")
