@@ -113,3 +113,95 @@ def test_aporte_simular_e_aplicar_com_snapshot() -> None:
         updated = session.exec(select(Asset).where(Asset.ticker == "WEGE3")).first()
         assert updated is not None
         assert updated.quantity == 30.0
+
+
+def test_edicao_inline_renda_fixa_valida_e_rejeita_422() -> None:
+    """Permite editar metadados RF (custo, indexador, taxa, data) e valida 422."""
+    from datetime import date
+    from unittest.mock import patch
+
+    with Session(engine) as session:
+        cls_rf = AssetClass(name="Renda Fixa", target_pct=100.0)
+        session.add(cls_rf)
+        session.commit()
+        session.refresh(cls_rf)
+        assert cls_rf.id is not None
+        cdb = Asset(
+            ticker="CDB - Inter - 100% CDI",
+            asset_class_id=cls_rf.id,
+            segment="Renda Fixa · Pós-fixado",
+            divisible=True,
+            balance=795.36,
+            weight=1.0,
+        )
+        session.add(cdb)
+        session.commit()
+        session.refresh(cdb)
+        assert cdb.id is not None
+        cdb_id = cdb.id
+
+    with TestClient(app) as client:
+        ok = client.post(
+            f"/ativos/{cdb_id}",
+            data={
+                "principal_cost": "753,17",
+                "rf_indexer": "cdi",
+                "rf_rate_pct": "100",
+                "rf_start_date": "2026-01-02",
+            },
+        )
+        assert ok.status_code == 204
+
+        with Session(engine) as session:
+            stored = session.get(Asset, cdb_id)
+            assert stored is not None
+            assert stored.principal_cost == 753.17
+            assert stored.rf_indexer == "CDI"
+            assert stored.rf_rate_pct == 100.0
+            assert stored.rf_start_date == date(2026, 1, 2)
+
+        # Validações 422
+        assert (
+            client.post(f"/ativos/{cdb_id}", data={"principal_cost": "-10"}).status_code
+            == 422
+        )
+        assert (
+            client.post(f"/ativos/{cdb_id}", data={"rf_indexer": "SELIC"}).status_code
+            == 422
+        )
+        assert (
+            client.post(f"/ativos/{cdb_id}", data={"rf_rate_pct": "nan"}).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                f"/ativos/{cdb_id}", data={"rf_start_date": "02/01/2026"}
+            ).status_code
+            == 422
+        )
+
+        # Limpeza dos campos opcionais
+        clear = client.post(
+            f"/ativos/{cdb_id}",
+            data={
+                "principal_cost": "",
+                "rf_indexer": "",
+                "rf_rate_pct": "",
+                "rf_start_date": "",
+            },
+        )
+        assert clear.status_code == 204
+        with Session(engine) as session:
+            cleared = session.get(Asset, cdb_id)
+            assert cleared is not None
+            assert cleared.principal_cost is None
+            assert cleared.rf_indexer is None
+            assert cleared.rf_rate_pct is None
+            assert cleared.rf_start_date is None
+
+        # Botão discreto de recálculo RF via CDI
+        with patch(
+            "app.services.benchmarks.update_fixed_income_balances", return_value=1
+        ):
+            recalc = client.post("/renda-fixa/recalcular")
+            assert recalc.status_code == 200

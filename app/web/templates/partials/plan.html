@@ -71,6 +71,20 @@
             <div class="h-full rounded-full {{ 'bg-sage' if b.progress_after_pct >= 95 else 'bg-marine' }}"
                  style="width: {{ b.progress_after_pct }}%"></div>
           </div>
+          <details class="pc-memory mt-2.5">
+            <summary>
+              <i class="mdi mdi-calculator-variant-outline"></i>
+              <span>Memória de cálculo</span>
+            </summary>
+            <div class="pc-memory-body space-y-1">
+              {% for reason in b.reasons %}
+              <div>· {{ reason }}</div>
+              {% endfor %}
+              <div class="pt-1 border-t border-white/[0.06]">
+                Atual={{ b.value_before|brl }} · Meta pós-aporte={{ b.target_value|brl }} · Aporte={{ b.amount|brl }} · Restante={{ b.remaining_to_target|brl }}
+              </div>
+            </div>
+          </details>
         </div>
         {% endif %}
       </div>
@@ -131,26 +145,44 @@
     </div>
   </div>
 
-  <!-- Fora deste Aporte (Agrupado por motivo em chips) -->
-  {% if plan.excluded_groups %}
-  <div class="bg-surface border border-white/[0.08] rounded-2xl p-6">
+  <!-- Fora deste Aporte (Agrupamento canônico por motivo) -->
+  {% if plan.excluded_by_category %}
+  <div class="pc-frame p-6">
     <h3 class="text-sm font-semibold text-offwhite mb-4 flex items-center gap-2">
       <i class="mdi mdi-filter-off-outline text-muted text-base"></i>
       <span>Fora deste Aporte</span>
     </h3>
     <div class="space-y-3">
-      {% for reason, tickers in plan.excluded_groups %}
-      <div class="bg-deep/60 border border-white/[0.06] rounded-xl p-3.5">
-        <div class="flex items-center justify-between gap-2 mb-2">
-          <span class="text-xs font-medium text-offwhite">{{ reason }}</span>
-          <span class="num text-[11px] text-muted">{{ tickers|length }} {{ 'ativo' if tickers|length == 1 else 'ativos' }}</span>
+      {% for category, items in plan.excluded_by_category %}
+      <details class="bg-deep/60 border border-white/[0.08] p-3.5 group" open>
+        <summary class="cursor-pointer list-none flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-offwhite flex items-center gap-2">
+            <i class="mdi mdi-chevron-right text-muted group-open:rotate-90 transition-transform"></i>
+            <span>{{ category }}</span>
+          </span>
+          <span class="num text-[11px] px-2 py-0.5 bg-surface border border-white/[0.08] text-muted">
+            {{ items|length }} {{ 'ativo' if items|length == 1 else 'ativos' }}
+          </span>
+        </summary>
+        <div class="mt-3 pt-2.5 border-t border-white/[0.06] overflow-x-auto">
+          <table class="w-full text-xs num">
+            <thead>
+              <tr class="text-left border-b border-white/[0.06]">
+                <th class="py-1 pr-3">Ativo</th>
+                <th class="py-1">Detalhe</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-white/[0.05]">
+              {% for ticker, detail in items %}
+              <tr>
+                <td class="py-1.5 pr-3 font-medium text-offwhite whitespace-nowrap">{{ ticker }}</td>
+                <td class="py-1.5 text-muted">{{ detail or '—' }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
         </div>
-        <div class="flex flex-wrap gap-1.5">
-          {% for ticker in tickers %}
-          <span class="num text-xs px-2.5 py-0.5 rounded-md bg-surface border border-white/[0.08] text-muted">{{ ticker }}</span>
-          {% endfor %}
-        </div>
-      </div>
+      </details>
       {% endfor %}
     </div>
   </div>

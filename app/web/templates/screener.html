@@ -8,7 +8,7 @@
         Screener de Oportunidades &amp; Watchlist
       </h1>
       <p class="text-xs text-muted mt-1.5">
-        Ranking qualitativo (0–100) combinando margem de segurança multi-método, rentabilidade, dividendos e setores perenes (BESST).
+        Ranking qualitativo (0–100) combinando margem de segurança multi-método (PEGY, asset-light, subclasse FII), dividendos e filtros anti-value-trap.
       </p>
     </div>
     <div class="flex items-center gap-3">
@@ -19,8 +19,8 @@
         {% endif %}
       </div>
       <button hx-post="/screener/atualizar" hx-target="#sc-msg" hx-indicator="#sc-spin"
-              class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
-        <i class="mdi mdi-cloud-sync-outline text-base leading-none"></i>
+              class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs">
+        <i class="mdi mdi-cloud-sync-outline text-sm leading-none"></i>
         <span>Atualizar Screener</span>
       </button>
     </div>
@@ -28,29 +28,29 @@
 
   <!-- 3 KPIs de Cobertura e Oportunidades -->
   <section class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-      <div class="text-xs text-muted">Oportunidades Fora da Carteira</div>
+    <div class="pc-frame p-5">
+      <div class="pc-kicker">Oportunidades Fora da Carteira</div>
       <div class="num text-2xl font-semibold text-sage mt-2">{{ sc.opportunity_count }}</div>
-      <div class="text-xs text-muted mt-1.5">Ativos abaixo do preço teto que você ainda não tem</div>
+      <div class="text-xs text-muted mt-1.5">Ativos abaixo do preço teto e sem alertas que você ainda não tem</div>
     </div>
 
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-      <div class="text-xs text-muted">Cobertura BESST (Setores Perenes)</div>
+    <div class="pc-frame p-5">
+      <div class="pc-kicker">Cobertura BESST (Setores Perenes)</div>
       <div class="num text-2xl font-semibold text-offwhite mt-2">
         {{ sc.covered_besst|length }} <span class="text-base text-muted font-normal">/ 5</span>
       </div>
       <div class="mt-2 flex flex-wrap gap-1.5">
         {% for s in sc.covered_besst %}
-          <span class="text-[10px] px-2 py-0.5 rounded-full bg-sage/15 text-sage">{{ s }}</span>
+          <span class="pc-tag px-2 py-0.5 bg-sage/15 text-sage">{{ s }}</span>
         {% endfor %}
         {% for s in sc.missing_besst %}
-          <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-400">Falta: {{ s }}</span>
+          <span class="pc-tag px-2 py-0.5 bg-amber-400/15 text-amber-400">Falta: {{ s }}</span>
         {% endfor %}
       </div>
     </div>
 
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-      <div class="text-xs text-muted">Na sua Watchlist</div>
+    <div class="pc-frame p-5">
+      <div class="pc-kicker">Na sua Watchlist</div>
       <div class="num text-2xl font-semibold text-marine mt-2">{{ sc.watchlist_count }}</div>
       <div class="text-xs text-muted mt-1.5">
         {% if sc.last_updated_at %}
@@ -63,12 +63,12 @@
   </section>
 
   <!-- Barra de Filtros + Adicionar Ticker Personalizado -->
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-5 mb-6 flex flex-wrap items-end justify-between gap-4">
+  <section class="pc-frame p-5 mb-6 flex flex-wrap items-end justify-between gap-4">
     <form id="screener-filters" method="get" action="/screener"
           hx-get="/screener" hx-target="#screener-results" hx-select="#screener-results" hx-push-url="true" hx-trigger="change"
           class="flex flex-wrap items-end gap-3">
       <label class="block">
-        <span class="text-[11px] uppercase tracking-wider text-muted block mb-1">Classe</span>
+        <span class="pc-kicker block mb-1">Classe</span>
         <select name="classe" onchange="const seg=document.getElementById('filter-segmento'); seg.value=''; seg.dispatchEvent(new Event('midas:sync'));"
                 class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
           <option value="todos" {{ 'selected' if classe == 'todos' else '' }}>Todas</option>
@@ -78,7 +78,7 @@
       </label>
 
       <label class="block">
-        <span class="text-[11px] uppercase tracking-wider text-muted block mb-1">Escopo</span>
+        <span class="pc-kicker block mb-1">Escopo</span>
         <select name="escopo"
                 class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
           <option value="todos" {{ 'selected' if escopo == 'todos' else '' }}>Todos os ativos</option>
@@ -90,7 +90,7 @@
       </label>
 
       <label class="block">
-        <span class="text-[11px] uppercase tracking-wider text-muted block mb-1">Segmento</span>
+        <span class="pc-kicker block mb-1">Segmento</span>
         <select id="filter-segmento" name="segmento"
                 class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
           <option value="">Todos</option>
@@ -107,7 +107,7 @@
 
     <form method="post" action="/screener/adicionar" class="flex flex-wrap items-end gap-2">
       <label class="block">
-        <span class="text-[11px] uppercase tracking-wider text-muted block mb-1">Adicionar ticker</span>
+        <span class="pc-kicker block mb-1">Adicionar ticker</span>
         <input name="ticker" required placeholder="Ex: TAEE11"
                class="num uppercase w-28 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite placeholder:text-muted/60">
       </label>
@@ -126,87 +126,109 @@
   </section>
 
   <!-- Tabela de Ranking -->
-  <section id="screener-results" class="bg-surface border border-white/[0.08] rounded-2xl p-6 overflow-x-auto">
+  <section id="screener-results" class="pc-frame p-6 min-w-0">
     <div class="flex items-center justify-between mb-3 text-xs text-muted">
-      <span>Exibindo <strong class="num text-offwhite">{{ sc.items|length }}</strong> {{ 'ativo' if sc.items|length == 1 else 'ativos' }}</span>
+      <span class="pc-kicker">Exibindo <strong class="num text-offwhite">{{ sc.items|length }}</strong> {{ 'ativo' if sc.items|length == 1 else 'ativos' }}</span>
     </div>
-    <table class="w-full text-sm">
-      <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
-        <tr>
-          <th class="py-2.5 w-8 text-center font-medium"><i class="mdi mdi-star-outline"></i></th>
-          <th class="py-2.5 text-left font-medium">Ativo</th>
-          <th class="py-2.5 text-left font-medium">Segmento</th>
-          <th class="py-2.5 text-right font-medium">Atual</th>
-          <th class="py-2.5 text-right font-medium">Teto Consenso</th>
-          <th class="py-2.5 text-right font-medium">Margem</th>
-          <th class="py-2.5 text-right font-medium">DY</th>
-          <th class="py-2.5 text-right font-medium">ROE / P/VP</th>
-          <th class="py-2.5 text-right font-medium">PEG</th>
-          <th class="py-2.5 pl-4 text-left font-medium">Score (0–100)</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-white/[0.06]">
-        {% for item in sc.items %}
-        {% set rec = item.record %}{% set v = item.valuation %}
-        <tr class="hover:bg-white/[0.03] transition-colors">
-          <td class="py-3 text-center">
-            <button hx-post="/screener/{{ rec.id }}/watchlist" title="Alternar na Watchlist"
-                    class="text-base leading-none transition-colors {{ 'text-amber-400' if rec.in_watchlist else 'text-muted/40 hover:text-offwhite' }}">
-              <i class="mdi {{ 'mdi-star' if rec.in_watchlist else 'mdi-star-outline' }}"></i>
-            </button>
-          </td>
-          <td class="py-3 pr-3">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="font-semibold text-offwhite">{{ rec.ticker }}</span>
-              {% if item.in_portfolio %}
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-sage/15 text-sage">na carteira</span>
-              {% endif %}
-              {% if rec.is_perennial %}
-                <span class="text-[10px] px-1.5 py-0.5 rounded bg-marine/20 text-marine">BESST</span>
-              {% endif %}
-            </div>
-            <div class="text-[11px] text-muted">{{ rec.class_name }}</div>
-            {% if item.flags %}
-            <div class="mt-1 flex flex-wrap gap-1">
-              {% for flag in item.flags %}
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400">{{ flag }}</span>
-              {% endfor %}
-            </div>
-            {% endif %}
-          </td>
-          <td class="py-3 pr-3 text-xs text-muted">{{ rec.segment or '—' }}</td>
-          <td class="py-3 text-right num text-offwhite">{{ rec.current_price|brl if rec.current_price else '—' }}</td>
-          <td class="py-3 text-right num font-medium text-offwhite">{{ v.consensus_ceiling|brl }}</td>
-          <td class="py-3 text-right num font-medium {{ 'text-sage' if v.margin_of_safety_pct and v.margin_of_safety_pct >= 0 else 'text-rose-400' }}">
-            {{ ('%+.1f%%'|format(v.margin_of_safety_pct)|replace('.', ',')) if v.margin_of_safety_pct is not none else '—' }}
-          </td>
-          <td class="py-3 text-right num text-offwhite">{{ v.dy_pct|pct(1) }}</td>
-          <td class="py-3 text-right num text-xs text-muted">
-            {% if rec.class_name == 'FIIs' %}
-              P/VP <span class="{{ 'text-sage' if v.pvp and v.pvp <= 1 else 'text-amber-400' }}">{{ '%.2f'|format(v.pvp)|replace('.', ',') if v.pvp else '—' }}</span>
-            {% else %}
-              ROE <span class="{{ 'text-sage' if v.roe_pct and v.roe_pct >= 15 else 'text-offwhite' }}">{{ v.roe_pct|pct(0) }}</span>
-            {% endif %}
-          </td>
-          <td class="py-3 text-right num text-xs {{ 'text-sage' if v.peg and v.peg <= 1 else 'text-muted' }}">
-            {{ '%.2f'|format(v.peg)|replace('.', ',') if v.peg else '—' }}
-          </td>
-          <td class="py-3 pl-4 w-36">
-            <div class="flex items-center gap-2">
-              <div class="flex-1 h-1.5 bg-deep rounded-full overflow-hidden">
-                <div class="h-full rounded-full {{ 'bg-sage' if item.score >= 70 else ('bg-marine' if item.score >= 45 else 'bg-muted/40') }}"
-                     style="width: {{ item.score }}%"></div>
+    <div class="w-full overflow-x-auto">
+      <table class="w-full min-w-[960px] text-sm">
+        <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
+          <tr>
+            <th class="py-2.5 w-8 text-center font-medium"><i class="mdi mdi-star-outline"></i></th>
+            <th class="py-2.5 text-left font-medium">Ativo</th>
+            <th class="py-2.5 text-left font-medium">Segmento</th>
+            <th class="py-2.5 text-right font-medium">Atual</th>
+            <th class="py-2.5 text-right font-medium">Teto Consenso</th>
+            <th class="py-2.5 text-right font-medium">Margem</th>
+            <th class="py-2.5 text-right font-medium">DY</th>
+            <th class="py-2.5 text-right font-medium">ROE / P/VP</th>
+            <th class="py-2.5 text-right font-medium">PEG / PEGY</th>
+            <th class="py-2.5 pl-4 text-left font-medium">Score (0–100)</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-white/[0.06]">
+          {% for item in sc.items %}
+          {% set rec = item.record %}{% set v = item.valuation %}
+          <tr class="hover:bg-white/[0.03] transition-colors">
+            <td class="py-3 text-center">
+              <button hx-post="/screener/{{ rec.id }}/watchlist" title="Alternar na Watchlist"
+                      class="text-base leading-none transition-colors {{ 'text-amber-400' if rec.in_watchlist else 'text-muted/40 hover:text-offwhite' }}">
+                <i class="mdi {{ 'mdi-star' if rec.in_watchlist else 'mdi-star-outline' }}"></i>
+              </button>
+            </td>
+            <td class="py-3 pr-3">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-semibold text-offwhite">{{ rec.ticker }}</span>
+                {% if item.sub_class %}
+                  <span class="pc-tag px-1.5 py-0.5 bg-deep border border-white/[0.08] text-muted">{{ item.sub_class }}</span>
+                {% endif %}
+                {% if item.in_portfolio %}
+                  <span class="pc-tag px-1.5 py-0.5 bg-sage/15 text-sage">na carteira</span>
+                {% endif %}
+                {% if rec.is_perennial %}
+                  <span class="pc-tag px-1.5 py-0.5 bg-marine/20 text-marine">BESST</span>
+                {% endif %}
               </div>
-              <span class="num text-xs font-semibold w-7 text-right {{ 'text-sage' if item.score >= 70 else ('text-marine' if item.score >= 45 else 'text-muted') }}">{{ item.score }}</span>
-            </div>
-          </td>
-        </tr>
-        {% else %}
-        <tr>
-          <td colspan="10" class="py-8 text-center text-sm text-muted">Nenhum ativo encontrado com os filtros selecionados.</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+              <div class="text-[11px] text-muted">{{ rec.class_name }}</div>
+              {% if item.flags %}
+              <div class="mt-1 flex flex-wrap gap-1">
+                {% for flag in item.flags %}
+                <span class="pc-tag px-1.5 py-0.5 {{ 'bg-rose-500/15 text-rose-400' if item.flags|length >= 2 else 'bg-amber-400/15 text-amber-400' }}">{{ flag }}</span>
+                {% endfor %}
+              </div>
+              {% endif %}
+            </td>
+            <td class="py-3 pr-3 text-xs text-muted">{{ rec.segment or '—' }}</td>
+            <td class="py-3 text-right num text-offwhite">{{ rec.current_price|brl if rec.current_price else '—' }}</td>
+            <td class="py-3 text-right num font-medium text-offwhite">{{ v.consensus_ceiling|brl }}</td>
+            <td class="py-3 text-right num font-medium {{ 'text-sage' if v.margin_of_safety_pct and v.margin_of_safety_pct >= 0 else 'text-rose-400' }}">
+              {{ ('%+.1f%%'|format(v.margin_of_safety_pct)|replace('.', ',')) if v.margin_of_safety_pct is not none else '—' }}
+            </td>
+            <td class="py-3 text-right num text-offwhite">{{ v.dy_pct|pct(1) }}</td>
+            <td class="py-3 text-right num text-xs text-muted">
+              {% if rec.class_name == 'FIIs' %}
+                P/VP <span class="{{ 'text-sage' if v.pvp and v.pvp <= 1 else 'text-amber-400' }}">{{ '%.2f'|format(v.pvp)|replace('.', ',') if v.pvp else '—' }}</span>
+              {% else %}
+                ROE <span class="{{ 'text-sage' if v.roe_pct and v.roe_pct >= 15 else 'text-offwhite' }}">{{ v.roe_pct|pct(0) }}</span>
+              {% endif %}
+            </td>
+            <td class="py-3 text-right num text-xs">
+              <div class="{{ 'text-sage' if v.peg and v.peg <= 1 else 'text-muted' }}">
+                {{ '%.2f'|format(v.peg)|replace('.', ',') if v.peg else '—' }}
+              </div>
+              {% if v.pegy is not none %}
+              <div class="text-[10px] {{ 'text-sage' if v.pegy <= 0.8 else ('text-offwhite' if v.pegy <= 1.2 else 'text-muted') }}">
+                PEGY {{ '%.2f'|format(v.pegy)|replace('.', ',') }}
+              </div>
+              {% endif %}
+            </td>
+            <td class="py-3 pl-4 w-44">
+              <div class="flex items-center gap-2">
+                <div class="flex-1 h-1.5 bg-deep rounded-full overflow-hidden">
+                  <div class="h-full rounded-full {{ 'bg-sage' if item.score >= 70 else ('bg-marine' if item.score >= 45 else 'bg-muted/40') }}"
+                       style="width: {{ item.score }}%"></div>
+                </div>
+                <span class="num text-xs font-semibold w-7 text-right {{ 'text-sage' if item.score >= 70 else ('text-marine' if item.score >= 45 else 'text-muted') }}">{{ item.score }}</span>
+              </div>
+              {% if item.score_breakdown %}
+              <details class="pc-memory mt-1.5">
+                <summary>Decomposição</summary>
+                <div class="pc-memory-body space-y-0.5 text-left">
+                  {% for step in item.score_breakdown %}
+                  <div>· {{ step }}</div>
+                  {% endfor %}
+                </div>
+              </details>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="10" class="py-8 text-center text-sm text-muted">Nenhum ativo encontrado com os filtros selecionados.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </section>
 {% endblock %}

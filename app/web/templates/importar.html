@@ -1,212 +1,300 @@
 {% extends "base.html" %}
-{% block title %}Importar Carteira — Midas{% endblock %}
+{% block title %}Importar &amp; Sincronizar — Midas{% endblock %}
 {% block content %}
-<div class="pc-frame p-6 max-w-2xl">
-  <h1 class="font-bold text-3xl text-offwhite mb-1 leading-none">
-    Importar Carteira
+<div class="mb-6">
+  <div class="pc-kicker mb-1.5">Dados &amp; Conciliação</div>
+  <h1 class="text-3xl font-bold text-offwhite leading-none">
+    Importar &amp; Sincronizar
   </h1>
-  <p class="text-xs text-muted mb-5">
-    Formatos suportados automaticamente:
+  <p class="text-xs text-muted mt-1.5">
+    Atualize sua posição atual, importe extratos históricos da B3 para o Ledger ou conecte sua conta via Open Finance.
   </p>
-  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5 text-xs">
-    <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5">
-      <div class="font-medium text-offwhite mb-1 flex items-center gap-1.5">
-        <i class="mdi mdi-bank-outline text-marine"></i>
-        <span>Área do Investidor B3 (.xlsx)</span>
-      </div>
-      <p class="text-muted leading-relaxed">
-        Exporte em <strong>Posição → Baixar Excel</strong> na B3. Lê Ações, FIIs, ETFs, BDRs, Renda Fixa e Tesouro Direto, consolidando corretoras.
-      </p>
-    </div>
-    <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5">
-      <div class="font-medium text-offwhite mb-1 flex items-center gap-1.5">
-        <i class="mdi mdi-file-delimited-outline text-sage"></i>
-        <span>Investidor10 / Planilha (.csv)</span>
-      </div>
-      <p class="text-muted leading-relaxed">
-        CSV separado por <code class="num text-offwhite">;</code> com as colunas: Tipo de ativo; Ativo; Quant.; Preço Médio; Preço Atual; Saldo; % Ideal.
-      </p>
-    </div>
-  </div>
-  {% if msg %}
-    <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-sage/15 border border-sage/30 text-sage text-xs font-medium flex items-center justify-between">
-      <span>{{ msg }}</span>
-      <a href="/estatisticas" class="underline text-offwhite">Ver carteira</a>
-    </div>
-  {% endif %}
-  {% if error_msg %}
-    <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-400/10 border border-amber-400/35 text-amber-300 text-xs font-medium">
-      {{ error_msg }}
-    </div>
-  {% endif %}
-  <form method="post" enctype="multipart/form-data" class="space-y-4">
-    <label class="block border border-dashed border-white/[0.18] hover:border-marine rounded-xl p-6 bg-deep text-center cursor-pointer transition-colors">
-      <span class="block text-sm text-offwhite font-medium mb-1">Selecione o arquivo (.xlsx da B3 ou .csv)</span>
-      <span class="block text-xs text-muted mb-3">Reimportar atualiza quantidades, saldos e preços atuais, preservando preço médio, peso, teto, status e segmentos.</span>
-      <input type="file" name="arquivo" accept=".csv,.txt,.xlsx" class="text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
-    </label>
-    <button class="w-full bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
-      Importar carteira
-    </button>
-  </form>
 </div>
 
-<div class="bg-surface border border-white/[0.08] rounded-2xl p-6 max-w-2xl mt-5">
-  <div class="flex items-center justify-between gap-3 mb-2">
-    <h2 class="font-semibold text-base text-offwhite flex items-center gap-2">
-      <i class="mdi mdi-connection text-marine"></i>
-      <span>Open Finance (Pluggy / Meu Pluggy)</span>
+<div class="max-w-3xl space-y-5">
+  <!-- 01 · POSIÇÃO ATUAL (CARTEIRA) -->
+  <section class="pc-frame p-6">
+    <div class="pc-kicker mb-2">01 · POSIÇÃO ATUAL (CARTEIRA)</div>
+    <h2 class="font-semibold text-base text-offwhite mb-1">
+      Planilha de Posição Atual (.xlsx B3 ou .csv)
     </h2>
-    {% if pluggy and pluggy.enabled %}
-      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-sage/15 text-sage border border-sage/30">
-        Configurado
-      </span>
-    {% else %}
-      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-white/5 text-muted border border-white/10">
-        Inativo
-      </span>
-    {% endif %}
-  </div>
-  <p class="text-xs text-muted mb-4 leading-relaxed">
-    Conecte sua conta via Open Finance para receber webhooks em
-    <code class="num text-offwhite">/api/webhooks/pluggy</code> e consultar seus
-    investimentos automaticamente.
-  </p>
-
-  {% if pluggy and pluggy.enabled %}
-    <div class="space-y-3">
-      {% if pluggy.active_item_id %}
-        <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs">
-          <span class="text-muted">Item ativo:</span>
-          <code class="num text-offwhite ml-1">{{ pluggy.active_item_id }}</code>
+    <p class="text-xs text-muted mb-5">
+      Formatos suportados automaticamente para atualizar quantidades, saldos e preços atuais:
+    </p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5 text-xs">
+      <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5">
+        <div class="font-medium text-offwhite mb-1 flex items-center gap-1.5">
+          <i class="mdi mdi-bank-outline text-marine"></i>
+          <span>Área do Investidor B3 (.xlsx)</span>
         </div>
-      {% endif %}
-      {% if pluggy.last_event %}
-        <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs text-muted">
-          Último webhook:
-          <strong class="text-offwhite">{{ pluggy.last_event.event }}</strong>
-          <span class="num ml-1">({{ pluggy.last_event.received_at_utc }})</span>
-        </div>
-      {% endif %}
-      <div id="pluggy-feedback" class="hidden rounded-xl px-3.5 py-2.5 text-xs"></div>
-      <div id="pluggy-sync-status">
-        {% if recent_jobs and recent_jobs.get('pluggy_sync') %}
-          {% set job = recent_jobs.get('pluggy_sync') %}
-          {% include "partials/job_status.html" %}
-        {% endif %}
+        <p class="text-muted leading-relaxed">
+          Exporte em <strong>Posição → Baixar Excel</strong> na B3. Lê Ações, FIIs, ETFs, BDRs, Renda Fixa e Tesouro Direto, consolidando corretoras.
+        </p>
       </div>
-      {% if pluggy.active_item_id %}
+      <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5">
+        <div class="font-medium text-offwhite mb-1 flex items-center gap-1.5">
+          <i class="mdi mdi-file-delimited-outline text-sage"></i>
+          <span>Investidor10 / Planilha (.csv)</span>
+        </div>
+        <p class="text-muted leading-relaxed">
+          CSV separado por <code class="num text-offwhite">;</code> com as colunas: Tipo de ativo; Ativo; Quant.; Preço Médio; Preço Atual; Saldo; % Ideal.
+        </p>
+      </div>
+    </div>
+    {% if msg %}
+      <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-sage/15 border border-sage/30 text-sage text-xs font-medium flex items-center justify-between gap-3">
+        <span>{{ msg }}</span>
+        <a href="/estatisticas" class="underline text-offwhite whitespace-nowrap">Ver carteira</a>
+      </div>
+    {% endif %}
+    {% if error_msg %}
+      <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-400/10 border border-amber-400/35 text-amber-300 text-xs font-medium">
+        {{ error_msg }}
+      </div>
+    {% endif %}
+    <form method="post" action="/importar" enctype="multipart/form-data" class="space-y-4">
+      <label class="block border border-dashed border-white/[0.18] hover:border-marine rounded-xl p-6 bg-deep text-center cursor-pointer transition-colors">
+        <span class="block text-sm text-offwhite font-medium mb-1">Selecione o arquivo (.xlsx da B3 ou .csv)</span>
+        <span class="block text-xs text-muted mb-3">Reimportar atualiza quantidades, saldos e preços atuais, preservando preço médio, peso, teto, status e segmentos.</span>
+        <input type="file" name="arquivo" accept=".csv,.txt,.xlsx" class="text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
+      </label>
+      <button type="submit" class="w-full pc-btn-primary rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+        Importar carteira
+      </button>
+    </form>
+  </section>
+
+  <!-- 02 · HISTÓRICO & PROVENTOS (LEDGER B3) -->
+  <section class="pc-frame p-6">
+    <div class="pc-kicker mb-2">02 · HISTÓRICO &amp; PROVENTOS (LEDGER B3)</div>
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <h2 class="font-semibold text-base text-offwhite flex items-center gap-2">
+        <i class="mdi mdi-book-open-variant text-sage"></i>
+        <span>Extrato de Movimentações &amp; Proventos B3 (.xlsx / .csv)</span>
+      </h2>
+      <span class="pc-tag px-2.5 py-0.5 bg-sage/15 text-sage">
+        Alimenta Evolução, XIRR e TWR
+      </span>
+    </div>
+    <p class="text-xs text-muted mb-4 leading-relaxed">
+      Na <strong>Área do Investidor B3</strong>, exporte <strong>Extratos → Movimentação</strong> (inclui trades, dividendos, JCP, rendimentos de FIIs, bonificações, desdobros e renda fixa) ou <strong>Negociação</strong> em <code class="num text-offwhite">.xlsx</code> ou <code class="num text-offwhite">.csv</code>. Reimportações são idempotentes e deduplicadas automaticamente contra lançamentos da Pluggy.
+    </p>
+
+    {% if ledger_error %}
+      <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-400/10 border border-amber-400/35 text-amber-300 text-xs font-medium">
+        {{ ledger_error }}
+      </div>
+    {% endif %}
+
+    {% if ledger_summary %}
+      <div class="mb-4 bg-deep border border-sage/30 rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="text-sage font-medium">
+            Importação concluída · {{ ledger_summary.source_label }}
+          </span>
+          <span class="num text-muted">
+            {{ ledger_summary.snapshots_rebuilt }} snapshots TWR reconstruídos
+          </span>
+        </div>
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="bg-surface border border-white/[0.08] rounded-lg p-3">
+            <div class="pc-kicker mb-1">Transações</div>
+            <div class="num text-lg font-semibold text-offwhite">
+              {{ ledger_summary.transactions_added }}
+            </div>
+          </div>
+          <div class="bg-surface border border-white/[0.08] rounded-lg p-3">
+            <div class="pc-kicker mb-1">Proventos</div>
+            <div class="num text-lg font-semibold text-sage">
+              {{ ledger_summary.income_events_added }}
+            </div>
+          </div>
+          <div class="bg-surface border border-white/[0.08] rounded-lg p-3">
+            <div class="pc-kicker mb-1">Ignorados/duplicados</div>
+            <div class="num text-lg font-semibold text-muted">
+              {{ ledger_summary.skipped_count }}
+            </div>
+          </div>
+        </div>
+        <div class="pt-1 flex justify-end">
+          <a href="/evolucao" class="text-xs font-medium text-offwhite hover:text-sage underline">
+            Abrir Evolução &amp; Proventos →
+          </a>
+        </div>
+      </div>
+    {% endif %}
+
+    <form method="post" action="/importar/ledger" enctype="multipart/form-data" class="space-y-4">
+      <label class="block border border-dashed border-white/[0.18] hover:border-marine rounded-xl p-6 bg-deep text-center cursor-pointer transition-colors">
+        <span class="block text-sm text-offwhite font-medium mb-1">Selecione o extrato de Movimentação ou Negociação B3 (.xlsx / .csv)</span>
+        <span class="block text-xs text-muted mb-3">Registra compras, vendas, aportes/resgates de RF, proventos líquidos e reconstrói a curva de cotas TWR.</span>
+        <input type="file" name="arquivo" accept=".xlsx,.csv,.txt" class="text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
+      </label>
+      <button type="submit" class="w-full pc-btn-primary rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+        Importar extrato para o Ledger
+      </button>
+    </form>
+  </section>
+
+  <!-- 03 · OPEN FINANCE (PLUGGY) -->
+  <section class="pc-frame p-6">
+    <div class="pc-kicker mb-2">03 · OPEN FINANCE (PLUGGY)</div>
+    <div class="flex items-center justify-between gap-3 mb-2">
+      <h2 class="font-semibold text-base text-offwhite flex items-center gap-2">
+        <i class="mdi mdi-connection text-marine"></i>
+        <span>Open Finance (Pluggy / Meu Pluggy)</span>
+      </h2>
+      {% if pluggy and pluggy.enabled %}
+        <span class="pc-tag px-2.5 py-0.5 bg-sage/15 text-sage">
+          Configurado
+        </span>
+      {% else %}
+        <span class="pc-tag px-2.5 py-0.5 bg-white/[0.06] text-muted">
+          Inativo
+        </span>
+      {% endif %}
+    </div>
+    <p class="text-xs text-muted mb-4 leading-relaxed">
+      Conecte sua conta via Open Finance para receber webhooks em
+      <code class="num text-offwhite">/api/webhooks/pluggy</code> e consultar seus
+      investimentos automaticamente.
+    </p>
+
+    {% if pluggy and pluggy.enabled %}
+      <div class="space-y-3">
+        {% if pluggy.active_item_id %}
+          <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs">
+            <span class="text-muted">Item ativo:</span>
+            <code class="num text-offwhite ml-1">{{ pluggy.active_item_id }}</code>
+          </div>
+        {% endif %}
+        {% if pluggy.last_event %}
+          <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs text-muted">
+            Último webhook:
+            <strong class="text-offwhite">{{ pluggy.last_event.event }}</strong>
+            <span class="num ml-1">({{ pluggy.last_event.received_at_utc }})</span>
+          </div>
+        {% endif %}
+        <div id="pluggy-feedback" class="hidden rounded-xl px-3.5 py-2.5 text-xs"></div>
+        <div id="pluggy-sync-status">
+          {% if recent_jobs and recent_jobs.get('pluggy_sync') %}
+            {% set job = recent_jobs.get('pluggy_sync') %}
+            {% include "partials/job_status.html" %}
+          {% endif %}
+        </div>
+        {% if pluggy.active_item_id %}
+          <button
+            type="button"
+            hx-post="/pluggy/sincronizar"
+            hx-target="#pluggy-sync-status"
+            hx-swap="innerHTML"
+            class="w-full bg-sage/20 hover:bg-sage/30 border border-sage/40 text-sage rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+          >
+            <i class="mdi mdi-sync"></i>
+            <span>Sincronizar carteira e ledger via Pluggy agora</span>
+          </button>
+        {% endif %}
         <button
           type="button"
-          hx-post="/pluggy/sincronizar"
-          hx-target="#pluggy-sync-status"
-          hx-swap="innerHTML"
-          class="w-full bg-sage/20 hover:bg-sage/30 border border-sage/40 text-sage rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+          id="pluggy-connect-btn"
+          class="w-full bg-deep hover:bg-hero border border-marine/40 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
         >
-          <i class="mdi mdi-sync"></i>
-          <span>Sincronizar carteira e ledger via Pluggy agora</span>
+          <i class="mdi mdi-bank-transfer text-marine"></i>
+          <span>Conectar conta via Pluggy Connect</span>
         </button>
-      {% endif %}
-      <button
-        type="button"
-        id="pluggy-connect-btn"
-        class="w-full bg-deep hover:bg-hero border border-marine/40 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
-      >
-        <i class="mdi mdi-bank-transfer text-marine"></i>
-        <span>Conectar conta via Pluggy Connect</span>
-      </button>
-    </div>
-    <script>
-      (function () {
-        const btn = document.getElementById("pluggy-connect-btn");
-        const box = document.getElementById("pluggy-feedback");
-        if (!btn || !box) return;
+      </div>
+      <script>
+        (function () {
+          const btn = document.getElementById("pluggy-connect-btn");
+          const box = document.getElementById("pluggy-feedback");
+          if (!btn || !box) return;
 
-        function showMsg(text, isError) {
-          box.className = isError
-            ? "rounded-xl px-3.5 py-2.5 text-xs bg-amber-400/10 border border-amber-400/35 text-amber-300"
-            : "rounded-xl px-3.5 py-2.5 text-xs bg-sage/15 border border-sage/30 text-sage";
-          box.textContent = text;
-        }
-
-        function loadScript(src) {
-          return new Promise((resolve, reject) => {
-            if (window.PluggyConnect) return resolve();
-            const el = document.createElement("script");
-            el.src = src;
-            el.onload = () => resolve();
-            el.onerror = () => reject(new Error("Falha ao carregar pluggy-connect.js"));
-            document.head.appendChild(el);
-          });
-        }
-
-        btn.addEventListener("click", async () => {
-          btn.disabled = true;
-          try {
-            showMsg("Gerando token de conexão Pluggy...", false);
-            const resp = await fetch("/api/pluggy/connect-token", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ clientUserId: "midas-owner" }),
-            });
-            const data = await resp.json();
-            if (!resp.ok || !data.accessToken) {
-              throw new Error(data.detail || "Falha ao gerar connect token.");
-            }
-            try {
-              await loadScript(
-                "https://cdn.pluggy.ai/pluggy-connect/v2.5.0/pluggy-connect.js"
-              );
-            } catch (_cdnErr) {
-              const hostedUrl =
-                "https://connect.pluggy.ai/?connect_token=" +
-                encodeURIComponent(data.accessToken);
-              window.open(hostedUrl, "_blank", "noopener,noreferrer");
-              showMsg(
-                "Widget CDN indisponível; abrimos o Pluggy Connect em nova aba.",
-                false
-              );
-              return;
-            }
-            const connect = new window.PluggyConnect({
-              connectToken: data.accessToken,
-              onSuccess: async (itemData) => {
-                const itemId = itemData && itemData.item ? itemData.item.id : "";
-                if (itemId) {
-                  await fetch("/api/pluggy/item", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ itemId }),
-                  });
-                  showMsg(
-                    "Conectado! Item ID: " +
-                      itemId +
-                      " (salve em PLUGGY_ITEM_ID no .env para persistir entre reinícios).",
-                    false
-                  );
-                } else {
-                  showMsg("Conexão concluída com sucesso.", false);
-                }
-              },
-              onError: (err) => {
-                showMsg("Erro na conexão Pluggy: " + (err && err.message ? err.message : "verifique o console"), true);
-              },
-            });
-            connect.init();
-          } catch (err) {
-            showMsg(err.message || "Falha ao iniciar Pluggy Connect.", true);
-          } finally {
-            btn.disabled = false;
+          function showMsg(text, isError) {
+            box.className = isError
+              ? "rounded-xl px-3.5 py-2.5 text-xs bg-amber-400/10 border border-amber-400/35 text-amber-300"
+              : "rounded-xl px-3.5 py-2.5 text-xs bg-sage/15 border border-sage/30 text-sage";
+            box.textContent = text;
           }
-        });
-      })();
-    </script>
-  {% else %}
-    <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5 text-xs text-muted">
-      Configure <code class="num text-offwhite">PLUGGY_CLIENT_ID</code> e
-      <code class="num text-offwhite">PLUGGY_CLIENT_SECRET</code> no <code class="num text-offwhite">.env</code>
-      para habilitar a conexão Open Finance.
-    </div>
-  {% endif %}
+
+          function loadScript(src) {
+            return new Promise((resolve, reject) => {
+              if (window.PluggyConnect) return resolve();
+              const el = document.createElement("script");
+              el.src = src;
+              el.onload = () => resolve();
+              el.onerror = () => reject(new Error("Falha ao carregar pluggy-connect.js"));
+              document.head.appendChild(el);
+            });
+          }
+
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            try {
+              showMsg("Gerando token de conexão Pluggy...", false);
+              const resp = await fetch("/api/pluggy/connect-token", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ clientUserId: "midas-owner" }),
+              });
+              const data = await resp.json();
+              if (!resp.ok || !data.accessToken) {
+                throw new Error(data.detail || "Falha ao gerar connect token.");
+              }
+              try {
+                await loadScript(
+                  "https://cdn.pluggy.ai/pluggy-connect/v2.5.0/pluggy-connect.js"
+                );
+              } catch (_cdnErr) {
+                const hostedUrl =
+                  "https://connect.pluggy.ai/?connect_token=" +
+                  encodeURIComponent(data.accessToken);
+                window.open(hostedUrl, "_blank", "noopener,noreferrer");
+                showMsg(
+                  "Widget CDN indisponível; abrimos o Pluggy Connect em nova aba.",
+                  false
+                );
+                return;
+              }
+              const connect = new window.PluggyConnect({
+                connectToken: data.accessToken,
+                onSuccess: async (itemData) => {
+                  const itemId = itemData && itemData.item ? itemData.item.id : "";
+                  if (itemId) {
+                    await fetch("/api/pluggy/item", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ itemId }),
+                    });
+                    showMsg(
+                      "Conectado! Item ID: " +
+                        itemId +
+                        " (salve em PLUGGY_ITEM_ID no .env para persistir entre reinícios).",
+                      false
+                    );
+                  } else {
+                    showMsg("Conexão concluída com sucesso.", false);
+                  }
+                },
+                onError: (err) => {
+                  showMsg("Erro na conexão Pluggy: " + (err && err.message ? err.message : "verifique o console"), true);
+                },
+              });
+              connect.init();
+            } catch (err) {
+              showMsg(err.message || "Falha ao iniciar Pluggy Connect.", true);
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        })();
+      </script>
+    {% else %}
+      <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5 text-xs text-muted">
+        Configure <code class="num text-offwhite">PLUGGY_CLIENT_ID</code> e
+        <code class="num text-offwhite">PLUGGY_CLIENT_SECRET</code> no <code class="num text-offwhite">.env</code>
+        para habilitar a conexão Open Finance.
+      </div>
+    {% endif %}
+  </section>
 </div>
 {% endblock %}

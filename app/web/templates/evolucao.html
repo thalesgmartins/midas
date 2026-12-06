@@ -30,7 +30,7 @@
         </button>
       {% else %}
         <a href="/importar"
-           class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite pc-mono uppercase text-[11px] tracking-wider px-4 py-2.5 transition-colors">
+           class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs">
           <i class="mdi mdi-connection text-sm leading-none"></i>
           <span>Configurar Pluggy</span>
         </a>
@@ -43,8 +43,20 @@
       <i class="mdi mdi-chart-timeline-variant text-4xl text-offwhite"></i>
       <h2 class="text-2xl font-bold text-offwhite mt-3">Ledger ainda sem movimentações</h2>
       <p class="text-xs text-muted mt-1.5 max-w-md mx-auto">
-        Conecte sua conta via Open Finance (Pluggy) em <a href="/importar" class="text-offwhite underline">Importar &amp; Sync</a> e clique em <strong>Sincronizar carteira e ledger</strong> para popular todo o histórico de compras, vendas e proventos.
+        Importe sua posição B3/CSV, conecte sua conta via Open Finance (Pluggy) ou registre um aporte para acompanhar TIR real, curva de cotas e proventos.
       </p>
+      <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <a href="/importar"
+           class="pc-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-xs">
+          <i class="mdi mdi-connection text-sm leading-none"></i>
+          <span>Importar B3 / Conectar Pluggy</span>
+        </a>
+        <a href="/"
+           class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
+          <i class="mdi mdi-compass-outline text-sm leading-none"></i>
+          <span>Registrar compras na Central de Aporte</span>
+        </a>
+      </div>
     </div>
   {% else %}
     <!-- 4 KPIs Principais -->
@@ -59,8 +71,12 @@
 
       <div class="pc-frame p-5">
         <div class="pc-kicker">Lucro Total (Preço + Renda)</div>
-        <div class="num text-2xl font-medium mt-2 {{ 'text-sage' if s.total_profit_brl >= 0 else 'text-rose-400' }}">
-          {{ '+' if s.total_profit_brl > 0 else '' }}{{ s.total_profit_brl|brl }}
+        <div class="num text-2xl font-medium mt-2 {{ 'text-sage' if (s.total_profit_brl is not none and s.total_profit_brl >= 0) else ('text-rose-400' if s.total_profit_brl is not none else 'text-muted') }}">
+          {% if s.total_profit_brl is not none %}
+            {{ '+' if s.total_profit_brl > 0 else '' }}{{ s.total_profit_brl|brl }}
+          {% else %}
+            —
+          {% endif %}
         </div>
         <div class="text-xs text-muted mt-2 pt-2 border-t border-white/[0.06]">
           {% if s.simple_return_on_net_invested_pct is not none %}
@@ -503,4 +519,7 @@
       {% endif %}
     </section>
   {% endif %}
+
+  <!-- Benchmarks & Taxa Livre de Risco (estilo Ward) -->
+  {% include "partials/benchmarks_card.html" %}
 {% endblock %}

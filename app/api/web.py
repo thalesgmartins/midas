@@ -3,7 +3,7 @@
 import html
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 import orjson
@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlmodel import Session, col, select
+from starlette.datastructures import FormData
 
 from app.core import config
 from app.core.config import BASE_DIR
@@ -26,6 +27,7 @@ from app.services import (
     analytics,
     events,
     jobs,
+    metrics,
     performance,
     pluggy,
     portfolio,
@@ -34,6 +36,7 @@ from app.services import (
 )
 from app.services.importer import (
     ensure_classes,
+    import_b3_ledger_file,
     import_portfolio_file,
     parse_brl,
 )
@@ -141,7 +144,15 @@ def _recent_job_states() -> dict[str, jobs.JobState]:
     """Retorna jobs concluídos nos últimos 30s para preservar feedback pós-refresh."""
     recent: dict[str, jobs.JobState] = {}
     now = datetime.now(UTC)
-    for name in ("quotes", "fundamentals", "screener", "risk", "events", "pluggy_sync"):
+    for name in (
+        "quotes",
+        "rf_cdi",
+        "fundamentals",
+        "screener",
+        "risk",
+        "events",
+        "pluggy_sync",
+    ):
         st = jobs.get_state(name)
         if (
             st.status in ("done", "error")
@@ -150,6 +161,31 @@ def _recent_job_states() -> dict[str, jobs.JobState]:
         ):
             recent[name] = st
     return recent
+
+
+def _risk_free_audit_context(session: Session) -> dict[str, object]:
+    """Monta auditoria Sharpe/Sortino e fonte de taxa livre de risco (CDI/fallback)."""
+    port_rets, rf_daily = analytics.compute_portfolio_daily_series(session)
+    if len(port_rets) < 2:
+        port_rets = analytics.compute_rv_daily_returns(session)
+        rf_daily = []
+    use_real_cdi = len(rf_daily) == len(port_rets) and len(rf_daily) >= 2
+    risk_free_source = "bcb_sgs_12_cdi" if use_real_cdi else "default_fallback_10.5pct"
+    sharpe = metrics.calculate_sharpe_ratio(
+        port_rets,
+        risk_free_annual=0.105,
+        rf_daily_series=rf_daily if use_real_cdi else None,
+    )
+    sortino = metrics.calculate_sortino_ratio(
+        port_rets,
+        risk_free_annual=0.105,
+        rf_daily_series=rf_daily if use_real_cdi else None,
+    )
+    return {
+        "risk_free_source": risk_free_source,
+        "sharpe": sharpe.to_dict(),
+        "sortino": sortino.to_dict(),
+    }
 
 
 def _base_context(
@@ -401,6 +437,8 @@ def evolucao_page(
             "ticker_filter": norm_ticker,
             "active_tab": active_tab,
             "pluggy": pluggy.get_webhook_status(),
+            "benchmarks": perf.get("benchmarks", {}),
+            "rf_audit": _risk_free_audit_context(session),
         }
     )
     return templates.TemplateResponse(request, "evolucao.html", ctx)
@@ -564,7 +602,13 @@ def risco_page(request: Request, session: SessionDep) -> HTMLResponse:
     )
     ctx = _base_context(request, session, "risco")
     ctx.update(
-        {"r": report, "aporte_mensal": int(DEFAULT_CONTRIBUTION), "taxa_anual": 10}
+        {
+            "r": report,
+            "aporte_mensal": int(DEFAULT_CONTRIBUTION),
+            "taxa_anual": 10,
+            "benchmarks": analytics.compute_benchmarks_report(session),
+            "rf_audit": _risk_free_audit_context(session),
+        }
     )
     return templates.TemplateResponse(request, "risco.html", ctx)
 
@@ -806,29 +850,80 @@ def aporte_aplicar(
     )
 
 
+_VALID_RF_INDEXERS = frozenset({"CDI", "IPCA", "PRE"})
+
+
 @dataclass
 class _AssetPatchForm:
-    """Campos editáveis inline de um ativo."""
+    """Campos editáveis inline de um ativo (RV e Renda Fixa)."""
 
     status: str | None = None
     weight: str | None = None
     price_ceiling: str | None = None
     segment: str | None = None
+    principal_cost: str | None = None
+    rf_indexer: str | None = None
+    rf_rate_pct: str | None = None
+    rf_start_date: str | None = None
 
 
-def _get_asset_patch_form(
-    status: Annotated[str | None, Form()] = None,
-    weight: Annotated[str | None, Form()] = None,
-    price_ceiling: Annotated[str | None, Form()] = None,
-    segment: Annotated[str | None, Form()] = None,
-) -> _AssetPatchForm:
-    """Dependência FastAPI para agrupar campos de edição de ativo."""
+def _form_str(form: FormData, key: str) -> str | None:
+    raw = form.get(key)
+    return raw if isinstance(raw, str) else None
+
+
+async def _get_asset_patch_form(request: Request) -> _AssetPatchForm:
+    """Extrai campos editáveis inline do formulário de um ativo."""
+    form = await request.form()
     return _AssetPatchForm(
-        status=status,
-        weight=weight,
-        price_ceiling=price_ceiling,
-        segment=segment,
+        status=_form_str(form, "status"),
+        weight=_form_str(form, "weight"),
+        price_ceiling=_form_str(form, "price_ceiling"),
+        segment=_form_str(form, "segment"),
+        principal_cost=_form_str(form, "principal_cost"),
+        rf_indexer=_form_str(form, "rf_indexer"),
+        rf_rate_pct=_form_str(form, "rf_rate_pct"),
+        rf_start_date=_form_str(form, "rf_start_date"),
     )
+
+
+def _apply_rf_patch(asset: Asset, form: _AssetPatchForm) -> None:
+    """Valida e aplica metadados editáveis de Renda Fixa em um ativo."""
+    if form.principal_cost is not None:
+        if form.principal_cost.strip():
+            parsed_cost = _parse_number(form.principal_cost)
+            if parsed_cost < 0:
+                raise ValueError("O custo aplicado de RF não pode ser negativo.")
+            asset.principal_cost = round(parsed_cost, 2)
+        else:
+            asset.principal_cost = None
+    if form.rf_indexer is not None:
+        clean_idx = form.rf_indexer.strip().upper()
+        if not clean_idx:
+            asset.rf_indexer = None
+        elif clean_idx not in _VALID_RF_INDEXERS:
+            raise ValueError("Indexador RF inválido (use CDI, IPCA ou PRE).")
+        else:
+            asset.rf_indexer = clean_idx
+    if form.rf_rate_pct is not None:
+        if form.rf_rate_pct.strip():
+            parsed_rate = _parse_number(form.rf_rate_pct)
+            if parsed_rate < 0:
+                raise ValueError("A taxa do indexador RF não pode ser negativa.")
+            asset.rf_rate_pct = round(parsed_rate, 4)
+        else:
+            asset.rf_rate_pct = None
+    if form.rf_start_date is not None:
+        raw_dt = form.rf_start_date.strip()
+        if not raw_dt:
+            asset.rf_start_date = None
+        else:
+            try:
+                asset.rf_start_date = date.fromisoformat(raw_dt)
+            except ValueError as exc:
+                raise ValueError(
+                    "Data inicial de RF inválida (use AAAA-MM-DD)."
+                ) from exc
 
 
 @router.post("/ativos/{asset_id}")
@@ -837,7 +932,7 @@ def update_asset(
     session: SessionDep,
     form: Annotated[_AssetPatchForm, Depends(_get_asset_patch_form)],
 ) -> Response:
-    """Edição inline de um ativo; força o recarregamento da página via HTMX.
+    """Edição inline de um ativo; devolve toast HTMX sem recarregar a tela.
 
     Args:
         asset_id: Identificador único do ativo.
@@ -867,6 +962,8 @@ def update_asset(
                 asset.price_ceiling = None
         if form.segment is not None:
             asset.segment = form.segment.strip()
+        if asset.divisible:
+            _apply_rf_patch(asset, form)
     except ValueError as exc:
         return _html_error(str(exc))
     session.add(asset)
@@ -880,6 +977,26 @@ def update_asset(
         }
     ).decode("utf-8")
     return Response(status_code=204, headers={"HX-Trigger": toast_payload})
+
+
+@router.post("/renda-fixa/recalcular", response_class=HTMLResponse)
+def recalcular_renda_fixa(request: Request) -> HTMLResponse:
+    """Dispara o recálculo de saldos de Renda Fixa via CDI (BCB SGS 12).
+
+    Args:
+        request: Requisição HTTP recebida.
+
+    Returns:
+        Fragmento HTMX de acompanhamento do progresso do job.
+    """
+    state = jobs.trigger(
+        "rf_cdi",
+        scheduler.run_rf_recalc_job,
+        "Recalculando Renda Fixa via CDI (BCB SGS 12)...",
+    )
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )
 
 
 @router.get("/metas", response_class=HTMLResponse)
@@ -980,6 +1097,53 @@ async def importar(
     ctx = _base_context(request, session, "importar")
     ctx["pluggy"] = pluggy.get_webhook_status()
     ctx["msg"] = f"{count} ativos importados/atualizados. ({source})"
+    return templates.TemplateResponse(request, "importar.html", ctx)
+
+
+_MAX_LEDGER_UPLOAD_BYTES = 15 * 1024 * 1024
+
+
+@router.post("/importar/ledger", response_class=HTMLResponse)
+async def importar_ledger(
+    request: Request, session: SessionDep, arquivo: UploadFile
+) -> HTMLResponse:
+    """Importa extratos B3 (Movimentação ou Negociação .xlsx/.csv) para o Ledger.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        arquivo: Arquivo ``.xlsx``, ``.csv`` ou ``.txt`` enviado pelo usuário.
+
+    Returns:
+        Página ``importar.html`` com resumo da importação ou erro amigável (422).
+    """
+    raw = await arquivo.read()
+    ctx = _base_context(request, session, "importar")
+    ctx["pluggy"] = pluggy.get_webhook_status()
+    if not raw:
+        ctx["ledger_error"] = (
+            "Selecione um arquivo de extrato B3 (.xlsx ou .csv) antes de importar."
+        )
+        return templates.TemplateResponse(
+            request, "importar.html", ctx, status_code=422
+        )
+    if len(raw) > _MAX_LEDGER_UPLOAD_BYTES:
+        ctx["ledger_error"] = "Arquivo excede o limite de 15 MB."
+        return templates.TemplateResponse(
+            request, "importar.html", ctx, status_code=422
+        )
+
+    try:
+        result = import_b3_ledger_file(session, raw, arquivo.filename or "")
+    except ValueError as exc:
+        ctx["ledger_error"] = str(exc)
+        return templates.TemplateResponse(
+            request, "importar.html", ctx, status_code=422
+        )
+
+    ctx = _base_context(request, session, "importar")
+    ctx["pluggy"] = pluggy.get_webhook_status()
+    ctx["ledger_summary"] = result
     return templates.TemplateResponse(request, "importar.html", ctx)
 
 

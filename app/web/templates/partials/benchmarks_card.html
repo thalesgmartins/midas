@@ -1,0 +1,84 @@
+{% set rf_src = rf_audit.risk_free_source %}
+{% set sh = rf_audit.sharpe %}
+{% set so = rf_audit.sortino %}
+<section class="pc-frame p-6 mb-6 min-w-0">
+  <div class="flex flex-wrap items-start justify-between gap-3 mb-4 pb-3 border-b border-white/[0.08]">
+    <div>
+      <div class="pc-kicker">Benchmarks &amp; Taxa Livre de Risco</div>
+      <h2 class="text-sm font-semibold text-offwhite mt-1">
+        Comparativo de Mercado (CDI · IPCA · IBOV · IFIX)
+      </h2>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      {% if rf_src == 'bcb_sgs_12_cdi' %}
+      <span class="pc-tag px-2.5 py-1 bg-sage/15 text-sage">Rf: CDI real (BCB SGS 12)</span>
+      {% else %}
+      <span class="pc-tag px-2.5 py-1 bg-amber-400/15 text-amber-400">Rf: Fallback 10,5% a.a.</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+    {% for label, subtitle in (('CDI', 'BCB SGS 12'), ('IPCA', 'BCB SGS 433'), ('IBOV', 'Ibovespa'), ('IFIX', 'FIIs B3')) %}
+    {% set bm = benchmarks.get(label) if benchmarks else None %}
+    <div class="bg-deep border border-white/[0.08] p-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="pc-kicker">{{ label }}</span>
+        <span class="text-[10px] text-muted">{{ subtitle }}</span>
+      </div>
+      <div class="num text-lg font-medium mt-1.5 {{ 'text-sage' if (bm and bm.return_12m_pct is not none and bm.return_12m_pct >= 0) else ('text-rose-400' if (bm and bm.return_12m_pct is not none) else 'text-muted') }}">
+        {% if bm and bm.return_12m_pct is not none %}
+          {{ '%+.2f%%'|format(bm.return_12m_pct)|replace('.', ',') }}
+        {% else %}
+          —
+        {% endif %}
+        <span class="text-[10px] text-muted font-normal ml-1">12m</span>
+      </div>
+      <div class="num text-xs text-muted mt-1">
+        Desde início:
+        <span class="text-offwhite">
+          {% if bm and bm.return_since_start_pct is not none %}
+            {{ '%+.2f%%'|format(bm.return_since_start_pct)|replace('.', ',') }}
+          {% else %}
+            —
+          {% endif %}
+        </span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs">
+    <div class="flex flex-wrap items-center gap-4 num">
+      <span class="text-muted">
+        Sharpe:
+        <strong class="text-offwhite">{{ '%.2f'|format(sh.value)|replace('.', ',') if sh.value is not none else '—' }}</strong>
+      </span>
+      <span class="text-muted">
+        Sortino:
+        <strong class="text-offwhite">{{ '%.2f'|format(so.value)|replace('.', ',') if so.value is not none else '—' }}</strong>
+      </span>
+    </div>
+    <details class="pc-memory">
+      <summary>
+        <i class="mdi mdi-calculator-variant-outline"></i>
+        <span>Memória de cálculo (Sharpe / Sortino &amp; Rf)</span>
+      </summary>
+      <div class="pc-memory-body space-y-1">
+        <div>
+          Fonte Rf:
+          {% if rf_src == 'bcb_sgs_12_cdi' %}
+            CDI real diário (BCB SGS 12 · ^CDI)
+          {% else %}
+            Fallback escalar 10,5% a.a. (sem série ^CDI em cache)
+          {% endif %}
+          · código: {{ rf_src }}
+        </div>
+        {% set sh_rf = sh.inputs.get('risk_free_annual_pct') %}
+        {% set so_dd = so.inputs.get('downside_vol_annual_pct') %}
+        <div>Sharpe: {{ sh.formula }} · obs={{ sh.inputs.get('observations', 0) }} · Rf={{ sh_rf|pct(2) if sh_rf is not none else '—' }}</div>
+        <div>Sortino: {{ so.formula }} · downside={{ so_dd|pct(2) if so_dd is not none else '—' }}</div>
+      </div>
+    </details>
+  </div>
+</section>
