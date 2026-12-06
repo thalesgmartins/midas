@@ -28,17 +28,23 @@ All code MUST be clean, maintainable, and well-optimized:
   beyond what solves the problem for a single-user personal platform.
 - Prefer small, well-maintained standard or declared libraries over reinventing
   complex logic from scratch.
-- Keep pure financial calculation modules (`rebalance`, `valuation`, `metrics`)
-  decoupled from SQLModel/FastAPI so they remain deterministic and trivially
-  testable.
+- Keep pure financial calculation modules (`rebalance`, `valuation`, `metrics`,
+  `ledger`) decoupled from SQLModel/FastAPI so they remain deterministic and
+  trivially testable.
+- Follow the **Precision Chiaroscuro** UI system on Jinja2/HTMX templates and
+  `app/web/static/css/midas.css` (editorial high-contrast dark, `.pc-frame`,
+  `.pc-kicker`, `.pc-btn-primary`, `.pc-memory` native disclosures, zero blur,
+  zero mobile horizontal overflow).
 
 ## Preferred Tools
 
-- Use `uv` for Python package management and `.venv` management.
+- Use `.venv/bin/pip` (or `uv` optionally) for Python package and `.venv`
+  management.
 - Use `orjson` for JSON serialization/deserialization.
 - Use `polars` instead of `pandas` for tabular transformations whenever a
   library boundary does not mandate `pandas` (wrap `yfinance` outputs at the
   edge).
+- Use `httpx` for external HTTP integrations with explicit timeouts.
 - Use `logging` (`logger.error`, `logger.warning`, `logger.info`) instead of
   `print`.
 - For SQLite / SQLModel schemas:
@@ -167,15 +173,16 @@ def calculate_total(items: list[dict[str, float]], tax_rate: float = 0.0) -> flo
 ## Quality Tooling
 
 - **MUST** use `ruff check` and `ruff format` (replaces Black, isort, flake8).
-- **MUST** use `mypy` for static type checking.
-- Use `uv` for package and virtual environment management.
+- **MUST** use `mypy --strict app` for static type checking.
+- Use `.venv/bin/pip` (or `uv` optionally) for package and virtual environment
+  management.
 - Use `pytest` for unit and integration testing.
 
 ## Before Committing
 
-- [ ] All tests pass (`pytest`)
-- [ ] Type checking passes (`mypy app`)
-- [ ] Linter and formatter pass (`ruff check .` and `ruff format --check .`)
+- [ ] All tests pass (`.venv/bin/pytest -q`)
+- [ ] Strict type checking passes (`.venv/bin/mypy --strict app`)
+- [ ] Linter and formatter pass (`.venv/bin/ruff check .` and `.venv/bin/ruff format --check .`)
 - [ ] All new public symbols have Google-style docstrings and type hints
 - [ ] No commented-out code, debug statements, or hardcoded credentials
 - [ ] Contract/ADR docs in `docs/` updated if public API or schema changed

@@ -2,8 +2,9 @@
 docker-compose.override.yml
 docker-compose.yml
 
-# Materiais e referências internas de design (não versionados)
+# Materiais e referências internas de design e agentes (não versionados)
 .design/
+.maestri/
 
 # Arquivos PDF
 *.pdf
