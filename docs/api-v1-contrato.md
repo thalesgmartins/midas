@@ -1,7 +1,7 @@
 # Contrato da API v1 (`/api/v1/*`) e Tools MCP
 
 Este documento especifica o contrato oficial **somente leitura** do Midas v1,
-consumido pelo servidor MCP (`app/mcp_server.py`) e pelo `midas-copilot`.
+consumido pelo servidor MCP (`app/mcp_server.py` / `midas-mcp`) e pelo `midas-copilot`.
 
 ## 1. Autenticação e Erros
 
@@ -19,7 +19,9 @@ consumido pelo servidor MCP (`app/mcp_server.py`) e pelo `midas-copilot`.
   ```
   - `401`: token ausente, inválido ou API bloqueada sem token configurado.
   - `404`: recurso não encontrado (quando aplicável).
-  - `422`: parâmetro inválido (ex.: `amount <= 0`, `days <= 0`, `rf` não finito).
+  - `422`: parâmetro inválido (ex.: `amount <= 0`, `days <= 0`, `rf` fora de `[0, 1]` ou sem `item_id` Pluggy).
+  - `502`: erro retornado pela API externa da Pluggy (`/api/v1/pluggy/item` e `/api/v1/pluggy/investments`).
+  - `503`: integração Pluggy não configurada no servidor (`PLUGGY_CLIENT_ID` / `PLUGGY_CLIENT_SECRET` ausentes).
 
 ## 2. Envelope Padrão
 
@@ -30,8 +32,8 @@ Toda resposta bem-sucedida inclui um objeto `metadata` para rastreabilidade
 {
   "metadata": {
     "source": "midas-api-v1",
-    "version": "0.8.0",
-    "generated_at_utc": "2026-12-01T21:00:00+00:00"
+    "version": "0.12.0",
+    "generated_at_utc": "2026-12-06T16:00:00+00:00"
   }
 }
 ```
@@ -41,21 +43,26 @@ Toda resposta bem-sucedida inclui um objeto `metadata` para rastreabilidade
 | Endpoint | Método | Parâmetros | Tool MCP correspondente | Resumo do Retorno |
 | :--- | :---: | :--- | :--- | :--- |
 | `/api/v1/health` | `GET` | — | `midas_health` | Status da API, versão, total de ativos e datas da última cotação/fundamentos. |
-| `/api/v1/portfolio/snapshot` | `GET` | — | `midas_portfolio_snapshot` | Resumo consolidado, classes (meta/banda/estado), posições com valuation e segmentos. |
-| `/api/v1/contributions/simulate` | `POST` | JSON `{"amount": float}` (`> 0`) | `midas_simulate_contribution` | Plano determinístico de aporte: compras sugeridas, justificativas, excluídos e valuation. |
+| `/api/v1/portfolio/snapshot` | `GET` | — | `midas_portfolio_snapshot` | Resumo consolidado, classes (meta/banda/estado), posições com valuation (`pegy`, `lpa`, `vpa`, `div_avg_5y`, `payout`, `fii_target_yield_pct`) e segmentos. |
+| `/api/v1/contributions/simulate` | `POST` | JSON `{"amount": float}` (`> 0`) | `midas_simulate_contribution` | Plano determinístico de aporte: compras sugeridas, justificativas, excluídos (incluindo alertas anti-value-trap) e valuation. |
 | `/api/v1/assets/{ticker}` | `GET` | Path `ticker` | `midas_asset_dossier` | Dossiê completo: posição, fundamentos, valuation multi-método, watchlist/screener e últimos 15 eventos CVM/FNet. |
-| `/api/v1/portfolio/risk` | `GET` | Query `rf` (default `0.105`) | `midas_portfolio_risk` | Relatório estatístico (`analytics.build_risk_report`) + auditorias estilo Ward (`Sharpe`, `Sortino`, `TWR proxy RV`, `MaxDrawdown`). |
+| `/api/v1/portfolio/risk` | `GET` | Query `rf` opcional (`None` usa `^CDI` real do BCB SGS 12; explícito respeita escalar `[0, 1]`) | `midas_portfolio_risk` | Relatório estatístico (`analytics.build_risk_report`), auditorias estilo Ward (`Sharpe`, `Sortino`, `TWR`, `MaxDrawdown`) e campos aditivos `risk_free_source` e `benchmarks` (`CDI`, `IPCA`, `IBOV`, `IFIX`). |
 | `/api/v1/events` | `GET` | Query `days=30`, `unread_only=false`, `ticker=None` | `midas_market_events` | Eventos oficiais CVM (IPE) e B3 Fundos.NET filtrados e ordenados do mais recente ao mais antigo. |
-| `/api/v1/screener` | `GET` | Query `classe=todos`, `escopo=todos`, `segmento=""` | `midas_screener` | Candidatos avaliados do Screener B3, score, flags anti-value-trap, Watchlist e cobertura BESST. |
+| `/api/v1/screener` | `GET` | Query `classe=todos`, `escopo=todos`, `segmento=""` | `midas_screener` | Candidatos avaliados do Screener B3, score, flags anti-value-trap (ações e FIIs), Watchlist e cobertura BESST. |
 | `/api/v1/pluggy/status` | `GET` | — | `midas_pluggy_status` | Estado da integração Open Finance (Pluggy), `active_item_id` e último webhook recebido. |
 | `/api/v1/pluggy/item` | `GET` | Query `item_id=None` | `midas_pluggy_item` | Diagnóstico completo do item na Pluggy (`status`, `executionStatus`, `connector`, `statusDetail`). |
-| `/api/v1/pluggy/investments` | `GET` | Query `item_id=None`, `include_transactions=false`, `active_only=true` | `midas_pluggy_investments` | Investimentos (e opcionalmente transações) consultados ao vivo via Pluggy / Meu Pluggy. |
-| `/api/v1/portfolio/performance` | `GET` | — | `midas_portfolio_performance` | Performance estilo Ward: XIRR real do ledger, TWR por sistema de cotas, curva de cotas e proventos 12m. |
-| `/api/v1/ledger/transactions` | `GET` | Query `ticker=None`, `limit=100` | `midas_ledger_transactions` | Movimentações imutáveis do ledger (compras, vendas, aportes/resgates RF e taxas B3). |
+| `/api/v1/pluggy/investments` | `GET` | Query `item_id=None`, `include_transactions=false`, `active_only=true` | `midas_pluggy_investments` | Investimentos (e opcionalmente transações paginadas) consultados ao vivo via Pluggy / Meu Pluggy. |
+| `/api/v1/portfolio/performance` | `GET` | — | `midas_portfolio_performance` | Performance estilo Ward: XIRR real do ledger, `total_profit_brl` (`null` quando `has_ledger=false`), TWR por sistema de cotas, curva de cotas, proventos 12m e campos aditivos `risk_free_source` e `benchmarks`. |
+| `/api/v1/ledger/transactions` | `GET` | Query `ticker=None`, `limit=100` | `midas_ledger_transactions` | Movimentações imutáveis do ledger (compras, vendas, aportes/resgates RF, aportes aplicados pelo motor e taxas B3). |
 | `/api/v1/ledger/income` | `GET` | Query `months=12`, `ticker=None` | `midas_ledger_income` | Proventos líquidos recebidos (mensal, por ticker, por tipo e eventos individuais). |
 
+### Campos Aditivos em `/api/v1/portfolio/risk` e `/api/v1/portfolio/performance`
+
+- `risk_free_source`: `"bcb_sgs_12_cdi"` (quando `^CDI` está disponível e `?rf` não foi forçado), `"manual_scalar"` (quando `?rf` foi passado na query) ou `"default_fallback_10.5pct"`.
+- `benchmarks`: objeto com `CDI`, `IPCA`, `IBOV` e `IFIX`, cada um expondo `ticker`, `return_12m_pct`, `return_since_start_pct`, `last_date` e `points_count`.
+
 ### Rotas Auxiliares Pluggy (fora de `/api/v1`)
-- `POST /api/webhooks/pluggy` — receptor público de eventos da Pluggy (valida `X-Pluggy-Signature` HMAC-SHA256 ou `Authorization: Bearer <PLUGGY_WEBHOOK_SECRET>`, responde `200 {"received": true}` em `< 5s`).
+- `POST /api/webhooks/pluggy` — receptor público de eventos da Pluggy (valida `X-Pluggy-Signature` HMAC-SHA256 ou `Authorization: Bearer <PLUGGY_WEBHOOK_SECRET>` quando definido, aceita modo onboarding se sem secret mas credenciais ativas, valida `clientId`, dispara `pluggy_sync` em `item/created`/`item/updated` e responde `200 {"received": true, "sync_triggered": bool}` em `< 5s`).
 - `POST /api/pluggy/connect-token` — protegido pela sessão web; gera `accessToken` para o Pluggy Connect Widget em `/importar`.
 - `POST /api/pluggy/item` — protegido pela sessão web; registra o `itemId` retornado pelo widget em memória.
 
@@ -64,7 +71,7 @@ Toda resposta bem-sucedida inclui um objeto `metadata` para rastreabilidade
 Instale o extra `mcp` na máquina cliente (onde roda seu agente de IA):
 
 ```bash
-uv pip install -e ".[mcp]"
+.venv/bin/pip install -e ".[mcp]"
 ```
 
 Configure as variáveis de ambiente apontando para o host Linux do Midas:
@@ -72,19 +79,20 @@ Configure as variáveis de ambiente apontando para o host Linux do Midas:
 ```bash
 export MIDAS_API_URL="https://midas.seu-host.local"
 export MIDAS_API_TOKEN="seu-token-secreto"
+export MIDAS_API_TIMEOUT="20.0" # opcional (segundos, padrão 20.0)
 ```
 
-Execute via CLI ou registre na configuração MCP do cliente:
+Execute via console script `midas-mcp` (ou `python -m app.mcp_server`) ou registre na configuração MCP do cliente:
 
 ```json
 {
   "mcpServers": {
     "midas": {
-      "command": "/caminho/para/midas/.venv/bin/python",
-      "args": ["-m", "app.mcp_server"],
+      "command": "/caminho/para/midas/.venv/bin/midas-mcp",
       "env": {
         "MIDAS_API_URL": "https://midas.seu-host.local",
-        "MIDAS_API_TOKEN": "seu-token-secreto"
+        "MIDAS_API_TOKEN": "seu-token-secreto",
+        "MIDAS_API_TIMEOUT": "20.0"
       }
     }
   }

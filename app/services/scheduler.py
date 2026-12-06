@@ -10,6 +10,7 @@ from sqlmodel import Session
 from app.core import config
 from app.services import (
     analytics,
+    benchmarks,
     events,
     fundamentals,
     jobs,
@@ -105,15 +106,35 @@ def run_quotes_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
         Resultado da operação.
     """
     updated, failed = quotes.update_quotes(session)
-    on_progress(updated, updated + len(failed))
-    if updated == 0 and failed:
+    rf_updated = benchmarks.update_fixed_income_balances(session)
+    on_progress(updated + rf_updated, updated + rf_updated + len(failed))
+    if updated == 0 and rf_updated == 0 and failed:
         tickers_preview = ", ".join(failed[:5])
         raise RuntimeError(
             f"Falha ao obter cotações na B3 para {len(failed)} ativo(s): "
             f"{tickers_preview}."
         )
     msg = f"{updated} cotações atualizadas."
+    if rf_updated:
+        msg = f"{updated} cotações e {rf_updated} RF atualizadas."
     return f"{msg} Falharam: {len(failed)} ({', '.join(failed[:3])})" if failed else msg
+
+
+def run_rf_recalc_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
+    """Recalcula saldos de Renda Fixa pós-fixada via CDI (BCB SGS 12).
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        on_progress: Callback de progresso (concluído, total).
+
+    Returns:
+        Resumo da atualização de renda fixa.
+    """
+    updated = benchmarks.update_fixed_income_balances(session)
+    on_progress(1, 1)
+    if updated == 0:
+        return "Nenhum ativo RF elegível atualizado (verifique indexador CDI/data)."
+    return f"{updated} ativo(s) de Renda Fixa recalculados via CDI."
 
 
 def run_fundamentals_job(session: Session, on_progress: jobs.ProgressCallback) -> str:

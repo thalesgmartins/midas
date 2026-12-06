@@ -489,3 +489,423 @@ def test_evolucao_page_renders_empty_state_without_ledger() -> None:
         resp = client.get("/evolucao")
         assert resp.status_code == 200
         assert "Ledger ainda sem movimentações" in resp.text
+
+
+def test_performance_without_ledger_returns_none_profit_and_preserves_v1_contract() -> (
+    None
+):
+    """Com ativos na carteira mas sem ledger, total_profit_brl deve ser None."""
+    with Session(engine) as session:
+        cls = AssetClass(name="Renda Fixa", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        session.add(
+            Asset(
+                ticker="CDB - Inter - 100% CDI",
+                asset_class_id=cls.id,
+                divisible=True,
+                balance=795.36,
+            )
+        )
+        session.commit()
+
+        rep = performance.build_performance_report(session)
+        assert rep["has_ledger"] is False
+        summary_data = rep["summary"]
+        assert isinstance(summary_data, dict)
+        assert summary_data["current_value_brl"] == pytest.approx(795.36)
+        assert summary_data["total_profit_brl"] is None
+        assert summary_data["simple_return_on_net_invested_pct"] is None
+
+    with TestClient(app) as client:
+        r_perf = client.get("/api/v1/portfolio/performance")
+        assert r_perf.status_code == 200
+        body = r_perf.json()
+        assert body["has_ledger"] is False
+        assert body["summary"]["total_profit_brl"] is None
+
+        r_web = client.get("/evolucao")
+        assert r_web.status_code == 200
+        assert "Ledger ainda sem movimentações" in r_web.text
+
+
+def test_performance_deducts_fees_on_sell_and_withdraw() -> None:
+    """SELL e WITHDRAW descontam fees consistentemente com ledger.py."""
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cls.id,
+                quantity=5,
+                avg_price=100.0,
+                current_price=100.0,
+            )
+        )
+        session.add(
+            Transaction(
+                external_id="tx-buy-fee",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 1, 10),
+                quantity=10,
+                unit_price=100.0,
+                total_amount=1000.0,
+                fees=5.0,
+                source="pluggy",
+                created_at=now,
+            )
+        )
+        session.add(
+            Transaction(
+                external_id="tx-sell-fee",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.SELL,
+                trade_date=date(2026, 2, 10),
+                quantity=5,
+                unit_price=120.0,
+                total_amount=600.0,
+                fees=4.0,
+                source="pluggy",
+                created_at=now,
+            )
+        )
+        session.commit()
+
+        rep = performance.build_performance_report(session)
+
+    summary_data = rep["summary"]
+    assert isinstance(summary_data, dict)
+    # Investido: 1000 + 5 = 1005; Resgatado líquido: 600 - 4 = 596; Patrimônio: 500
+    # Lucro: 500 + 596 - 1005 = 91.0
+    assert summary_data["total_invested_brl"] == pytest.approx(1005.0)
+    assert summary_data["total_withdrawn_brl"] == pytest.approx(596.0)
+    assert summary_data["total_fees_brl"] == pytest.approx(9.0)
+    assert summary_data["total_profit_brl"] == pytest.approx(91.0)
+    monthly = rep["monthly_flows"]
+    assert isinstance(monthly, list)
+    feb = next(m for m in monthly if isinstance(m, dict) and m["month"] == "2026-02")
+    assert feb["withdrawn_brl"] == pytest.approx(596.0)
+
+
+def test_classify_pluggy_income_accepts_zero_quantity() -> None:
+    """Proventos enviados com quantity=0.0 não são descartados."""
+    fii_meta = ledger.PluggyInvestmentMeta(
+        ticker="MXRF11",
+        class_name="FIIs",
+        divisible=False,
+        pluggy_type="EQUITY",
+        pluggy_subtype="REAL_ESTATE_FUND",
+    )
+    inc = ledger.classify_pluggy_transaction(
+        fii_meta,
+        {
+            "id": "tx-inc-zero-qty",
+            "type": "SELL",
+            "description": "Rendimento mensal",
+            "quantity": 0.0,
+            "amount": 12.50,
+            "netAmount": 12.50,
+            "tradeDate": "2026-11-15T00:00:00.000Z",
+        },
+    )
+    assert isinstance(inc, ledger.PluggyNormalizedIncome)
+    assert inc.income_type == IncomeType.RENDIMENTO_FII
+    assert inc.net_amount == pytest.approx(12.50)
+
+
+def test_sync_from_pluggy_zeroes_redeemed_fixed_income() -> None:
+    """Renda Fixa totalmente resgatada (status!=ACTIVE) tem balance zerado."""
+    with Session(engine) as session:
+        cls_rf = AssetClass(name="Renda Fixa", target_pct=100.0, sort_order=1)
+        session.add(cls_rf)
+        session.commit()
+        session.refresh(cls_rf)
+        assert cls_rf.id is not None
+        session.add(
+            Asset(
+                ticker="CDB - Inter - Pós-Fixado - 100% CDI",
+                asset_class_id=cls_rf.id,
+                divisible=True,
+                balance=500.0,
+            )
+        )
+        session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth":
+            return httpx.Response(200, content=orjson.dumps({"apiKey": "k-rf"}))
+        if request.url.path == "/investments":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "totalPages": 1,
+                        "results": [
+                            {
+                                "id": "inv-cdb-closed",
+                                "type": "FIXED_INCOME",
+                                "subtype": "CDB",
+                                "name": "CDB - BANCO INTER S.A",
+                                "issuer": "BANCO INTER S.A",
+                                "rate": 100,
+                                "rateType": "CDI",
+                                "balance": 0.0,
+                                "status": "TOTAL_WITHDRAWAL",
+                            }
+                        ],
+                    }
+                ),
+            )
+        if request.url.path == "/investments/inv-cdb-closed/transactions":
+            return httpx.Response(200, content=orjson.dumps({"results": []}))
+        return httpx.Response(404)
+
+    with (
+        patch("app.core.config.PLUGGY_CLIENT_ID", "cli-1"),
+        patch("app.core.config.PLUGGY_CLIENT_SECRET", "sec-1"),
+        patch("app.core.config.PLUGGY_ITEM_ID", "item-1"),
+        Session(engine) as session,
+    ):
+        pluggy_sync.sync_from_pluggy(session, transport=httpx.MockTransport(handler))
+        cdb = session.exec(
+            select(Asset).where(Asset.ticker == "CDB - Inter - Pós-Fixado - 100% CDI")
+        ).first()
+        assert cdb is not None
+        assert cdb.balance == 0.0
+
+
+def test_record_daily_snapshot_accumulates_net_flow_across_skipped_days() -> None:
+    """Fluxos em dias intermediários sem sync entram no net_flow do próximo snapshot."""
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cls.id,
+                quantity=20.0,
+                avg_price=100.0,
+                current_price=100.0,
+            )
+        )
+        # Snapshot anterior em 01/12 com patrimônio 1000 e cota 100
+        session.add(
+            PortfolioSnapshot(
+                ref_date=date(2026, 12, 1),
+                total_value=1000.0,
+                net_flow=0.0,
+                quota_value=100.0,
+                created_at=now,
+            )
+        )
+        # Aporte feito em 02/12 (dia sem sync): +1000 (sem variação de mercado)
+        session.add(
+            Transaction(
+                external_id="tx-gap-day",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 12, 2),
+                quantity=10.0,
+                unit_price=100.0,
+                total_amount=1000.0,
+                fees=0.0,
+                source="pluggy",
+                created_at=now,
+            )
+        )
+        # Provento recebido em 03/12 (dia sem sync)
+        session.add(
+            IncomeEvent(
+                external_id="inc-gap-day",
+                ticker="BBAS3",
+                income_type=IncomeType.DIVIDENDO,
+                pay_date=date(2026, 12, 3),
+                net_amount=15.0,
+                source="pluggy",
+                created_at=now,
+            )
+        )
+        session.commit()
+
+        # Sync em 04/12: patrimônio=2000, fluxo acumulado=1000 -> cota=100
+        snap = pluggy_sync.record_daily_snapshot(session, ref_date=date(2026, 12, 4))
+        assert snap.net_flow == pytest.approx(1000.0)
+        assert snap.income_received == pytest.approx(15.0)
+        assert snap.quota_value == pytest.approx(100.0)
+
+
+def test_rebuild_portfolio_snapshots_empty_ledger_returns_zero() -> None:
+    """Sem transações ou proventos no ledger, rebuild retorna 0."""
+    with Session(engine) as session:
+        assert ledger.rebuild_portfolio_snapshots(session) == 0
+        assert session.exec(select(PortfolioSnapshot)).all() == []
+
+
+def test_rebuild_portfolio_snapshots_rv_rf_cdi_income_and_idempotency() -> None:
+    """Reconstrói curva TWR com RV, RF + ^CDI, proventos e faz upsert idempotente."""
+    from datetime import UTC, datetime
+
+    from app.database.models import PricePoint
+    from app.services import benchmarks
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls_rv = AssetClass(name="Ações", target_pct=50.0, sort_order=1)
+        cls_rf = AssetClass(name="Renda Fixa", target_pct=50.0, sort_order=2)
+        session.add(cls_rv)
+        session.add(cls_rf)
+        session.commit()
+        session.refresh(cls_rv)
+        session.refresh(cls_rf)
+        assert cls_rv.id is not None and cls_rf.id is not None
+
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cls_rv.id,
+                quantity=20.0,
+                avg_price=20.0,
+                current_price=22.0,
+            )
+        )
+        session.add(
+            Asset(
+                ticker="CDB Inter 100% CDI",
+                asset_class_id=cls_rf.id,
+                divisible=True,
+                balance=1001.0,
+                rf_indexer="CDI",
+                rf_rate_pct=100.0,
+            )
+        )
+
+        # Histórico de preços BBAS3 e índice acumulado ^CDI (+0.1% ao dia)
+        session.add_all(
+            [
+                PricePoint(ticker="BBAS3", ref_date=date(2026, 1, 10), close=20.0),
+                PricePoint(ticker="BBAS3", ref_date=date(2026, 1, 11), close=22.0),
+                PricePoint(ticker="BBAS3", ref_date=date(2026, 1, 12), close=22.0),
+                PricePoint(ticker="BBAS3", ref_date=date(2026, 1, 13), close=22.0),
+                PricePoint(
+                    ticker=benchmarks.CDI_TICKER,
+                    ref_date=date(2026, 1, 10),
+                    close=100.0,
+                ),
+                PricePoint(
+                    ticker=benchmarks.CDI_TICKER,
+                    ref_date=date(2026, 1, 11),
+                    close=100.1,
+                ),
+                PricePoint(
+                    ticker=benchmarks.CDI_TICKER,
+                    ref_date=date(2026, 1, 12),
+                    close=100.2001,
+                ),
+                PricePoint(
+                    ticker=benchmarks.CDI_TICKER,
+                    ref_date=date(2026, 1, 13),
+                    close=100.3003,
+                ),
+            ]
+        )
+
+        # Dia 10/01: compra 10 BBAS3 a R$ 20 (=200)
+        session.add(
+            Transaction(
+                external_id="b3:tx:d10",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 1, 10),
+                quantity=10.0,
+                unit_price=20.0,
+                total_amount=200.0,
+                fees=0.0,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        # Dia 12/01: aporte em RF (R$ 1000) + compra 10 BBAS3 a R$ 22 (=220)
+        session.add(
+            Transaction(
+                external_id="b3:tx:d12rf",
+                ticker="CDB Inter 100% CDI",
+                asset_class="Renda Fixa",
+                tx_type=TransactionType.DEPOSIT,
+                trade_date=date(2026, 1, 12),
+                quantity=0.0,
+                unit_price=0.0,
+                total_amount=1000.0,
+                fees=0.0,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        session.add(
+            Transaction(
+                external_id="b3:tx:d12rv",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 1, 12),
+                quantity=10.0,
+                unit_price=22.0,
+                total_amount=220.0,
+                fees=0.0,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        # Dia 13/01: dividendo de R$ 14,40 (1% sobre 1440)
+        session.add(
+            IncomeEvent(
+                external_id="b3:inc:d13",
+                ticker="BBAS3",
+                income_type=IncomeType.DIVIDENDO,
+                pay_date=date(2026, 1, 13),
+                net_amount=14.40,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        session.commit()
+
+        count1 = ledger.rebuild_portfolio_snapshots(session, as_of=date(2026, 1, 13))
+        count2 = ledger.rebuild_portfolio_snapshots(session, as_of=date(2026, 1, 13))
+        assert count1 == 4
+        assert count2 == 4
+
+        snaps = {s.ref_date: s for s in session.exec(select(PortfolioSnapshot)).all()}
+        assert len(snaps) == 4
+        # Dia 10: V=200, Q=100
+        assert snaps[date(2026, 1, 10)].total_value == pytest.approx(200.0)
+        assert snaps[date(2026, 1, 10)].quota_value == pytest.approx(100.0)
+        # Dia 11: BBAS3 sobe +10% -> V=220, Q=110
+        assert snaps[date(2026, 1, 11)].total_value == pytest.approx(220.0)
+        assert snaps[date(2026, 1, 11)].quota_value == pytest.approx(110.0)
+        # Dia 12: aportes puros (+1220) sem ganho -> V=1440, Q permanece 110
+        assert snaps[date(2026, 1, 12)].total_value == pytest.approx(1440.0)
+        assert snaps[date(2026, 1, 12)].quota_value == pytest.approx(110.0)
+        # Dia 13: RF capitaliza +0.1% (1000 -> 1001) + dividendo 14.40 -> cota sobe
+        assert snaps[date(2026, 1, 13)].total_value == pytest.approx(1441.0, abs=0.05)
+        assert snaps[date(2026, 1, 13)].income_received == pytest.approx(14.40)
+        assert snaps[date(2026, 1, 13)].quota_value > 111.0

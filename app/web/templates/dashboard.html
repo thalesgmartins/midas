@@ -39,7 +39,7 @@
         <div class="pc-kicker">Patrimônio &amp; Equilíbrio</div>
         <div class="num text-2xl font-medium text-offwhite mt-1.5">{{ s.total|brl }}</div>
         <div class="text-xs text-muted mt-1">
-          Aderência <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }}">{{ s.adherence_pct|pct(0) }}</span>
+          Aderência <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }}">{{ s.adherence_pct|pct(1) }}</span>
           {% if s.review_count %} · {{ s.review_count }} em revisão{% endif %}
         </div>
       </div>
@@ -62,20 +62,20 @@
         <label class="block">
           <span class="pc-kicker block mb-1.5">Valor do aporte (R$)</span>
           <input id="aporte-valor" name="valor" value="{{ default_amount }}"
-                 class="num w-44 bg-deep border border-white/[0.12] px-3.5 py-2.5 text-offwhite text-base font-medium">
+                 class="num w-44 h-12 py-0 bg-deep border border-white/[0.12] px-3.5 text-offwhite text-base font-medium">
         </label>
-        <button class="pc-btn-primary inline-flex items-center gap-2 px-5 py-3">
+        <button class="pc-btn-primary inline-flex items-center gap-2 px-5 h-12 py-0">
           <i class="mdi mdi-calculator-variant-outline text-sm leading-none"></i>
           <span>Simular aporte</span>
         </button>
       </form>
       <div class="mt-3.5 flex flex-wrap items-center gap-1.5 text-xs">
         <span class="text-muted mr-1">Atalhos:</span>
-        {% for preset in (200, 400, 800, 1500) %}
-        <button type="button"
-                onclick="document.getElementById('aporte-valor').value='{{ preset }}'; htmx.trigger('#sim-form', 'submit')"
-                class="num px-2.5 py-1 bg-deep hover:bg-hero border border-white/[0.08] hover:border-white/[0.14] text-muted hover:text-offwhite transition-colors">
-          R$ {{ preset }}
+        {% for preset, preset_label in ((200, 'R$ 200'), (400, 'R$ 400'), (800, 'R$ 800'), (1500, 'R$ 1.500')) %}
+        <button type="button" data-preset="{{ preset }}"
+                onclick="document.getElementById('aporte-valor').value='{{ preset }}'; document.querySelectorAll('[data-preset]').forEach(b=>{const on=b.dataset.preset==='{{ preset }}'; b.classList.toggle('bg-hero', on); b.classList.toggle('text-offwhite', on); b.classList.toggle('border-white/[0.14]', on); b.classList.toggle('bg-deep', !on); b.classList.toggle('text-muted', !on);}); htmx.trigger('#sim-form', 'submit')"
+                class="num px-2.5 py-1 border transition-colors {{ 'bg-hero border-white/[0.14] text-offwhite font-medium' if preset == default_amount else 'bg-deep hover:bg-hero border-white/[0.08] hover:border-white/[0.14] text-muted hover:text-offwhite' }}">
+          {{ preset_label }}
         </button>
         {% endfor %}
       </div>
@@ -110,10 +110,15 @@
             </div>
             <div class="relative h-1.5 bg-deep overflow-hidden">
               <div class="h-full"
-                   style="width: {{ [g.pct, 100]|min }}%; background-color: {{ '#22c55e' if g.state == 'ok' else ('#71717a' if g.state == 'acima' else '#f4f4f5') }};"></div>
+                   style="width: {{ [g.pct, 100]|min }}%; background-color: {{ '#22c55e' if g.state == 'ok' else ('#e5c07b' if g.state == 'acima' else '#f5f5f7') }};"></div>
             </div>
           </div>
           {% endfor %}
+        </div>
+        <div class="mt-4 pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-3 text-[11px] text-muted">
+          <span class="inline-flex items-center gap-1.5"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#22c55e;"></span>Dentro</span>
+          <span class="inline-flex items-center gap-1.5"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#f5f5f7;"></span>Abaixo</span>
+          <span class="inline-flex items-center gap-1.5"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#e5c07b;"></span>Acima</span>
         </div>
       </div>
 

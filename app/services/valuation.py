@@ -8,8 +8,14 @@ from dataclasses import dataclass
 from typing import Literal
 
 BAZIN_MIN_YIELD = 0.06  # 6% a.a. (Bazin / Barsi)
-FII_TARGET_YIELD = 0.11  # 11% a.a. (referência conservadora para FIIs)
-LYNCH_MAX_GROWTH_PCT = 25.0  # teto de crescimento para evitar distorções de ROE
+FII_TARGET_YIELD = 0.10  # 10% a.a. (tijolo / padrão conservador)
+FII_PAPEL_TARGET_YIELD = 0.125  # 12,5% a.a. (papel / CRI / Fiagro / recebíveis)
+LYNCH_MAX_GROWTH_PCT = 20.0  # teto de g_eff no modelo Lynch/PEGY
+LYNCH_MAX_DY_PCT = 12.0  # teto de DY somado ao crescimento em PEGY
+
+_FII_PAPEL_TERMS = ("papel", "cri", "fiagro", "receb", "multi")
+_ASSET_LIGHT_TERMS = ("segur", "corretor")
+_FINANCIAL_SEGMENTS = ("bancos", "seguros", "holding", "financeiro")
 
 AssetKind = Literal["stock", "fii", "other"]
 _OTHER_TOKENS = frozenset({"etf", "etfs", "cripto", "crypto"})
@@ -102,6 +108,10 @@ class ValuationInput:
     payout: float | None = None
     div_12m: float | None = None
     div_avg_5y: float | None = None
+    segment: str = ""
+    drawdown_52w: float | None = None
+    debt_to_equity: float | None = None
+    profit_margin: float | None = None
 
 
 @dataclass
@@ -116,16 +126,23 @@ class ValuationResult:
     lynch: float | None = None
     fii_pvp_fair: float | None = None
     fii_yield_ceiling: float | None = None
+    fii_target_yield_pct: float | None = None
     growth_pct: float | None = None
     peg: float | None = None
+    pegy: float | None = None
     pvp: float | None = None
     pl: float | None = None
     roe_pct: float | None = None
+    lpa: float | None = None
+    vpa: float | None = None
+    div_avg_5y: float | None = None
+    payout: float | None = None
     consensus_ceiling: float | None = None
     effective_ceiling: float | None = None
     using_manual_ceiling: bool = False
     margin_of_safety_pct: float | None = None
-    status: str = "sem_dados"  # barato | justo | caro | sem_dados
+    status: str = "sem_dados"  # barato | justo | caro | alerta | sem_dados
+    risk_flags: tuple[str, ...] = ()
     dy_pct: float | None = None
     yoc_pct: float | None = None
     div_12m: float | None = None
@@ -159,47 +176,184 @@ def _bazin_price(
     return round(div / min_yield, 2)
 
 
+def is_financial_segment(segment: str) -> bool:
+    """Indica se o segmento pertence ao setor financeiro (bancos/seguros/holding).
+
+    Args:
+        segment: Texto do segmento do ativo.
+
+    Returns:
+        ``True`` para ativos financeiros onde Dívida/PL não se aplica.
+    """
+    low = _normalize_class_text(segment)
+    return any(term in low for term in _FINANCIAL_SEGMENTS)
+
+
+def fii_target_yield_for_segment(segment: str) -> float:
+    """Define o yield alvo anual do FII conforme subclasse (Tijolo vs Papel).
+
+    Args:
+        segment: Descrição do segmento do FII.
+
+    Returns:
+        ``0.125`` (12,5%) para Papel/CRI/Fiagro/Recebíveis/Multi sem ``tijolo``;
+        caso contrário ``0.10`` (10,0%).
+    """
+    seg_low = _normalize_class_text(segment)
+    if "tijolo" not in seg_low and any(term in seg_low for term in _FII_PAPEL_TERMS):
+        return FII_PAPEL_TARGET_YIELD
+    return FII_TARGET_YIELD
+
+
+def _is_asset_light(
+    segment: str,
+    roe: float | None,
+    pvp: float | None,
+) -> bool:
+    seg_low = _normalize_class_text(segment)
+    if any(term in seg_low for term in _ASSET_LIGHT_TERMS):
+        return True
+    return roe is not None and pvp is not None and roe >= 0.30 and pvp >= 3.5
+
+
+def detect_value_trap_flags(
+    kind: AssetKind,
+    pvp: float | None = None,
+    pl: float | None = None,
+    dy_pct: float | None = None,
+    payout: float | None = None,
+    div_12m: float | None = None,
+    div_avg_5y: float | None = None,
+    drawdown_52w: float | None = None,
+    debt_to_equity: float | None = None,
+    profit_margin: float | None = None,
+    is_financial: bool = False,
+) -> list[str]:
+    """Detecta sinais objetivos de armadilha de valor (value trap) por classe.
+
+    Args:
+        kind: Categoria normalizada (``"stock"``, ``"fii"`` ou ``"other"``).
+        pvp: Preço / Valor Patrimonial.
+        pl: Preço / Lucro.
+        dy_pct: Dividend Yield 12m em percentual.
+        payout: Payout decimal (ex.: ``1.15`` = 115%).
+        div_12m: Proventos por ação/cota nos últimos 12 meses.
+        div_avg_5y: Média anual de proventos até 5 anos.
+        drawdown_52w: Queda desde a máxima de 52 semanas em % (negativo).
+        debt_to_equity: Dívida / PL em percentual.
+        profit_margin: Margem líquida decimal.
+        is_financial: ``True`` para bancos/seguradoras/holdings (isenta D/PL).
+
+    Returns:
+        Lista de alertas curtos (vazia se o ativo não apresentar sinais).
+    """
+    flags: list[str] = []
+    if (
+        drawdown_52w is not None
+        and math.isfinite(drawdown_52w)
+        and drawdown_52w <= -30.0
+    ):
+        flags.append(f"Queda forte ({drawdown_52w:.0f}%)")
+
+    if kind == "fii":
+        if pvp is not None and math.isfinite(pvp) and pvp < 0.65:
+            flags.append("Desconto extremo (revisar)")
+        if dy_pct is not None and math.isfinite(dy_pct) and dy_pct > 18.0:
+            flags.append("DY extremo (> 18%)")
+        if (
+            div_12m is not None
+            and div_avg_5y is not None
+            and math.isfinite(div_12m)
+            and math.isfinite(div_avg_5y)
+            and div_avg_5y > 0
+            and div_12m < 0.85 * div_avg_5y
+        ):
+            flags.append("Queda de proventos (> 15% vs média 5a)")
+        return flags
+
+    if kind != "stock":
+        return flags
+
+    if (
+        not is_financial
+        and debt_to_equity is not None
+        and math.isfinite(debt_to_equity)
+        and debt_to_equity > 150.0
+    ):
+        flags.append("Alavancagem alta")
+    if (
+        profit_margin is not None
+        and math.isfinite(profit_margin)
+        and profit_margin < 0.05
+    ):
+        flags.append("Margem baixa")
+    if (pl is not None and math.isfinite(pl) and 0 < pl < 3.0) or (
+        dy_pct is not None and math.isfinite(dy_pct) and dy_pct > 18.0
+    ):
+        flags.append("Possível distorção")
+    if payout is not None and math.isfinite(payout) and payout > 1.0:
+        flags.append("Payout acima de 100%")
+    return flags
+
+
 def _lynch_metrics(
-    lpa: float | None, pl: float | None, roe: float | None, payout: float | None
-) -> tuple[float | None, float | None, float | None]:
-    """Calcula Growth sustentável, PEG e preço justo (PEG = 1)."""
+    lpa: float | None,
+    pl: float | None,
+    roe: float | None,
+    payout: float | None,
+    dy_pct: float | None = None,
+) -> tuple[float | None, float | None, float | None, float | None]:
+    """Calcula Growth sustentável, PEG, PEGY e preço justo Lynch (g_eff <= 20%)."""
     if roe is None or payout is None or roe <= 0 or payout < 0:
-        return None, None, None
-    if payout >= 1.0:
-        return 0.0, None, None
-    growth_pct = roe * (1.0 - payout) * 100.0
-    if growth_pct <= 0:
-        return 0.0, None, None
-    peg = round(pl / growth_pct, 2) if pl is not None and pl > 0 else None
-    fair = (
-        round(lpa * min(growth_pct, LYNCH_MAX_GROWTH_PCT), 2)
-        if lpa is not None and lpa > 0
+        return None, None, None, None
+    if payout > 1.0:
+        return 0.0, None, None, None
+    growth_pct = max(0.0, roe * (1.0 - payout) * 100.0)
+    dy_bonus = (
+        min(dy_pct, LYNCH_MAX_DY_PCT) if dy_pct is not None and dy_pct > 0 else 0.0
+    )
+    g_eff = growth_pct + dy_bonus
+    peg = (
+        round(pl / growth_pct, 2)
+        if pl is not None and pl > 0 and growth_pct > 0
         else None
     )
-    return round(growth_pct, 1), peg, fair
+    pegy = round(pl / g_eff, 2) if pl is not None and pl > 0 and g_eff > 0 else None
+    fair = (
+        round(lpa * min(g_eff, LYNCH_MAX_GROWTH_PCT), 2)
+        if lpa is not None and lpa > 0 and g_eff > 0
+        else None
+    )
+    return round(growth_pct, 1), peg, pegy, fair
 
 
-def _status_from_margin(margin: float | None) -> str:
+def _status_from_margin(
+    margin: float | None,
+    risk_flags: tuple[str, ...] = (),
+) -> str:
     if margin is None:
         return "sem_dados"
+    if margin < 0.0:
+        return "caro"
+    if len(risk_flags) >= 2:
+        return "alerta"
     if margin >= 15.0:
         return "barato"
-    if margin >= 0.0:
-        return "justo"
-    return "caro"
+    return "justo"
 
 
 def evaluate_asset(
     data: ValuationInput,
     bazin_yield: float = BAZIN_MIN_YIELD,
-    fii_yield: float = FII_TARGET_YIELD,
+    fii_yield: float | None = None,
 ) -> ValuationResult:
     """Calcula todos os preços teto aplicáveis, consenso, margem e proventos.
 
     Args:
         data: Dados de mercado e fundamentos do ativo.
         bazin_yield: Yield mínimo anual para ações (padrão 6%).
-        fii_yield: Yield alvo anual para FIIs (padrão 11%).
+        fii_yield: Yield alvo anual opcional para FIIs (quando omitido, define
+            automaticamente 12,5% para Papel/CRI/Fiagro e 10% para Tijolo).
 
     Returns:
         Resultado completo de valuation e dividendos.
@@ -216,43 +370,14 @@ def evaluate_asset(
     payout = _clean_float(data.payout)
     div_12m = _clean_float(data.div_12m)
     div_avg_5y = _clean_float(data.div_avg_5y)
+    drawdown_52w = _clean_float(data.drawdown_52w)
+    debt_to_equity = _clean_float(data.debt_to_equity)
+    profit_margin = _clean_float(data.profit_margin)
 
     if pl is None and lpa is not None and lpa > 0 and current_price > 0:
         pl = current_price / lpa
     if pvp is None and vpa is not None and vpa > 0 and current_price > 0:
         pvp = current_price / vpa
-
-    kind = classify_asset_class(data.class_name)
-    graham: float | None = None
-    bazin: float | None = None
-    lynch: float | None = None
-    growth_pct: float | None = None
-    peg: float | None = None
-    fii_pvp_fair: float | None = None
-    fii_yield_ceiling: float | None = None
-    ceilings: list[float] = []
-
-    if kind == "stock":
-        graham = _graham_price(lpa, vpa)
-        bazin = _bazin_price(div_12m, div_avg_5y, bazin_yield)
-        growth_pct, peg, lynch = _lynch_metrics(lpa, pl, roe, payout)
-        ceilings = [c for c in (graham, bazin, lynch) if c is not None and c > 0]
-    elif kind == "fii":
-        if vpa is not None and vpa > 0:
-            fii_pvp_fair = round(vpa, 2)
-        elif pvp is not None and pvp > 0 and current_price > 0:
-            fii_pvp_fair = round(current_price / pvp, 2)
-        fii_yield_ceiling = _bazin_price(div_12m, div_avg_5y, fii_yield)
-        raw_ceilings = (fii_pvp_fair, fii_yield_ceiling)
-        ceilings = [c for c in raw_ceilings if c is not None and c > 0]
-
-    consensus = round(statistics.median(ceilings), 2) if ceilings else None
-    using_manual = manual_ceiling is not None and manual_ceiling > 0
-    effective = manual_ceiling if using_manual else consensus
-
-    margin: float | None = None
-    if effective is not None and current_price > 0:
-        margin = round((effective / current_price - 1.0) * 100.0, 1)
 
     dy_pct = (
         round(div_12m / current_price * 100.0, 2)
@@ -264,6 +389,68 @@ def evaluate_asset(
         if div_12m is not None and div_12m > 0 and avg_price > 0
         else None
     )
+
+    kind = classify_asset_class(data.class_name)
+    graham: float | None = None
+    bazin: float | None = None
+    lynch: float | None = None
+    growth_pct: float | None = None
+    peg: float | None = None
+    pegy: float | None = None
+    fii_pvp_fair: float | None = None
+    fii_yield_ceiling: float | None = None
+    fii_target_yield_pct: float | None = None
+    ceilings: list[float] = []
+
+    if kind == "stock":
+        graham = _graham_price(lpa, vpa)
+        bazin = _bazin_price(div_12m, div_avg_5y, bazin_yield)
+        growth_pct, peg, pegy, lynch = _lynch_metrics(lpa, pl, roe, payout, dy_pct)
+        raw_stock_ceilings: tuple[float | None, ...] = (
+            (bazin, lynch)
+            if _is_asset_light(data.segment, roe, pvp)
+            else (graham, bazin, lynch)
+        )
+        ceilings = [c for c in raw_stock_ceilings if c is not None and c > 0]
+    elif kind == "fii":
+        if vpa is not None and vpa > 0:
+            fii_pvp_fair = round(vpa, 2)
+        elif pvp is not None and pvp > 0 and current_price > 0:
+            fii_pvp_fair = round(current_price / pvp, 2)
+        effective_fii_yield = (
+            fii_yield
+            if fii_yield is not None
+            else fii_target_yield_for_segment(data.segment)
+        )
+        fii_target_yield_pct = round(effective_fii_yield * 100.0, 1)
+        fii_yield_ceiling = _bazin_price(div_12m, div_avg_5y, effective_fii_yield)
+        raw_ceilings = (fii_pvp_fair, fii_yield_ceiling)
+        ceilings = [c for c in raw_ceilings if c is not None and c > 0]
+
+    consensus = round(statistics.median(ceilings), 2) if ceilings else None
+    using_manual = manual_ceiling is not None and manual_ceiling > 0
+    effective = manual_ceiling if using_manual else consensus
+
+    margin: float | None = None
+    if effective is not None and current_price > 0:
+        margin = round((effective / current_price - 1.0) * 100.0, 1)
+
+    flags = tuple(
+        detect_value_trap_flags(
+            kind=kind,
+            pvp=pvp,
+            pl=pl,
+            dy_pct=dy_pct,
+            payout=payout,
+            div_12m=div_12m,
+            div_avg_5y=div_avg_5y,
+            drawdown_52w=drawdown_52w,
+            debt_to_equity=debt_to_equity,
+            profit_margin=profit_margin,
+            is_financial=is_financial_segment(data.segment),
+        )
+    )
+
     safe_div_12m = div_12m if div_12m is not None and div_12m > 0 else 0.0
     est_annual = round(safe_div_12m * quantity, 2)
 
@@ -276,16 +463,23 @@ def evaluate_asset(
         lynch=lynch,
         fii_pvp_fair=fii_pvp_fair,
         fii_yield_ceiling=fii_yield_ceiling,
+        fii_target_yield_pct=fii_target_yield_pct,
         growth_pct=growth_pct,
         peg=peg,
+        pegy=pegy,
         pvp=round(pvp, 2) if pvp is not None else None,
         pl=round(pl, 2) if pl is not None else None,
         roe_pct=round(roe * 100.0, 1) if roe is not None else None,
+        lpa=round(lpa, 4) if lpa is not None else None,
+        vpa=round(vpa, 4) if vpa is not None else None,
+        div_avg_5y=round(div_avg_5y, 4) if div_avg_5y is not None else None,
+        payout=round(payout, 4) if payout is not None else None,
         consensus_ceiling=consensus,
         effective_ceiling=effective,
         using_manual_ceiling=using_manual,
         margin_of_safety_pct=margin,
-        status=_status_from_margin(margin),
+        status=_status_from_margin(margin, flags),
+        risk_flags=flags,
         dy_pct=dy_pct,
         yoc_pct=yoc_pct,
         div_12m=round(div_12m, 4) if div_12m is not None else None,

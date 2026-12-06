@@ -428,15 +428,29 @@ def fetch_investments(
         total = len(results)
 
         def _fetch_one(inv_id: str) -> list[object]:
-            tx_data = _http_json(
-                "GET",
-                f"/investments/{inv_id}/transactions",
-                headers=headers,
-                params={"page": 1, "pageSize": 500},
-                transport=transport,
-            )
-            tx_raw = tx_data.get("results")
-            return list(tx_raw) if isinstance(tx_raw, list) else []
+            all_txs: list[object] = []
+            tx_page = 1
+            while True:
+                tx_data = _http_json(
+                    "GET",
+                    f"/investments/{inv_id}/transactions",
+                    headers=headers,
+                    params={"page": tx_page, "pageSize": 500},
+                    transport=transport,
+                )
+                tx_raw = tx_data.get("results")
+                if isinstance(tx_raw, list):
+                    all_txs.extend(tx_raw)
+                total_pages_raw = tx_data.get("totalPages")
+                total_tx_pages = (
+                    int(total_pages_raw)
+                    if isinstance(total_pages_raw, int) and total_pages_raw > 0
+                    else 1
+                )
+                if tx_page >= total_tx_pages:
+                    break
+                tx_page += 1
+            return all_txs
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = {}

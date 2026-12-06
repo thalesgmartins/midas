@@ -8,6 +8,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlmodel import Session, col, select
@@ -24,6 +25,7 @@ from app.services import ledger, pluggy, portfolio
 from app.services.importer import DEFAULT_SEGMENTS, ensure_classes
 
 logger = logging.getLogger(__name__)
+BRT = ZoneInfo("America/Sao_Paulo")
 
 
 @dataclass(frozen=True)
@@ -141,36 +143,20 @@ def record_daily_snapshot(
 ) -> PortfolioSnapshot:
     """Grava ou atualiza o snapshot diário de patrimônio e cota base 100.
 
+    Acumula ``net_flow`` e ``income_received`` de todos os dias desde o último
+    snapshot anterior (``prev_snap.ref_date < data <= target_date``) para não
+    perder fluxos em dias sem sincronização.
+
     Args:
         session: Sessão ativa do banco de dados.
-        ref_date: Data civil do snapshot (usa ``date.today()`` se omitida).
+        ref_date: Data civil do snapshot (usa a data atual em BRT se omitida).
 
     Returns:
         Instância persistida de ``PortfolioSnapshot``.
     """
-    target_date = ref_date or date.today()
+    target_date = ref_date or datetime.now(BRT).date()
     summary = portfolio.summary(session)
     total_value = round(summary.total, 2)
-
-    day_txs = list(
-        session.exec(
-            select(Transaction).where(Transaction.trade_date == target_date)
-        ).all()
-    )
-    net_flow = 0.0
-    for tx in day_txs:
-        if tx.tx_type in (TransactionType.BUY, TransactionType.DEPOSIT):
-            net_flow += tx.total_amount + tx.fees
-        elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
-            net_flow -= tx.total_amount
-    net_flow = round(net_flow, 2)
-
-    day_incomes = list(
-        session.exec(
-            select(IncomeEvent).where(IncomeEvent.pay_date == target_date)
-        ).all()
-    )
-    income_received = round(sum(ev.net_amount for ev in day_incomes), 2)
 
     prev_snap = session.exec(
         select(PortfolioSnapshot)
@@ -178,6 +164,31 @@ def record_daily_snapshot(
         .order_by(col(PortfolioSnapshot.ref_date).desc())
         .limit(1)
     ).first()
+
+    if prev_snap is not None:
+        tx_stmt = select(Transaction).where(
+            Transaction.trade_date > prev_snap.ref_date,
+            Transaction.trade_date <= target_date,
+        )
+        inc_stmt = select(IncomeEvent).where(
+            IncomeEvent.pay_date > prev_snap.ref_date,
+            IncomeEvent.pay_date <= target_date,
+        )
+    else:
+        tx_stmt = select(Transaction).where(Transaction.trade_date == target_date)
+        inc_stmt = select(IncomeEvent).where(IncomeEvent.pay_date == target_date)
+
+    period_txs = list(session.exec(tx_stmt).all())
+    net_flow = 0.0
+    for tx in period_txs:
+        if tx.tx_type in (TransactionType.BUY, TransactionType.DEPOSIT):
+            net_flow += tx.total_amount + max(0.0, tx.fees)
+        elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
+            net_flow -= max(0.0, tx.total_amount - max(0.0, tx.fees))
+    net_flow = round(net_flow, 2)
+
+    period_incomes = list(session.exec(inc_stmt).all())
+    income_received = round(sum(ev.net_amount for ev in period_incomes), 2)
 
     if prev_snap is None:
         quota_val = 100.0
@@ -316,6 +327,7 @@ def sync_from_pluggy(
     active_rv: dict[str, tuple[ledger.PluggyInvestmentMeta, float, float]] = {}
     active_rf: dict[str, tuple[ledger.PluggyInvestmentMeta, float]] = {}
     seen_closed_rv: set[str] = set()
+    seen_closed_rf: set[str] = set()
     active_count = 0
 
     for inv in investments:
@@ -369,7 +381,9 @@ def sync_from_pluggy(
                     inc_added += 1
 
         if str(inv.get("status") or "").upper() != "ACTIVE":
-            if not meta.divisible:
+            if meta.divisible:
+                seen_closed_rf.add(meta.ticker)
+            else:
                 seen_closed_rv.add(meta.ticker)
             continue
         active_count += 1
@@ -449,6 +463,17 @@ def sync_from_pluggy(
             assets_updated += 1
         asset.balance = round(total_bal, 2)
         session.add(asset)
+
+    for closed_rf_ticker in seen_closed_rf - set(active_rf.keys()):
+        existing_closed_rf = by_ticker.get(closed_rf_ticker)
+        if (
+            existing_closed_rf is not None
+            and existing_closed_rf.divisible
+            and existing_closed_rf.balance > 0
+        ):
+            existing_closed_rf.balance = 0.0
+            session.add(existing_closed_rf)
+            assets_updated += 1
 
     session.commit()
     snap = record_daily_snapshot(session)

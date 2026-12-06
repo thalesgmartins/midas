@@ -165,6 +165,61 @@ def test_pluggy_rest_client_auth_connect_token_and_investments() -> None:
     assert calls.count(("POST", "/auth")) == 1
 
 
+def test_pluggy_fetch_investments_paginates_all_transaction_pages() -> None:
+    """Paginação de /investments/{id}/transactions percorre todas as totalPages."""
+    tx_pages_requested: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth":
+            return httpx.Response(200, content=orjson.dumps({"apiKey": "k-page"}))
+        if request.url.path == "/investments":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "totalPages": 1,
+                        "results": [
+                            {"id": "inv-multi", "type": "EQUITY", "code": "ITSA4"}
+                        ],
+                    }
+                ),
+            )
+        if request.url.path == "/investments/inv-multi/transactions":
+            page = request.url.params.get("page")
+            tx_pages_requested.append(page)
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "page": int(page or "1"),
+                        "totalPages": 3,
+                        "results": [
+                            {"id": f"tx-p{page}", "type": "BUY", "amount": 100.0}
+                        ],
+                    }
+                ),
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    with (
+        patch("app.core.config.PLUGGY_CLIENT_ID", "cli-1"),
+        patch("app.core.config.PLUGGY_CLIENT_SECRET", "sec-1"),
+    ):
+        investments = pluggy.fetch_investments(
+            "item-inter", include_transactions=True, transport=transport
+        )
+
+    assert tx_pages_requested == ["1", "2", "3"]
+    txs = investments[0]["transactions"]
+    assert isinstance(txs, list)
+    assert [tx["id"] for tx in txs if isinstance(tx, dict)] == [
+        "tx-p1",
+        "tx-p2",
+        "tx-p3",
+    ]
+
+
 def test_api_connect_token_and_v1_pluggy_endpoints() -> None:
     """Rotas /api/pluggy/connect-token e /api/v1/pluggy/* respondem corretamente."""
     with (

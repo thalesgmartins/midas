@@ -12,7 +12,7 @@ from app.database.models import (
     Transaction,
     TransactionType,
 )
-from app.services import metrics, portfolio
+from app.services import analytics, benchmarks, metrics, portfolio
 
 
 def build_income_report(
@@ -89,10 +89,11 @@ def build_performance_report(session: Session) -> dict[str, object]:
 
     Convenção contábil de fluxos (sem dupla contagem de proventos reinvestidos):
     - ``BUY`` e ``DEPOSIT``: fluxo negativo ``-(total_amount + fees)``.
-    - ``SELL`` e ``WITHDRAW``: fluxo positivo ``+total_amount``.
+    - ``SELL`` e ``WITHDRAW``: fluxo positivo ``+(total_amount - fees)``.
     - ``IncomeEvent``: fluxo positivo ``+net_amount``.
     - Patrimônio atual hoje: fluxo terminal positivo ``+total_value``.
-    - Lucro total: ``patrimonio + resgates + proventos - aportes``.
+    - Lucro total: ``patrimonio + resgates + proventos - aportes`` (``None``
+      quando ``has_ledger`` é ``False``).
 
     Args:
         session: Sessão ativa do banco de dados.
@@ -136,7 +137,7 @@ def build_performance_report(session: Session) -> dict[str, object]:
                     metrics.CashFlow(ref_date=tx.trade_date, amount=-round(outflow, 4))
                 )
         elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
-            inflow = tx.total_amount
+            inflow = max(0.0, tx.total_amount - max(0.0, tx.fees))
             if inflow > 0:
                 total_withdrawn += inflow
                 cash_flows.append(
@@ -176,21 +177,34 @@ def build_performance_report(session: Session) -> dict[str, object]:
     twr_audit = metrics.calculate_twr(twr_returns).to_dict()
     dd_audit = metrics.calculate_max_drawdown(quota_values).to_dict()
 
+    has_ledger = bool(txs or incomes)
     net_pocket_invested = round(total_invested - total_withdrawn - total_income, 2)
-    total_profit = round(
-        current_value + total_withdrawn + total_income - total_invested, 2
+    total_profit: float | None = (
+        round(current_value + total_withdrawn + total_income - total_invested, 2)
+        if has_ledger
+        else None
     )
     simple_return_pct = (
         round((total_profit / net_pocket_invested) * 100.0, 2)
-        if net_pocket_invested > 0
+        if total_profit is not None and net_pocket_invested > 0
         else None
     )
 
     income_12m = build_income_report(session, months=12)
     monthly_flows = _build_monthly_flow_series(txs, incomes)
+    start_ref = (
+        txs[0].trade_date if txs else (snapshots[0].ref_date if snapshots else None)
+    )
+    bench_report = analytics.compute_benchmarks_report(session, start_date=start_ref)
+    cdi_cached = bool(
+        benchmarks.load_cached_daily_rates(session, benchmarks.CDI_TICKER)
+    )
+    risk_free_source = "bcb_sgs_12_cdi" if cdi_cached else "default_fallback_10.5pct"
 
     return {
-        "has_ledger": bool(txs or incomes),
+        "has_ledger": has_ledger,
+        "risk_free_source": risk_free_source,
+        "benchmarks": bench_report,
         "summary": {
             "current_value_brl": current_value,
             "total_invested_brl": round(total_invested, 2),
@@ -252,7 +266,7 @@ def _build_monthly_flow_series(
         if tx.tx_type in (TransactionType.BUY, TransactionType.DEPOSIT):
             b["invested"] += tx.total_amount + max(0.0, tx.fees)
         elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
-            b["withdrawn"] += tx.total_amount
+            b["withdrawn"] += max(0.0, tx.total_amount - max(0.0, tx.fees))
 
     for inc in incomes:
         b = _bucket(inc.pay_date.strftime("%Y-%m"))

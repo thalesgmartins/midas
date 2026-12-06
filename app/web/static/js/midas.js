@@ -36,11 +36,18 @@
     var rect = trigger.getBoundingClientRect();
     var margin = 6;
     menu.style.minWidth = Math.max(rect.width, 132) + "px";
-    menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 132) - 8)) + "px";
+    menu.style.left =
+      Math.max(
+        8,
+        Math.min(rect.left, window.innerWidth - Math.max(rect.width, 132) - 8)
+      ) + "px";
     menu.style.top = rect.bottom + margin + "px";
 
     var menuRect = menu.getBoundingClientRect();
-    if (menuRect.bottom > window.innerHeight - 12 && rect.top > menuRect.height + margin) {
+    if (
+      menuRect.bottom > window.innerHeight - 12 &&
+      rect.top > menuRect.height + margin
+    ) {
       menu.style.top = Math.max(8, rect.top - menuRect.height - margin) + "px";
     }
   }
@@ -48,9 +55,9 @@
   function closeAllDropdowns(exceptEntry) {
     openRegistry.forEach(function (entry) {
       if (exceptEntry && entry === exceptEntry) return;
-      entry.wrapper.classList.remove("is-open");
-      entry.trigger.setAttribute("aria-expanded", "false");
-      entry.menu.classList.add("hidden");
+      if (typeof entry.close === "function") {
+        entry.close(false);
+      }
     });
   }
 
@@ -75,14 +82,19 @@
       selectEl.dataset.midasSize === "compact";
 
     var wrapper = document.createElement("div");
-    wrapper.className = "midas-dropdown" + (isCompact ? " midas-dropdown--compact" : "");
+    wrapper.className =
+      "midas-dropdown" + (isCompact ? " midas-dropdown--compact" : "");
     if (selectEl.classList.contains("col-span-4")) {
       wrapper.classList.add("col-span-4");
+    }
+    if (selectEl.classList.contains("w-full")) {
+      wrapper.classList.add("w-full");
     }
 
     var trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "midas-dropdown-trigger";
+    trigger.setAttribute("role", "combobox");
     trigger.setAttribute("aria-haspopup", "listbox");
     trigger.setAttribute("aria-expanded", "false");
     trigger.setAttribute("aria-controls", menuId);
@@ -96,9 +108,83 @@
     menu.id = menuId;
     menu.className = "midas-dropdown-menu hidden";
     menu.setAttribute("role", "listbox");
+    menu.setAttribute("tabindex", "-1");
     document.body.appendChild(menu);
 
-    var entry = { wrapper: wrapper, trigger: trigger, menu: menu, selectEl: selectEl };
+    var focusedIndex = -1;
+
+    function getOptionItems() {
+      return Array.prototype.slice.call(
+        menu.querySelectorAll(".midas-dropdown-option")
+      );
+    }
+
+    function setFocusedIndex(idx) {
+      var items = getOptionItems();
+      if (!items.length) {
+        focusedIndex = -1;
+        trigger.removeAttribute("aria-activedescendant");
+        return;
+      }
+      var safeIdx = ((idx % items.length) + items.length) % items.length;
+      focusedIndex = safeIdx;
+      items.forEach(function (el, i) {
+        el.classList.toggle("is-focused", i === safeIdx);
+      });
+      var activeEl = items[safeIdx];
+      trigger.setAttribute("aria-activedescendant", activeEl.id);
+      if (typeof activeEl.scrollIntoView === "function") {
+        activeEl.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function closeMenu(restoreFocus) {
+      var wasOpen = wrapper.classList.contains("is-open");
+      wrapper.classList.remove("is-open");
+      menu.classList.add("hidden");
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
+      focusedIndex = -1;
+      getOptionItems().forEach(function (el) {
+        el.classList.remove("is-focused");
+      });
+      if (restoreFocus && wasOpen) {
+        trigger.focus();
+      }
+    }
+
+    function openMenu() {
+      closeAllDropdowns(entry);
+      wrapper.classList.add("is-open");
+      menu.classList.remove("hidden");
+      trigger.setAttribute("aria-expanded", "true");
+      positionMenu(trigger, menu);
+      var selectedIdx = selectEl.selectedIndex >= 0 ? selectEl.selectedIndex : 0;
+      setFocusedIndex(selectedIdx);
+    }
+
+    function commitIndex(idx) {
+      var opt = selectEl.options[idx];
+      if (!opt) {
+        closeMenu(true);
+        return;
+      }
+      var changed = selectEl.value !== opt.value;
+      selectEl.value = opt.value;
+      renderOptions();
+      closeMenu(true);
+      if (changed) {
+        selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+
+    var entry = {
+      wrapper: wrapper,
+      trigger: trigger,
+      menu: menu,
+      selectEl: selectEl,
+      close: closeMenu,
+    };
     openRegistry.push(entry);
 
     function renderOptions() {
@@ -109,6 +195,7 @@
 
       Array.prototype.forEach.call(selectEl.options, function (opt, idx) {
         var li = document.createElement("li");
+        li.id = menuId + "-opt-" + idx;
         li.className = "midas-dropdown-option";
         li.setAttribute("role", "option");
         li.dataset.value = opt.value;
@@ -121,16 +208,13 @@
         li.appendChild(textSpan);
         li.insertAdjacentHTML("beforeend", CHECK_SVG);
 
+        li.addEventListener("mouseenter", function () {
+          setFocusedIndex(idx);
+        });
+
         li.addEventListener("click", function (ev) {
           ev.stopPropagation();
-          var changed = selectEl.value !== opt.value;
-          selectEl.value = opt.value;
-          renderOptions();
-          closeAllDropdowns();
-          trigger.focus();
-          if (changed) {
-            selectEl.dispatchEvent(new Event("change", { bubbles: true }));
-          }
+          commitIndex(idx);
         });
         menu.appendChild(li);
       });
@@ -138,42 +222,72 @@
 
     trigger.addEventListener("click", function (ev) {
       ev.stopPropagation();
-      var willOpen = !wrapper.classList.contains("is-open");
-      closeAllDropdowns(entry);
-      if (willOpen) {
-        wrapper.classList.add("is-open");
-        menu.classList.remove("hidden");
-        trigger.setAttribute("aria-expanded", "true");
-        positionMenu(trigger, menu);
+      if (wrapper.classList.contains("is-open")) {
+        closeMenu(false);
       } else {
-        closeAllDropdowns();
+        openMenu();
       }
     });
 
     trigger.addEventListener("keydown", function (ev) {
+      var isOpen = wrapper.classList.contains("is-open");
+      var items = getOptionItems();
       if (ev.key === "Escape") {
-        closeAllDropdowns();
-      } else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
-        ev.preventDefault();
-        if (!wrapper.classList.contains("is-open")) {
-          closeAllDropdowns(entry);
-          wrapper.classList.add("is-open");
-          menu.classList.remove("hidden");
-          trigger.setAttribute("aria-expanded", "true");
-          positionMenu(trigger, menu);
+        if (isOpen) {
+          ev.preventDefault();
+          closeMenu(true);
         }
-        var items = Array.prototype.slice.call(
-          menu.querySelectorAll(".midas-dropdown-option")
-        );
-        if (!items.length) return;
-        var current = items.findIndex(function (el) {
-          return el.getAttribute("aria-selected") === "true";
-        });
-        var next =
-          ev.key === "ArrowDown"
-            ? (current + 1) % items.length
-            : (current - 1 + items.length) % items.length;
-        items[next].click();
+        return;
+      }
+      if (ev.key === "Tab") {
+        if (isOpen) {
+          closeMenu(false);
+        }
+        return;
+      }
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (!isOpen) {
+          openMenu();
+        } else if (items.length) {
+          setFocusedIndex(focusedIndex + 1);
+        }
+        return;
+      }
+      if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (!isOpen) {
+          openMenu();
+        } else if (items.length) {
+          setFocusedIndex(focusedIndex - 1);
+        }
+        return;
+      }
+      if (ev.key === "Home") {
+        if (isOpen && items.length) {
+          ev.preventDefault();
+          setFocusedIndex(0);
+        }
+        return;
+      }
+      if (ev.key === "End") {
+        if (isOpen && items.length) {
+          ev.preventDefault();
+          setFocusedIndex(items.length - 1);
+        }
+        return;
+      }
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        if (isOpen) {
+          if (focusedIndex >= 0) {
+            commitIndex(focusedIndex);
+          } else {
+            closeMenu(true);
+          }
+        } else {
+          openMenu();
+        }
       }
     });
 

@@ -36,30 +36,30 @@
   {% else %}
     <!-- 4 KPIs de Risco -->
     <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">Volatilidade Anual da Carteira</div>
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">Volatilidade Anual da Carteira</div>
         <div class="num text-2xl font-semibold text-offwhite mt-2">{{ r.portfolio_vol_pct|pct(1) }}</div>
         <div class="text-xs text-sage mt-1.5">
           Diversificação reduziu <span class="num font-medium">-{{ r.diversification_benefit_pct|pct(1) }}</span>
         </div>
       </div>
 
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">Drawdown Máximo (2 anos)</div>
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">Drawdown Máximo (2 anos)</div>
         <div class="num text-2xl font-semibold text-rose-400 mt-2">{{ r.portfolio_max_drawdown_pct|pct(1) }}</div>
         <div class="text-xs text-muted mt-1.5">Pior queda topo-a-fundo combinada</div>
       </div>
 
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">VaR 30 dias (95% de confiança)</div>
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">VaR 30 dias (95% de confiança)</div>
         <div class="num text-2xl font-semibold text-amber-400 mt-2">-{{ r.var_95_30d_brl|brl }}</div>
         <div class="text-xs text-muted mt-1.5">
           (<span class="num">{{ r.var_95_30d_pct|pct(1) }}</span>) limite em 95% dos meses
         </div>
       </div>
 
-      <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
-        <div class="text-xs text-muted">Beta vs. Ibovespa</div>
+      <div class="pc-frame p-5">
+        <div class="pc-kicker">Beta vs. Ibovespa</div>
         <div class="num text-2xl font-semibold text-marine mt-2">
           {{ '%.2f'|format(r.portfolio_beta)|replace('.', ',') if r.portfolio_beta is not none else '—' }}
         </div>
@@ -238,6 +238,9 @@
       </table>
     </section>
   {% endif %}
+
+  <!-- Benchmarks & Taxa Livre de Risco (estilo Ward) -->
+  {% include "partials/benchmarks_card.html" %}
 
   <!-- Projeção de Metas de Patrimônio (sempre visível, interativa via HTMX) -->
   <section class="bg-surface border border-white/[0.08] rounded-2xl p-6">

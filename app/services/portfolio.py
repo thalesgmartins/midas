@@ -2,10 +2,19 @@
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, col, select
 
-from app.database.models import Asset, AssetClass, AssetFundamentals, AssetStatus
+from app.database.models import (
+    Asset,
+    AssetClass,
+    AssetFundamentals,
+    AssetStatus,
+    Transaction,
+    TransactionType,
+    WatchlistAsset,
+)
 from app.services.rebalance import AssetInput, ClassInput, Plan, band_bounds
 from app.services.valuation import (
     ValuationInput,
@@ -13,6 +22,8 @@ from app.services.valuation import (
     classify_asset_class,
     evaluate_asset,
 )
+
+BRT = ZoneInfo("America/Sao_Paulo")
 
 
 @dataclass
@@ -88,8 +99,16 @@ def _load_fundamentals_map(session: Session) -> dict[int, AssetFundamentals]:
     return {f.asset_id: f for f in rows}
 
 
+def _load_watchlist_map(session: Session) -> dict[str, WatchlistAsset]:
+    rows = session.exec(select(WatchlistAsset)).all()
+    return {w.ticker.upper(): w for w in rows}
+
+
 def _evaluate_for_asset(
-    asset: Asset, class_name: str, fund: AssetFundamentals | None
+    asset: Asset,
+    class_name: str,
+    fund: AssetFundamentals | None,
+    watchlist: WatchlistAsset | None = None,
 ) -> ValuationResult:
     return evaluate_asset(
         ValuationInput(
@@ -107,6 +126,10 @@ def _evaluate_for_asset(
             payout=fund.payout if fund else None,
             div_12m=fund.div_12m if fund else None,
             div_avg_5y=fund.div_avg_5y if fund else None,
+            segment=asset.segment,
+            drawdown_52w=watchlist.drawdown_52w if watchlist else None,
+            debt_to_equity=watchlist.debt_to_equity if watchlist else None,
+            profit_margin=watchlist.profit_margin if watchlist else None,
         )
     )
 
@@ -222,6 +245,7 @@ def valuation_report(session: Session) -> ValuationSummary:
     classes, assets = load(session)
     names = {c.id: c.name for c in classes}
     funds = _load_fundamentals_map(session)
+    watchlist_map = _load_watchlist_map(session)
 
     stocks: list[ValuationResult] = []
     fiis: list[ValuationResult] = []
@@ -235,7 +259,8 @@ def valuation_report(session: Session) -> ValuationSummary:
         if asset.divisible or asset.id is None:
             continue
         cname = names.get(asset.asset_class_id, "")
-        res = _evaluate_for_asset(asset, cname, funds.get(asset.id))
+        wl = watchlist_map.get(asset.ticker.upper())
+        res = _evaluate_for_asset(asset, cname, funds.get(asset.id), wl)
         total_annual += res.est_annual_income
         rv_value += asset.value
         rv_cost += asset.cost
@@ -258,7 +283,7 @@ def valuation_report(session: Session) -> ValuationSummary:
     opportunities: list[ValuationResult] = []
     for res_item in evaluated:
         margin = res_item.margin_of_safety_pct
-        if margin is not None and margin >= 0:
+        if margin is not None and margin >= 0 and res_item.status != "alerta":
             opportunities.append(res_item)
     timestamps = [f.updated_at for f in funds.values() if f.updated_at is not None]
     weighted_dy = round(total_annual / rv_value * 100.0, 2) if rv_value > 0 else 0.0
@@ -293,12 +318,19 @@ def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInpu
     classes, assets = load(session)
     names = {c.id: c.name for c in classes}
     funds = _load_fundamentals_map(session)
+    watchlist_by_ticker = _load_watchlist_map(session)
     engine_assets: list[AssetInput] = []
     for a in assets:
         cname = names[a.asset_class_id]
         ceiling = a.price_ceiling
-        if ceiling is None and not a.divisible and a.id is not None and a.id in funds:
-            ceiling = _evaluate_for_asset(a, cname, funds[a.id]).consensus_ceiling
+        flags: tuple[str, ...] = ()
+        if not a.divisible:
+            fund = funds.get(a.id) if a.id is not None else None
+            wl = watchlist_by_ticker.get(a.ticker.upper())
+            val = _evaluate_for_asset(a, cname, fund, wl)
+            if ceiling is None and fund is not None:
+                ceiling = val.consensus_ceiling
+            flags = val.risk_flags
         engine_assets.append(
             AssetInput(
                 ticker=a.ticker,
@@ -309,6 +341,7 @@ def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInpu
                 divisible=a.divisible,
                 frozen=a.status == AssetStatus.EM_REVISAO,
                 price_ceiling=ceiling,
+                risk_flags=flags,
             )
         )
     return [
@@ -317,10 +350,12 @@ def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInpu
 
 
 def apply_contribution_plan(session: Session, plan: Plan) -> int:
-    """Registra na carteira as compras sugeridas por um plano de aporte.
+    """Registra na carteira e no ledger as compras sugeridas por um plano de aporte.
 
     Atualiza quantidades e recalcula o preço médio ponderado para ativos de renda
-    variável, ou soma o valor ao saldo de ativos divisíveis (renda fixa).
+    variável (registrando ``TransactionType.BUY``), ou soma o valor ao saldo de
+    ativos divisíveis de renda fixa (registrando ``TransactionType.DEPOSIT``),
+    ambos com ``source="aporte"``.
 
     Args:
         session: Sessão do banco.
@@ -329,6 +364,8 @@ def apply_contribution_plan(session: Session, plan: Plan) -> int:
     Returns:
         Número de ativos atualizados.
     """
+    now = datetime.now(UTC)
+    trade_date = now.astimezone(BRT).date()
     updated = 0
     for buy in plan.buys:
         if buy.amount <= 0:
@@ -336,8 +373,29 @@ def apply_contribution_plan(session: Session, plan: Plan) -> int:
         asset = session.exec(select(Asset).where(Asset.ticker == buy.ticker)).first()
         if asset is None:
             continue
+        class_name = buy.class_name or (
+            asset.asset_class.name if asset.asset_class is not None else ""
+        )
         if asset.divisible:
-            asset.balance = round(asset.balance + buy.amount, 2)
+            deposit_amount = round(buy.amount, 2)
+            asset.balance = round(asset.balance + deposit_amount, 2)
+            if asset.principal_cost is not None:
+                asset.principal_cost = round(asset.principal_cost + deposit_amount, 2)
+            session.add(
+                Transaction(
+                    ticker=asset.ticker,
+                    asset_class=class_name,
+                    tx_type=TransactionType.DEPOSIT,
+                    trade_date=trade_date,
+                    quantity=0.0,
+                    unit_price=0.0,
+                    total_amount=deposit_amount,
+                    fees=0.0,
+                    source="aporte",
+                    notes="Aporte aplicado pelo motor de rebalanceamento",
+                    created_at=now,
+                )
+            )
         else:
             units = float(buy.units)
             if units <= 0:
@@ -349,7 +407,25 @@ def apply_contribution_plan(session: Session, plan: Plan) -> int:
             asset.avg_price = avg
             if buy.price > 0:
                 asset.current_price = buy.price
-                asset.price_updated_at = datetime.now(UTC)
+                asset.price_updated_at = now
+            tx_total = (
+                round(units * buy.price, 2) if buy.price > 0 else round(buy.amount, 2)
+            )
+            session.add(
+                Transaction(
+                    ticker=asset.ticker,
+                    asset_class=class_name,
+                    tx_type=TransactionType.BUY,
+                    trade_date=trade_date,
+                    quantity=round(units, 6),
+                    unit_price=round(buy.price, 4),
+                    total_amount=tx_total,
+                    fees=0.0,
+                    source="aporte",
+                    notes="Aporte aplicado pelo motor de rebalanceamento",
+                    created_at=now,
+                )
+            )
         session.add(asset)
         updated += 1
     if updated:

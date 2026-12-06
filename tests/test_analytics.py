@@ -260,7 +260,10 @@ def test_update_price_history_series_isolation_and_error_preserves_rows() -> Non
         idx = pd.DatetimeIndex([date(2026, 2, 1), date(2026, 2, 2)])
         ambiguous_df = pd.DataFrame({"Close": [50.0, 51.0]}, index=idx)
         fake_yf_ambig = SimpleNamespace(download=lambda *_a, **_kw: ambiguous_df)
-        with patch.dict("sys.modules", {"yfinance": fake_yf_ambig}):
+        with (
+            patch.dict("sys.modules", {"yfinance": fake_yf_ambig}),
+            patch("app.services.benchmarks.sync_bcb_benchmarks", return_value={}),
+        ):
             updated, failed = update_price_history(session)
 
         assert updated == 0
@@ -275,7 +278,10 @@ def test_update_price_history_series_isolation_and_error_preserves_rows() -> Non
             raise OSError("sem conexão")
 
         fake_yf_err = SimpleNamespace(download=_raise_err)
-        with patch.dict("sys.modules", {"yfinance": fake_yf_err}):
+        with (
+            patch.dict("sys.modules", {"yfinance": fake_yf_err}),
+            patch("app.services.benchmarks.sync_bcb_benchmarks", return_value={}),
+        ):
             updated_err, failed_err = update_price_history(session)
 
         assert updated_err == 0
@@ -335,7 +341,10 @@ def test_update_price_history_ignora_nat_e_salva_data_valida() -> None:
             index=pd.DatetimeIndex(["2025-02-01", pd.NaT]),
         )
         fake_yf = SimpleNamespace(download=lambda *_a, **_kw: df)
-        with patch.dict("sys.modules", {"yfinance": fake_yf}):
+        with (
+            patch.dict("sys.modules", {"yfinance": fake_yf}),
+            patch("app.services.benchmarks.sync_bcb_benchmarks", return_value={}),
+        ):
             updated, failed = update_price_history(session)
 
         assert updated == 2

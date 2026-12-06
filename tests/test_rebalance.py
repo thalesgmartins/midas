@@ -148,14 +148,22 @@ def test_sobra_nao_vai_para_reserva_com_peso_zero_ou_congelada() -> None:
     assert plan_frozen.leftover == 20.0
 
 
-def test_deficit_classe_nunca_ultrapassado_com_excluidos_sobrepeso_e_cotas() -> None:
-    """Garante que compras na classe nunca excedam deficit_after da classe."""
-    # (a) Caso original: cotas discretas em ETFs não devem estourar deficit_after
-    plan_ref = plan_contribution(2000.0, CLASSES, make_portfolio())
+def test_deficit_classe_respeita_otimalidade_quadratica_e_excluidos() -> None:
+    """Garante erro quadrático ótimo (overshoot < price/2) sem violar classes."""
+    # (a) Cotas discretas em ETFs podem ultrapassar deficit_after por < price / 2
+    assets_ref = make_portfolio()
+    plan_ref = plan_contribution(2000.0, CLASSES, assets_ref)
     rep_ref = {c.name: c for c in plan_ref.classes}
+    max_price_by_class: dict[str, float] = {}
+    for asset in assets_ref:
+        if not asset.divisible:
+            max_price_by_class[asset.class_name] = max(
+                max_price_by_class.get(asset.class_name, 0.0), asset.price
+            )
     for cname, rep in rep_ref.items():
         spent = sum(b.amount for b in plan_ref.buys if b.class_name == cname)
-        assert spent <= max(0.0, rep.deficit_after) + 1e-6
+        allowance = max_price_by_class.get(cname, 0.0) / 2.0
+        assert spent <= max(0.0, rep.deficit_after) + allowance + 1e-6
 
     # (b) Classe com ativo congelado e ativo ativo em sobrepeso
     classes = [ClassInput("Ações", 50.0, 5.0), ClassInput("Renda Fixa", 50.0, 5.0)]
@@ -197,3 +205,79 @@ def test_subcent_divisible_gap_nao_emite_compra_zero() -> None:
     assert by_ticker(plan)["PETR4"].amount == 10.0
     assert by_ticker(plan)["CDB0"].amount == 0.01
     assert plan.leftover == 0.0
+
+
+def test_rebalance_risk_flags_bloqueia_2_e_avisa_1() -> None:
+    """Ativo com >=2 risk_flags é excluído; com 1 flag permanece elegível com aviso."""
+    classes = [ClassInput("Ações", 100.0, 5.0)]
+    assets = [
+        AssetInput(
+            "TRAP3",
+            "Ações",
+            100.0,
+            10.0,
+            risk_flags=("Queda forte (-40%)", "Alavancagem alta"),
+        ),
+        AssetInput(
+            "WARN3",
+            "Ações",
+            100.0,
+            10.0,
+            risk_flags=("Queda forte (-31%)",),
+        ),
+    ]
+    plan = plan_contribution(100.0, classes, assets)
+    buys = by_ticker(plan)
+    assert "TRAP3" not in buys
+    assert any(
+        e.ticker == "TRAP3" and e.reason.startswith("Alerta anti-value-trap:")
+        for e in plan.excluded
+    )
+    assert "WARN3" in buys
+    assert any("anti-value-trap" in r for r in buys["WARN3"].reasons)
+
+
+def test_rebalance_sobra_respeita_banda_superior_de_rf_e_motivo_sobrealocada() -> None:
+    """Sobra fica em leftover se RF estiver acima da banda ou estourar band_high."""
+    classes = [ClassInput("Ações", 70.0, 5.0), ClassInput("Renda Fixa", 30.0, 5.0)]
+    # RF em 40% (> band_high 35%): motivo sobrealocada e sobra fica em caixa
+    assets = [
+        AssetInput("PETR4", "Ações", 600.0, 80.0),
+        AssetInput("CDB", "Renda Fixa", 400.0, 0.0, divisible=True),
+    ]
+    plan = plan_contribution(100.0, classes, assets)
+    rf_rep = next(c for c in plan.classes if c.name == "Renda Fixa")
+    assert "acima da banda (sobrealocada)" in rf_rep.reason
+    assert "CDB" not in by_ticker(plan)
+    assert plan.leftover == 20.0  # 100 - 80 (1 cota PETR4) = 20 retidos em caixa
+
+    # Classe acima da meta mas dentro da banda -> motivo "acima da meta"
+    assets_in_band = [
+        AssetInput("PETR4", "Ações", 670.0, 80.0),
+        AssetInput("CDB", "Renda Fixa", 330.0, 0.0, divisible=True),  # 33% <= 35%
+    ]
+    plan2 = plan_contribution(100.0, classes, assets_in_band)
+    rf_rep2 = next(c for c in plan2.classes if c.name == "Renda Fixa")
+    assert rf_rep2.reason.endswith("acima da meta")
+    # Projeção pós-sobra: (330 + 20) / 1100 = 31.8% <= 35% -> sobra vai para CDB
+    assert by_ticker(plan2)["CDB"].amount == 20.0
+    assert plan2.leftover == 0.0
+
+
+def test_excluded_by_category_agrupa_motivos_canonicos_com_detalhe() -> None:
+    """Agrupa ativos excluídos pela chave antes de '(' preservando detalhe."""
+    plan = plan_contribution(
+        400.0,
+        CLASSES,
+        make_portfolio(
+            frozen={"EGIE3"},
+            ceilings={"BBSE3": 30.0, "BBAS3": 10.0},
+        ),
+    )
+    cats = dict(plan.excluded_by_category)
+    assert "Acima do preço teto" in cats
+    teto_items = dict(cats["Acima do preço teto"])
+    assert set(teto_items.keys()) == {"BBSE3", "BBAS3"}
+    assert ">" in teto_items["BBSE3"]
+    assert "Em revisão" in cats
+    assert cats["Em revisão"] == [("EGIE3", "tese congelada")]

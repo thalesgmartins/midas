@@ -1,19 +1,29 @@
 """Coleta paralela de indicadores fundamentalistas e proventos via yfinance."""
 
+import csv
+import io
 import logging
 import math
+import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
+import httpx
 from sqlmodel import Session, select
 
-from app.database.models import Asset, AssetFundamentals
+from app.core import config
+from app.database.models import Asset, AssetClass, AssetFundamentals
+from app.services.events import FII_TICKER_CNPJ
+from app.services.valuation import classify_asset_class
 
 logger = logging.getLogger(__name__)
 
+CVM_FII_INF_MENSAL_URL = (
+    "https://dados.cvm.gov.br/dados/FII/DOC/INF_MENSAL/DADOS/inf_mensal_fii_{year}.zip"
+)
 MAX_WORKERS = 3
 BATCH_TIMEOUT_SECONDS = 90
 _SNAPSHOT_ERRORS = (
@@ -213,11 +223,191 @@ def fetch_many_snapshots(
     return results, failed
 
 
+def _normalize_cnpj(raw: str) -> str:
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if not digits:
+        return ""
+    return digits.zfill(14) if len(digits) <= 14 else digits
+
+
+def _parse_cvm_number(raw: str | None) -> float | None:
+    if raw is None:
+        return None
+    text = raw.strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        val = float(text)
+    except ValueError:
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _parse_cvm_date(raw: str | None) -> date | None:
+    if raw is None:
+        return None
+    text = raw.strip()[:10]
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        pass
+    try:
+        return datetime.strptime(text, "%d/%m/%Y").date()
+    except ValueError:
+        return None
+
+
+def parse_cvm_fii_vpa_csv(
+    csv_text: str,
+    cnpj_to_ticker: dict[str, str],
+) -> dict[str, float]:
+    """Extrai o VPA oficial mais recente por FII a partir do CSV da CVM.
+
+    Seleciona, por CNPJ, o registro de maior ``(Data_Referencia, int(Versao))``
+    usando ``Valor_Patrimonial_Cotas`` (quando > 0) ou o fallback
+    ``Patrimonio_Liquido / Numero_Cotas_Emitidas``.
+
+    Args:
+        csv_text: Conteúdo CSV ``inf_mensal_fii_complemento_{year}.csv`` (`;`).
+        cnpj_to_ticker: Mapa ``cnpj_14_digitos -> ticker``.
+
+    Returns:
+        Mapa ``ticker -> VPA`` arredondado em 4 casas decimais.
+    """
+    reader = csv.DictReader(io.StringIO(csv_text.lstrip("\ufeff")), delimiter=";")
+    best_by_ticker: dict[str, tuple[date, int, float]] = {}
+
+    for row in reader:
+        raw_cnpj = row.get("CNPJ_Fundo_Classe") or row.get("CNPJ_Fundo") or ""
+        cnpj = _normalize_cnpj(raw_cnpj)
+        ticker = cnpj_to_ticker.get(cnpj)
+        if ticker is None:
+            continue
+
+        ref_date = _parse_cvm_date(row.get("Data_Referencia"))
+        if ref_date is None:
+            continue
+        raw_ver = (row.get("Versao") or "0").strip()
+        try:
+            version = int(raw_ver)
+        except ValueError:
+            version = 0
+
+        vpa = _parse_cvm_number(row.get("Valor_Patrimonial_Cotas"))
+        if vpa is None or vpa <= 0:
+            pl_val = _parse_cvm_number(row.get("Patrimonio_Liquido"))
+            cotas = _parse_cvm_number(row.get("Numero_Cotas_Emitidas"))
+            if pl_val is not None and cotas is not None and pl_val > 0 and cotas > 0:
+                vpa = pl_val / cotas
+            else:
+                continue
+
+        prev = best_by_ticker.get(ticker)
+        if prev is None or (ref_date, version) >= (prev[0], prev[1]):
+            best_by_ticker[ticker] = (ref_date, version, round(vpa, 4))
+
+    return {tk: val for tk, (_, _, val) in best_by_ticker.items()}
+
+
+def fetch_cvm_fii_vpa_map(
+    year: int | None = None,
+    timeout: float = 25.0,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, float]:
+    """Baixa o Informe Mensal de FIIs da CVM e retorna o mapa oficial ``ticker -> VPA``.
+
+    Consulta o ZIP anual ``inf_mensal_fii_{year}.zip`` em memória (com fallback
+    automático para ``year - 1`` em caso de falha ou arquivo vazio).
+
+    Args:
+        year: Ano de referência (usa ano UTC atual se omitido).
+        timeout: Tempo limite da requisição HTTP em segundos.
+        transport: Transporte ``httpx`` opcional para testes isolados.
+
+    Returns:
+        Mapa ``ticker -> VPA`` oficial da CVM (vazio em caso de indisponibilidade).
+    """
+    target_year = year if year is not None else datetime.now(UTC).year
+    cnpj_to_ticker = {
+        _normalize_cnpj(cnpj): tk.upper() for tk, cnpj in FII_TICKER_CNPJ.items()
+    }
+    headers = {
+        "Accept": "application/zip, application/octet-stream, */*",
+        "User-Agent": f"Midas/{config.APP_VERSION}",
+    }
+
+    with httpx.Client(
+        timeout=timeout,
+        headers=headers,
+        follow_redirects=True,
+        transport=transport,
+    ) as client:
+        for candidate_year in (target_year, target_year - 1):
+            url = CVM_FII_INF_MENSAL_URL.format(year=candidate_year)
+            try:
+                resp = client.get(url)
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "Falha ao baixar Informe Mensal FII CVM (%d): %s",
+                    candidate_year,
+                    exc,
+                )
+                continue
+
+            if resp.status_code >= 400 or not resp.content:
+                logger.warning(
+                    "CVM Informe Mensal FII (%d) retornou HTTP %d.",
+                    candidate_year,
+                    resp.status_code,
+                )
+                continue
+
+            expected_csv = f"inf_mensal_fii_complemento_{candidate_year}.csv"
+            try:
+                with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                    names = zf.namelist()
+                    target_member = next(
+                        (n for n in names if n.lower().endswith(expected_csv)),
+                        next(
+                            (
+                                n
+                                for n in names
+                                if "complemento" in n.lower()
+                                and n.lower().endswith(".csv")
+                            ),
+                            None,
+                        ),
+                    )
+                    if target_member is None:
+                        continue
+                    csv_text = zf.read(target_member).decode(
+                        "latin-1", errors="replace"
+                    )
+            except (zipfile.BadZipFile, OSError) as exc:
+                logger.warning(
+                    "ZIP inválido no Informe Mensal FII CVM (%d): %s",
+                    candidate_year,
+                    exc,
+                )
+                continue
+
+            parsed = parse_cvm_fii_vpa_csv(csv_text, cnpj_to_ticker)
+            if parsed:
+                return parsed
+
+    return {}
+
+
 def update_fundamentals(
     session: Session,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> tuple[int, list[str]]:
     """Coleta fundamentos e dividendos dos ativos da carteira em paralelo.
+
+    Para FIIs sem VPA no ``yfinance``, consulta o VPA oficial do Informe Mensal
+    da CVM e recalcula ``pvp = round(price / vpa, 4)``.
 
     Args:
         session: Sessão do banco.
@@ -230,8 +420,25 @@ def update_fundamentals(
     if not assets:
         return 0, []
 
+    class_names = {
+        c.id: c.name for c in session.exec(select(AssetClass)).all() if c.id is not None
+    }
     tickers = [a.ticker for a in assets]
     snapshots, failed = fetch_many_snapshots(tickers, on_progress=on_progress)
+
+    fii_tickers_missing_vpa = {
+        a.ticker.upper()
+        for a in assets
+        if classify_asset_class(class_names.get(a.asset_class_id, "")) == "fii"
+        and (
+            (snap := snapshots.get(a.ticker)) is not None
+            and (snap.vpa is None or snap.vpa <= 0)
+        )
+    }
+    cvm_vpa_map: dict[str, float] = {}
+    if fii_tickers_missing_vpa:
+        cvm_vpa_map = fetch_cvm_fii_vpa_map()
+
     now = datetime.now(UTC)
     updated = 0
 
@@ -245,10 +452,25 @@ def update_fundamentals(
         if fund is None:
             fund = AssetFundamentals(asset_id=asset.id)
 
+        effective_vpa = snap.vpa
+        effective_pvp = snap.pvp
+        effective_price = (
+            snap.price
+            if snap.price is not None and snap.price > 0
+            else asset.current_price
+        )
+        tkr_upper = asset.ticker.upper()
+        if (effective_vpa is None or effective_vpa <= 0) and tkr_upper in cvm_vpa_map:
+            cvm_vpa = cvm_vpa_map[tkr_upper]
+            if cvm_vpa > 0:
+                effective_vpa = cvm_vpa
+                if effective_price > 0:
+                    effective_pvp = round(effective_price / cvm_vpa, 4)
+
         fund.lpa = snap.lpa
-        fund.vpa = snap.vpa
+        fund.vpa = effective_vpa
         fund.pl = snap.pl
-        fund.pvp = snap.pvp
+        fund.pvp = effective_pvp
         fund.roe = snap.roe
         fund.payout = snap.payout
         fund.div_12m = snap.div_12m

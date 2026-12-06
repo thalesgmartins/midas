@@ -153,3 +153,102 @@ def test_fetch_many_snapshots_isola_falha_por_ticker() -> None:
 
     assert "ITSA3" in results
     assert failed == ["FAIL3"]
+
+
+def _build_cvm_zip(csv_name: str, csv_content: str) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(csv_name, csv_content.encode("latin-1"))
+    return buf.getvalue()
+
+
+def test_fetch_cvm_fii_vpa_map_seleciona_versao_recente_e_fallback_ano() -> None:
+    """Extrai VPA oficial (direto e PL/Cotas), escolhe última versão e faz fallback."""
+    import httpx
+
+    from app.services.fundamentals import fetch_cvm_fii_vpa_map
+
+    csv_2025 = "\n".join(
+        [
+            (
+                "CNPJ_Fundo_Classe;Data_Referencia;Versao;"
+                "Valor_Patrimonial_Cotas;Patrimonio_Liquido;Numero_Cotas_Emitidas"
+            ),
+            # GARE11 v1 vs v2 na mesma data -> deve escolher v2 (9.42)
+            "37.295.919/0001-60;2025-11-30;1;9.10;100000;10000",
+            "37.295.919/0001-60;2025-11-30;2;9.42;100000;10000",
+            # GARE11 mês anterior (deve ser ignorado frente a 2025-11-30)
+            "37.295.919/0001-60;2025-10-31;5;8.80;100000;10000",
+            # XPCA11 sem Valor_Patrimonial_Cotas -> usa PL / Cotas = 9.50
+            "41.081.088/0001-09;2025-11-30;1;;9500000;1000000",
+        ]
+    )
+    zip_2025 = _build_cvm_zip("inf_mensal_fii_complemento_2025.csv", csv_2025)
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if "2026" in str(request.url):
+            return httpx.Response(404)
+        return httpx.Response(200, content=zip_2025)
+
+    vpa_map = fetch_cvm_fii_vpa_map(
+        year=2026,
+        timeout=5.0,
+        transport=httpx.MockTransport(handler),
+    )
+    assert len(requested) == 2
+    assert vpa_map["GARE11"] == pytest.approx(9.42)
+    assert vpa_map["XPCA11"] == pytest.approx(9.50)
+
+
+def test_update_fundamentals_preenche_vpa_e_pvp_de_fii_via_cvm() -> None:
+    """Quando yfinance retorna vpa=None em FII, usa VPA da CVM e calcula P/VP."""
+    from sqlmodel import select
+
+    from app.database.models import AssetFundamentals
+
+    with Session(engine) as session:
+        cls_fii = AssetClass(name="FIIs", target_pct=100.0)
+        session.add(cls_fii)
+        session.commit()
+        session.refresh(cls_fii)
+        assert cls_fii.id is not None
+
+        gare = Asset(
+            ticker="GARE11",
+            asset_class_id=cls_fii.id,
+            segment="Tijolo · Híbrido",
+            quantity=10,
+            current_price=8.0,
+        )
+        session.add(gare)
+        session.commit()
+        session.refresh(gare)
+        assert gare.id is not None
+
+        fake_ticker = SimpleNamespace(
+            info={"currentPrice": 8.0, "bookValue": None, "priceToBook": None},
+            dividends=pd.Series(dtype=float),
+        )
+        fake_yf = SimpleNamespace(Ticker=lambda _sym: fake_ticker)
+        with (
+            patch.dict("sys.modules", {"yfinance": fake_yf}),
+            patch(
+                "app.services.fundamentals.fetch_cvm_fii_vpa_map",
+                return_value={"GARE11": 10.0},
+            ),
+        ):
+            updated, failed = update_fundamentals(session)
+
+        assert updated == 1
+        assert failed == []
+        fund = session.exec(
+            select(AssetFundamentals).where(AssetFundamentals.asset_id == gare.id)
+        ).first()
+        assert fund is not None
+        assert fund.vpa == pytest.approx(10.0)
+        assert fund.pvp == pytest.approx(0.8)

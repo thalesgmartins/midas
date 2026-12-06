@@ -12,7 +12,7 @@ load_dotenv()
 try:
     APP_VERSION = version("midas")
 except PackageNotFoundError:
-    APP_VERSION = "0.8.0"
+    APP_VERSION = "0.12.0"
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))

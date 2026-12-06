@@ -79,6 +79,10 @@ class Asset(SQLModel, table=True):
 
     divisible: bool = False
     balance: float = 0.0
+    principal_cost: float | None = None
+    rf_indexer: str | None = None
+    rf_rate_pct: float | None = None
+    rf_start_date: date | None = None
 
     weight: float = 1.0
     status: AssetStatus = AssetStatus.ATIVO
@@ -103,21 +107,29 @@ class Asset(SQLModel, table=True):
 
     @property
     def cost(self) -> float:
-        """Custo de aquisição da posição (quantidade x preço médio).
+        """Custo de aquisição da posição (quantidade x preço médio ou principal RF).
 
         Returns:
             Resultado da operação.
         """
-        return self.balance if self.divisible else self.quantity * self.avg_price
+        if self.divisible:
+            if self.principal_cost is not None and self.principal_cost > 0:
+                return self.principal_cost
+            return self.balance
+        return self.quantity * self.avg_price
 
     @property
     def variation_pct(self) -> float | None:
-        """Variação do preço atual sobre o preço médio, em %.
+        """Variação percentual do valor atual sobre o custo de aquisição.
 
         Returns:
             Resultado da operação.
         """
-        if self.divisible or not self.avg_price:
+        if self.divisible:
+            if self.principal_cost is not None and self.principal_cost > 0:
+                return (self.balance / self.cost - 1.0) * 100.0
+            return None
+        if not self.avg_price:
             return None
         return (self.current_price / self.avg_price - 1) * 100
 

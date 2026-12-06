@@ -10,9 +10,9 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/static/css/tailwind.min.css">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="/static/css/midas.css?v=3">
+  <link rel="stylesheet" href="/static/css/midas.css?v=5">
   <script src="/static/js/htmx.min.js"></script>
-  <script src="/static/js/midas.js?v=2" defer></script>
+  <script src="/static/js/midas.js?v=3" defer></script>
 </head>
 <body class="bg-ink text-offwhite font-sans antialiased min-h-screen flex">
   <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-ink/70 hidden lg:hidden"></div>
@@ -56,7 +56,7 @@
         <div class="space-y-1">
           {% for key, href, label, icon, badge in items %}
           <a href="{{ href }}"
-             class="flex items-center justify-between gap-2 px-3 py-2 text-[13px] transition-colors border-l-2 {{ 'bg-hero text-offwhite border-white font-medium' if active_nav == key else 'border-transparent text-muted hover:text-offwhite hover:bg-white/[0.04]' }}">
+             class="flex items-center justify-between gap-2 px-3 h-9 py-0 text-[13px] transition-colors border-l-2 {{ 'bg-hero text-offwhite border-white font-medium' if active_nav == key else 'border-transparent text-muted hover:text-offwhite hover:bg-white/[0.04]' }}">
             <span class="flex items-center gap-2.5 min-w-0">
               <i class="mdi {{ icon }} text-base leading-none shrink-0 {{ 'text-offwhite' if active_nav == key else 'text-muted' }}"></i>
               <span class="truncate">{{ label }}</span>
@@ -135,7 +135,7 @@
       </div>
     </header>
 
-    <main class="flex-1 px-4 lg:px-8 py-7 max-w-[1400px] w-full mx-auto">
+    <main class="flex-1 min-w-0 overflow-x-clip px-4 lg:px-8 py-7 max-w-[1400px] w-full mx-auto">
       {% block content %}{% endblock %}
     </main>
   </div>

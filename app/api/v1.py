@@ -32,7 +32,7 @@ from app.services import (
     rebalance,
     screener,
 )
-from app.services.valuation import ValuationInput, evaluate_asset
+from app.services.valuation import ValuationInput, ValuationResult, evaluate_asset
 
 router = APIRouter(prefix="/api/v1", tags=["api-v1"])
 
@@ -60,6 +60,12 @@ def _json_response(payload: dict[str, object], status_code: int = 200) -> Respon
         media_type="application/json",
         status_code=status_code,
     )
+
+
+def _valuation_to_dict(val: ValuationResult) -> dict[str, object]:
+    data = asdict(val)
+    data["risk_flags"] = list(val.risk_flags)
+    return data
 
 
 def _base_metadata(extra: dict[str, object] | None = None) -> dict[str, object]:
@@ -110,7 +116,7 @@ def api_portfolio_snapshot(session: SessionDep) -> Response:
     summary = portfolio.summary(session)
     val_report = portfolio.valuation_report(session)
     val_map = {
-        item.ticker: asdict(item)
+        item.ticker: _valuation_to_dict(item)
         for item in (val_report.stocks + val_report.fiis + val_report.others)
     }
 
@@ -227,7 +233,7 @@ def api_simulate_contribution(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     val_map = {
-        item.ticker: asdict(item)
+        item.ticker: _valuation_to_dict(item)
         for item in (val_report.stocks + val_report.fiis + val_report.others)
     }
     payload: dict[str, object] = {
@@ -265,7 +271,9 @@ def api_simulate_contribution(
 
 
 def _serialize_asset_position(
-    session: Session, asset: Asset
+    session: Session,
+    asset: Asset,
+    watchlist: WatchlistAsset | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None, dict[str, object] | None]:
     cls_obj = session.get(AssetClass, asset.asset_class_id)
     cls_name = cls_obj.name if cls_obj is not None else ""
@@ -326,9 +334,13 @@ def _serialize_asset_position(
                 payout=fund.payout if fund else None,
                 div_12m=fund.div_12m if fund else None,
                 div_avg_5y=fund.div_avg_5y if fund else None,
+                segment=asset.segment,
+                drawdown_52w=watchlist.drawdown_52w if watchlist else None,
+                debt_to_equity=watchlist.debt_to_equity if watchlist else None,
+                profit_margin=watchlist.profit_margin if watchlist else None,
             )
         )
-        valuation_data = asdict(val)
+        valuation_data = _valuation_to_dict(val)
     return position_data, fundamentals_data, valuation_data
 
 
@@ -373,7 +385,7 @@ def api_asset_dossier(ticker: str, session: SessionDep) -> Response:
     valuation_data: dict[str, object] | None = None
     if asset is not None:
         position_data, fundamentals_data, valuation_data = _serialize_asset_position(
-            session, asset
+            session, asset, watchlist=watchlist
         )
 
     watchlist_data: dict[str, object] | None = None
@@ -424,48 +436,85 @@ def api_asset_dossier(ticker: str, session: SessionDep) -> Response:
 @router.get("/portfolio/risk")
 def api_portfolio_risk(
     session: SessionDep,
-    rf: Annotated[float, Query()] = DEFAULT_RF_ANNUAL,
+    rf: Annotated[float | None, Query()] = None,
 ) -> Response:
     """Retorna relatório de risco enriquecido com Sharpe, Sortino e TWR auditáveis.
 
+    Quando ``rf`` é omitido, utiliza a série diária real do CDI (``^CDI`` / BCB
+    SGS 12) se disponível no banco, com fallback para ``DEFAULT_RF_ANNUAL``.
+    Quando ``rf`` é informado explicitamente na query, respeita o valor escalar.
+
     Args:
         session: Sessão ativa do banco de dados.
-        rf: Taxa livre de risco anual decimal (ex.: 0.105 = 10,5% a.a.).
+        rf: Taxa livre de risco anual decimal opcional (ex.: 0.105 = 10,5% a.a.).
 
     Returns:
-        Resposta JSON com ``risk_report`` e ``ward_style_audits``.
+        Resposta JSON com ``risk_report``, ``ward_style_audits``, ``benchmarks``
+        e ``risk_free_source``.
 
     Raises:
         HTTPException: 422 se ``rf`` não for finito ou estiver fora de faixa válida.
     """
-    if not math.isfinite(rf) or rf < 0 or rf > 1.0:
+    if rf is not None and (not math.isfinite(rf) or rf < 0 or rf > 1.0):
         raise HTTPException(
             status_code=422,
             detail="A taxa livre de risco (rf) deve estar entre 0 e 1 (decimal).",
         )
 
     report = analytics.build_risk_report(session)
-    daily_returns = analytics.compute_rv_daily_returns(session)
+    port_returns, rf_daily_series = analytics.compute_portfolio_daily_series(session)
+    if len(port_returns) < 2:
+        port_returns = analytics.compute_rv_daily_returns(session)
+        rf_daily_series = []
 
-    sharpe = metrics.calculate_sharpe_ratio(daily_returns, risk_free_annual=rf)
-    sortino = metrics.calculate_sortino_ratio(daily_returns, risk_free_annual=rf)
-    twr_proxy = metrics.calculate_twr(daily_returns)
+    use_real_cdi = (
+        rf is None
+        and len(rf_daily_series) == len(port_returns)
+        and len(rf_daily_series) >= 2
+    )
+    effective_rf = rf if rf is not None else DEFAULT_RF_ANNUAL
+    if rf is not None:
+        risk_free_source = "manual_scalar"
+    elif use_real_cdi:
+        risk_free_source = "bcb_sgs_12_cdi"
+    else:
+        risk_free_source = "default_fallback_10.5pct"
+
+    sharpe = metrics.calculate_sharpe_ratio(
+        port_returns,
+        risk_free_annual=effective_rf,
+        rf_daily_series=rf_daily_series if use_real_cdi else None,
+    )
+    sortino = metrics.calculate_sortino_ratio(
+        port_returns,
+        risk_free_annual=effective_rf,
+        rf_daily_series=rf_daily_series if use_real_cdi else None,
+    )
+    twr_proxy = metrics.calculate_twr(port_returns)
     quota_curve = [1.0]
-    for ret in daily_returns:
+    for ret in port_returns:
         quota_curve.append(quota_curve[-1] * (1.0 + ret))
     dd_audit = metrics.calculate_max_drawdown(quota_curve)
+    bench_report = analytics.compute_benchmarks_report(session)
 
     payload: dict[str, object] = {
         "metadata": _base_metadata(
             {
-                "risk_free_annual_pct": round(rf * 100.0, 2),
+                "risk_free_annual_pct": (
+                    sharpe.inputs.get("risk_free_annual_pct")
+                    if use_real_cdi
+                    else round(effective_rf * 100.0, 2)
+                ),
+                "risk_free_source": risk_free_source,
                 "note": (
-                    "Sharpe, Sortino e TWR proxy calculados sobre a série histórica "
-                    "de retornos diários ponderados da parcela de renda variável "
-                    "(pesos atuais constantes)."
+                    "Sharpe, Sortino e TWR calculados sobre retornos diários da "
+                    "carteira (PortfolioSnapshot quando >= 20 pontos ou proxy "
+                    "ponderado RV+RF) com CDI real do BCB SGS 12 quando disponível."
                 ),
             }
         ),
+        "risk_free_source": risk_free_source,
+        "benchmarks": bench_report,
         "risk_report": asdict(report),
         "ward_style_audits": {
             "sharpe": sharpe.to_dict(),
@@ -566,6 +615,8 @@ def api_screener(
             "in_watchlist": item.record.in_watchlist,
             "in_portfolio": item.in_portfolio,
             "score": item.score,
+            "sub_class": item.sub_class,
+            "score_breakdown": item.score_breakdown,
             "flags": item.flags,
             "current_price": item.record.current_price,
             "pl": item.record.pl,
@@ -578,7 +629,7 @@ def api_screener(
             "debt_to_equity": item.record.debt_to_equity,
             "drawdown_52w": item.record.drawdown_52w,
             "updated_at": _iso(item.record.updated_at),
-            "valuation": asdict(item.valuation),
+            "valuation": _valuation_to_dict(item.valuation),
         }
         for item in report.items
     ]
