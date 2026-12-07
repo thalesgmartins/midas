@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.15.1](https://github.com/thalesgmartins/midas/compare/v0.15.0...v0.15.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **pluggy:** priorizar quantidade do ledger em RV para evitar duplicação por aluguel ([562005b](https://github.com/thalesgmartins/midas/commit/562005b6480d597ca6fb64b83a4e3bb560f365ff))
+* **pluggy:** priorizar quantidade do ledger em RV para evitar duplicação por aluguel ([4630f7b](https://github.com/thalesgmartins/midas/commit/4630f7bd37a29f1776f41f0852fe67a41dd0fd44))
+
 ## [0.15.0](https://github.com/thalesgmartins/midas/compare/v0.14.0...v0.15.0) (2026-12-07)
 
 
