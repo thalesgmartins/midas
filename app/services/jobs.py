@@ -73,6 +73,26 @@ def reset_all() -> None:
         _jobs.clear()
 
 
+def list_states() -> dict[str, dict[str, object]]:
+    """Retorna um snapshot serializável do último estado de todos os jobs em memória.
+
+    Returns:
+        Mapa ``nome_do_job -> {status, done, total, message, started_at, finished_at}``.
+    """
+    with _lock:
+        result: dict[str, dict[str, object]] = {}
+        for name, st in sorted(_jobs.items()):
+            result[name] = {
+                "status": st.status,
+                "done": st.done,
+                "total": st.total,
+                "message": st.message,
+                "started_at": st.started_at.isoformat() if st.started_at else None,
+                "finished_at": st.finished_at.isoformat() if st.finished_at else None,
+            }
+        return result
+
+
 def trigger(name: str, fn: JobFn, initial_message: str = "Iniciando...") -> JobState:
     """Dispara ``fn`` em thread separada se a tarefa ainda não estiver em execução.
 
