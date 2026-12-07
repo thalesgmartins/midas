@@ -240,7 +240,24 @@ def _ensure_class(
     return cls_id
 
 
-def _reconcile_rv_avg_price(session: Session, asset: Asset, active_qty: float) -> None:
+def _reconcile_rv_position(
+    session: Session,
+    asset: Asset,
+    pluggy_qty: float,
+) -> None:
+    """Reconcilia quantidade e preço médio de um ativo RV usando o ledger.
+
+    Quando o ativo possui histórico no ledger com posição positiva, a quantidade
+    do ledger prevalece sobre o saldo bruto retornado pela Pluggy — evitando
+    duplicação de ações alugadas (BTC / custódia remunerada) reportadas em
+    dobro por conectores Open Finance. Sem histórico ou com ledger zerado, usa
+    ``pluggy_qty`` como fallback.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        asset: Entidade ``Asset`` de renda variável a atualizar.
+        pluggy_qty: Quantidade consolidada retornada pela API da Pluggy.
+    """
     txs = list(
         session.exec(
             select(Transaction)
@@ -249,7 +266,9 @@ def _reconcile_rv_avg_price(session: Session, asset: Asset, active_qty: float) -
         ).all()
     )
     if not txs:
+        asset.quantity = round(pluggy_qty, 6)
         return
+
     entries = [
         ledger.LedgerEntry(
             trade_date=t.trade_date,
@@ -262,9 +281,27 @@ def _reconcile_rv_avg_price(session: Session, asset: Asset, active_qty: float) -
         for t in txs
     ]
     calc = ledger.compute_position_from_ledger(entries)
-    qty_matches = abs(calc.quantity - active_qty) <= 1e-4
-    if calc.avg_price > 0 and (qty_matches or asset.avg_price <= 0):
-        asset.avg_price = calc.avg_price
+    if calc.quantity > 0:
+        if abs(calc.quantity - pluggy_qty) > 1e-4:
+            logger.warning(
+                "Divergência de quantidade em %s (Pluggy=%s vs Ledger=%s); "
+                "usando quantidade do Ledger (possível aluguel/BTC).",
+                asset.ticker,
+                pluggy_qty,
+                calc.quantity,
+            )
+        asset.quantity = round(calc.quantity, 6)
+        if calc.avg_price > 0:
+            asset.avg_price = calc.avg_price
+        return
+
+    logger.warning(
+        "Ledger zerado para %s enquanto Pluggy reporta %s cotas ativas; "
+        "mantendo quantidade da Pluggy como fallback.",
+        asset.ticker,
+        pluggy_qty,
+    )
+    asset.quantity = round(pluggy_qty, 6)
 
 
 def sync_from_pluggy(
@@ -276,7 +313,9 @@ def sync_from_pluggy(
     """Sincroniza posições, transações e proventos da Pluggy para o Midas.
 
     Preserva configurações manuais do usuário (peso, preço teto manual, status
-    ``em_revisao``, segmento e notas), deduplica transações/proventos por
+    ``em_revisao``, segmento e notas), prioriza a quantidade do ledger em ativos
+    de renda variável quando houver histórico (evitando duplicação de ações
+    alugadas/BTC pela Pluggy), deduplica transações/proventos por
     ``external_id`` e atualiza o snapshot diário de cotas.
 
     Args:
@@ -428,11 +467,10 @@ def sync_from_pluggy(
             assets_created += 1
         else:
             assets_updated += 1
-        asset.quantity = round(qty, 6)
+        _reconcile_rv_position(session, asset, qty)
         if unit_price > 0 and asset.current_price <= 0:
             asset.current_price = round(unit_price, 4)
             asset.price_updated_at = now
-        _reconcile_rv_avg_price(session, asset, qty)
         session.add(asset)
 
     for closed_ticker in seen_closed_rv - set(active_rv.keys()):
