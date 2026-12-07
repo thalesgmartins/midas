@@ -909,3 +909,206 @@ def test_rebuild_portfolio_snapshots_rv_rf_cdi_income_and_idempotency() -> None:
         assert snaps[date(2026, 1, 13)].total_value == pytest.approx(1441.0, abs=0.05)
         assert snaps[date(2026, 1, 13)].income_received == pytest.approx(14.40)
         assert snaps[date(2026, 1, 13)].quota_value > 111.0
+
+
+def test_sync_from_pluggy_prefers_ledger_quantity_for_rented_shares(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Usa quantidade do ledger quando a Pluggy duplica ações alugadas (BTC)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth":
+            return httpx.Response(200, content=orjson.dumps({"apiKey": "k-rent"}))
+        if request.url.path == "/investments":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "totalPages": 1,
+                        "results": [
+                            {
+                                "id": "inv-egie",
+                                "type": "EQUITY",
+                                "subtype": "STOCK",
+                                "code": "EGIE3",
+                                "quantity": 12,
+                                "value": 25.95,
+                                "balance": 311.4,
+                                "status": "ACTIVE",
+                            },
+                            {
+                                "id": "inv-itsa",
+                                "type": "EQUITY",
+                                "subtype": "STOCK",
+                                "code": "ITSA3",
+                                "quantity": 14,
+                                "value": 13.84,
+                                "balance": 193.76,
+                                "status": "ACTIVE",
+                            },
+                        ],
+                    }
+                ),
+            )
+        if request.url.path == "/investments/inv-egie/transactions":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "results": [
+                            {
+                                "id": "tx-egie-1",
+                                "type": "BUY",
+                                "quantity": 4,
+                                "value": 28.00,
+                                "amount": 112.00,
+                                "netAmount": 112.00,
+                                "tradeDate": "2026-10-01T00:00:00.000Z",
+                            },
+                            {
+                                "id": "tx-egie-2",
+                                "type": "BUY",
+                                "quantity": 2,
+                                "value": 26.50,
+                                "amount": 53.00,
+                                "netAmount": 53.00,
+                                "tradeDate": "2026-11-01T00:00:00.000Z",
+                            },
+                        ]
+                    }
+                ),
+            )
+        if request.url.path == "/investments/inv-itsa/transactions":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "results": [
+                            {
+                                "id": "tx-itsa-1",
+                                "type": "BUY",
+                                "quantity": 10,
+                                "value": 12.00,
+                                "amount": 120.00,
+                                "netAmount": 120.00,
+                                "tradeDate": "2026-10-05T00:00:00.000Z",
+                            }
+                        ]
+                    }
+                ),
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    with (
+        caplog.at_level("WARNING", logger="app.services.pluggy_sync"),
+        patch("app.core.config.PLUGGY_CLIENT_ID", "cli-1"),
+        patch("app.core.config.PLUGGY_CLIENT_SECRET", "sec-1"),
+        patch("app.core.config.PLUGGY_ITEM_ID", "item-rent"),
+        Session(engine) as session,
+    ):
+        pluggy_sync.sync_from_pluggy(session, transport=transport)
+        egie = session.exec(select(Asset).where(Asset.ticker == "EGIE3")).first()
+        itsa = session.exec(select(Asset).where(Asset.ticker == "ITSA3")).first()
+
+    assert egie is not None
+    assert egie.quantity == pytest.approx(6.0)
+    assert egie.avg_price == pytest.approx(27.50)
+
+    assert itsa is not None
+    assert itsa.quantity == pytest.approx(10.0)
+    assert itsa.avg_price == pytest.approx(12.00)
+
+    assert "Divergência de quantidade em EGIE3" in caplog.text
+    assert "Divergência de quantidade em ITSA3" in caplog.text
+
+
+def test_sync_from_pluggy_falls_back_to_pluggy_qty_without_positive_ledger(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Sem histórico ou com ledger zerado, mantém a quantidade da Pluggy."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth":
+            return httpx.Response(200, content=orjson.dumps({"apiKey": "k-fb"}))
+        if request.url.path == "/investments":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "totalPages": 1,
+                        "results": [
+                            {
+                                "id": "inv-taee",
+                                "type": "EQUITY",
+                                "subtype": "STOCK",
+                                "code": "TAEE11",
+                                "quantity": 15,
+                                "value": 35.0,
+                                "balance": 525.0,
+                                "status": "ACTIVE",
+                            },
+                            {
+                                "id": "inv-wizc",
+                                "type": "EQUITY",
+                                "subtype": "STOCK",
+                                "code": "WIZC3",
+                                "quantity": 20,
+                                "value": 7.0,
+                                "balance": 140.0,
+                                "status": "ACTIVE",
+                            },
+                        ],
+                    }
+                ),
+            )
+        if request.url.path == "/investments/inv-taee/transactions":
+            return httpx.Response(200, content=orjson.dumps({"results": []}))
+        if request.url.path == "/investments/inv-wizc/transactions":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "results": [
+                            {
+                                "id": "tx-wizc-1",
+                                "type": "BUY",
+                                "quantity": 5,
+                                "value": 6.0,
+                                "amount": 30.0,
+                                "netAmount": 30.0,
+                                "tradeDate": "2026-09-01T00:00:00.000Z",
+                            },
+                            {
+                                "id": "tx-wizc-2",
+                                "type": "SELL",
+                                "quantity": 5,
+                                "value": 6.5,
+                                "amount": 32.5,
+                                "netAmount": 32.5,
+                                "tradeDate": "2026-09-15T00:00:00.000Z",
+                            },
+                        ]
+                    }
+                ),
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    with (
+        caplog.at_level("WARNING", logger="app.services.pluggy_sync"),
+        patch("app.core.config.PLUGGY_CLIENT_ID", "cli-1"),
+        patch("app.core.config.PLUGGY_CLIENT_SECRET", "sec-1"),
+        patch("app.core.config.PLUGGY_ITEM_ID", "item-fb"),
+        Session(engine) as session,
+    ):
+        pluggy_sync.sync_from_pluggy(session, transport=transport)
+        taee = session.exec(select(Asset).where(Asset.ticker == "TAEE11")).first()
+        wizc = session.exec(select(Asset).where(Asset.ticker == "WIZC3")).first()
+
+    assert taee is not None
+    assert taee.quantity == pytest.approx(15.0)
+
+    assert wizc is not None
+    assert wizc.quantity == pytest.approx(20.0)
+    assert "Ledger zerado para WIZC3" in caplog.text
