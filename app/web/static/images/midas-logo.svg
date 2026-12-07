@@ -1,12 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="1.5" y="1.5" width="61" height="61" rx="2" fill="#050505" stroke="#3A3A40" stroke-width="1.5"/>
-  <!-- Corner registration ticks -->
-  <path d="M6 12V6H12M52 6H58V12M6 52V58H12M52 58H58V52" stroke="#4E4E54" stroke-width="1.2"/>
-  <!-- Precision M telemetry stroke -->
-  <path d="M16 46V21L28 34L38 24L48 17V46" stroke="#F4F4F5" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <path d="M41.5 17H48V23.5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
-  <!-- Data nodes -->
-  <rect x="14.5" y="44.5" width="3" height="3" fill="#8E8E93"/>
-  <rect x="26.5" y="32.5" width="3" height="3" fill="#8E8E93"/>
-  <rect x="46.5" y="15.5" width="3" height="3" fill="#22C55E"/>
+  <defs>
+    <!-- Mask in ellipse local space (already rotated -28 deg): occludes only the back half behind the sphere -->
+    <mask id="midas-ring-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#ffffff"/>
+      <path d="M 13.8 32 A 18.2 18.2 0 0 1 50.2 32 Z" fill="#000000"/>
+    </mask>
+    <!-- Mask in root space: subtracts +18 deg eclipse shadow and front orbital knockout channel -->
+    <mask id="midas-crescent-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <circle cx="32" cy="32" r="16.5" fill="#ffffff"/>
+      <circle cx="39.8" cy="34.5" r="15.2" fill="#000000"/>
+      <path d="M 7.5 32 A 24.5 8.2 0 0 0 56.5 32" transform="rotate(-28 32 32)" stroke="#000000" stroke-width="5.4"/>
+    </mask>
+  </defs>
+
+  <!-- Minted circular coin void -->
+  <circle cx="32" cy="32" r="30.25" fill="#050505" stroke="#45454d" stroke-width="1.5"/>
+
+  <!-- Subtle cardinal registration ticks (visible at 64px) -->
+  <path d="M 32 4.5 V 8 M 32 56 V 59.5 M 4.5 32 H 8 M 56 32 H 59.5" stroke="#45454d" stroke-width="1.25" stroke-linecap="square"/>
+
+  <!-- Chiaroscuro eclipsed sphere crescent -->
+  <circle cx="32" cy="32" r="16.5" fill="#f5f5f7" mask="url(#midas-crescent-mask)"/>
+
+  <!-- Single continuous orbital ring (-28 deg) with seamless over/under occlusion -->
+  <ellipse cx="32" cy="32" rx="24.5" ry="8.2" transform="rotate(-28 32 32)" stroke="#f5f5f7" stroke-width="2.2" mask="url(#midas-ring-mask)"/>
 </svg>
