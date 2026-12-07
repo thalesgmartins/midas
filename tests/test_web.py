@@ -336,7 +336,7 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert login.status_code == 200
         assert "midas-logo.svg?v=2" in login.text
         assert "favicon.svg?v=2" in login.text
-        assert "midas.css?v=6" in login.text
+        assert "midas.css?v=7" in login.text
 
         # Importa carteira de exemplo para popular / e /estatisticas
         with SAMPLE_CSV.open("rb") as fh:
@@ -351,10 +351,10 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert dash.status_code == 200
         assert "midas-logo.svg?v=2" in dash.text
         assert "favicon.svg?v=2" in dash.text
-        assert "midas.css?v=6" in dash.text
-        assert "midas.js?v=4" in dash.text
+        assert "midas.css?v=7" in dash.text
+        assert "midas.js?v=5" in dash.text
         # Script anti-FOUC aparece antes de midas.css
-        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=6")
+        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=7")
         assert 'id="privacy-toggle"' in dash.text
         assert 'aria-pressed="false"' in dash.text
         assert "mdi-eye-outline" in dash.text
