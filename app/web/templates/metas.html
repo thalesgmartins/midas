@@ -11,7 +11,7 @@
   </p>
 </div>
 
-<div class="pc-frame p-6 max-w-3xl">
+<div class="pc-frame p-6 max-w-5xl">
   {% if request.query_params.get('ok') %}
     <div class="mb-4 px-3.5 py-2.5 bg-sage/15 border border-sage/30 text-sage text-xs font-medium">
       Metas e bandas salvas com sucesso.
@@ -82,7 +82,7 @@
 
       <div class="pc-metas-range">
         <span class="pc-metas-mobile-label pc-kicker mr-2">Faixa:</span>
-        <span data-role="preview" class="num text-xs text-offwhite bg-deep border border-white/[0.08] px-2.5 py-1 inline-block">
+        <span data-role="preview" class="num text-xs text-offwhite bg-deep border border-white/[0.08] px-2.5 py-1 inline-block whitespace-nowrap">
           {{ '%g'|format(low_init|round(1))|replace('.', ',') }}% — {{ '%g'|format(high_init|round(1))|replace('.', ',') }}%
         </span>
       </div>
