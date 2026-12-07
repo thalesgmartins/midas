@@ -1,46 +1,172 @@
 {% extends "base.html" %}
-{% block title %}Metas — Midas{% endblock %}
+{% block title %}Metas &amp; Bandas — Midas{% endblock %}
 {% block content %}
-<div class="pc-frame p-6 max-w-2xl">
-  <h1 class="font-bold text-3xl text-offwhite mb-1 leading-none">
-    Metas de Alocação
+<div class="mb-6">
+  <div class="pc-kicker mb-1.5">Configuração · Rebalanceamento</div>
+  <h1 class="font-bold text-3xl text-offwhite leading-none">
+    Metas &amp; Bandas Assimétricas
   </h1>
-  <p class="text-xs text-muted mb-5">
-    Escolha entre banda fixa em pontos percentuais (<span class="num">± p.p.</span>) ou banda relativa <span class="text-offwhite">Metade / Dobro</span> (mínimo metade da meta, máximo o dobro).
+  <p class="text-xs text-muted mt-1.5">
+    Defina metas percentuais e bandas separadas de tolerância (<span class="num">Baixo - p.p.</span> / <span class="num">Alto + p.p.</span>) ou regra relativa <span class="text-offwhite">Metade / Dobro</span>.
   </p>
+</div>
+
+<div class="pc-frame p-6 max-w-3xl">
   {% if request.query_params.get('ok') %}
-    <div class="mb-4 px-3.5 py-2 rounded-xl bg-sage/15 border border-sage/30 text-sage text-xs font-medium">Metas salvas com sucesso.</div>
+    <div class="mb-4 px-3.5 py-2.5 bg-sage/15 border border-sage/30 text-sage text-xs font-medium">
+      Metas e bandas salvas com sucesso.
+    </div>
   {% endif %}
   {% if request.query_params.get('warn') == 'soma' %}
-    <div class="mb-4 px-3.5 py-2 rounded-xl bg-amber-400/10 border border-amber-400/30 text-amber-300 text-xs font-medium">Atenção: a soma das metas está diferente de 100%.</div>
-  {% endif %}
-  <form method="post" class="space-y-3">
-    <div class="grid grid-cols-12 gap-3 text-[11px] uppercase tracking-wider text-muted pb-1 border-b border-white/[0.08]">
-      <span class="col-span-3">Classe</span>
-      <span class="col-span-2">Meta (%)</span>
-      <span class="col-span-4">Regra da Banda</span>
-      <span class="col-span-3">Banda (± p.p.)</span>
+    <div class="mb-4 px-3.5 py-2.5 bg-amber-400/10 border border-amber-400/30 text-amber-300 text-xs font-medium">
+      Atenção: a soma das metas está diferente de 100%.
     </div>
+  {% endif %}
+
+  <form id="metas-form" method="post" class="space-y-3">
+    <div class="hidden md:grid grid-cols-12 gap-3 pc-kicker pb-2 border-b border-white/[0.08]">
+      <span class="col-span-2">Classe</span>
+      <span class="col-span-2">Meta (%)</span>
+      <span class="col-span-3">Regra</span>
+      <span class="col-span-2">Baixo (- p.p.)</span>
+      <span class="col-span-1">Alto (+ p.p.)</span>
+      <span class="col-span-2 text-right">Faixa</span>
+    </div>
+
     {% for c in classes %}
-    <div class="grid grid-cols-12 gap-3 items-center py-1">
-      <span class="col-span-3 text-sm font-medium text-offwhite">{{ c.name }}</span>
-      <input name="target_{{ c.id }}" value="{{ '%g'|format(c.target_pct) }}"
-             class="col-span-2 num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-sm text-offwhite">
-      <select name="mode_{{ c.id }}"
-              class="col-span-4 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
-        <option value="pp" {{ 'selected' if c.band_mode.value == 'pp' else '' }}>Fixa (± p.p.)</option>
-        <option value="half_double" {{ 'selected' if c.band_mode.value == 'half_double' else '' }}>Metade / Dobro (½× a 2×)</option>
-      </select>
-      <input name="band_{{ c.id }}" value="{{ '%g'|format(c.band_pp) }}"
-             class="col-span-3 num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-sm text-offwhite">
+    {% set eff_down = c.band_down_pp if c.band_down_pp is not none else c.band_pp %}
+    {% set eff_up = c.band_up_pp if c.band_up_pp is not none else c.band_pp %}
+    {% set is_hd = c.band_mode.value == 'half_double' %}
+    {% set low_init = (c.target_pct / 2) if is_hd else ([0.0, c.target_pct - eff_down]|max) %}
+    {% set high_init = ([100.0, c.target_pct * 2]|min) if is_hd else ([100.0, c.target_pct + eff_up]|min) %}
+    <div class="meta-row grid grid-cols-1 md:grid-cols-12 gap-3 items-center py-2.5 border-b border-white/[0.06] last:border-0">
+      <div class="md:col-span-2 text-sm font-medium text-offwhite">
+        {{ c.name }}
+      </div>
+
+      <label class="md:col-span-2 block">
+        <span class="md:hidden pc-kicker block mb-1">Meta (%)</span>
+        <input name="target_{{ c.id }}"
+               value="{{ '%g'|format(c.target_pct) }}"
+               data-role="target"
+               class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite">
+      </label>
+
+      <label class="md:col-span-3 block">
+        <span class="md:hidden pc-kicker block mb-1">Regra da Banda</span>
+        <select name="mode_{{ c.id }}"
+                data-role="mode"
+                class="w-full bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-xs text-offwhite">
+          <option value="pp" {{ 'selected' if not is_hd else '' }}>Fixa (p.p.)</option>
+          <option value="half_double" {{ 'selected' if is_hd else '' }}>Metade / Dobro (½×–2×)</option>
+        </select>
+      </label>
+
+      <label class="md:col-span-2 block">
+        <span class="md:hidden pc-kicker block mb-1">Baixo (- p.p.)</span>
+        <input name="down_{{ c.id }}"
+               value="{{ '%g'|format(eff_down) }}"
+               data-role="down"
+               {{ 'disabled' if is_hd else '' }}
+               class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
+      </label>
+
+      <label class="md:col-span-1 block">
+        <span class="md:hidden pc-kicker block mb-1">Alto (+ p.p.)</span>
+        <input name="up_{{ c.id }}"
+               value="{{ '%g'|format(eff_up) }}"
+               data-role="up"
+               {{ 'disabled' if is_hd else '' }}
+               class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
+      </label>
+
+      <div class="md:col-span-2 md:text-right">
+        <span class="md:hidden pc-kicker mr-2">Faixa:</span>
+        <span data-role="preview" class="num text-xs text-offwhite bg-deep border border-white/[0.08] px-2.5 py-1 inline-block">
+          {{ '%g'|format(low_init|round(1))|replace('.', ',') }}% — {{ '%g'|format(high_init|round(1))|replace('.', ',') }}%
+        </span>
+      </div>
     </div>
     {% endfor %}
-    <div class="pt-3 flex items-center justify-between border-t border-white/[0.08]">
-      <p class="text-xs text-muted">Soma das metas: <span class="num font-semibold text-offwhite">{{ classes|sum(attribute='target_pct') }}%</span></p>
-      <button class="bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-5 py-2 text-sm font-medium transition-colors">
+
+    {% set init_sum = classes|sum(attribute='target_pct') %}
+    {% set sum_ok = (init_sum - 100.0)|abs <= 0.1 %}
+    <div class="pt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08]">
+      <div class="flex items-center gap-2 text-xs text-muted">
+        <span>Soma das metas:</span>
+        <span id="metas-sum-badge"
+              class="pc-tag num px-2.5 py-1 {{ 'bg-sage/15 text-sage' if sum_ok else 'bg-amber-400/15 text-amber-400' }}">
+          {{ '%g'|format(init_sum|round(1))|replace('.', ',') }}%
+        </span>
+      </div>
+      <button type="submit" class="pc-btn-primary px-5 py-2.5 text-sm">
         Salvar metas
       </button>
     </div>
   </form>
 </div>
+
+<script>
+  (function () {
+    var form = document.getElementById("metas-form");
+    if (!form) return;
+
+    function parseNum(raw) {
+      var cleaned = String(raw || "").trim().replace(",", ".");
+      var num = parseFloat(cleaned);
+      return Number.isFinite(num) && num >= 0 ? num : 0;
+    }
+
+    function fmtPct(val) {
+      var rounded = Math.round(val * 10) / 10;
+      return String(rounded).replace(".", ",") + "%";
+    }
+
+    function updateAll() {
+      var rows = form.querySelectorAll(".meta-row");
+      var sum = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i];
+        var targetEl = row.querySelector('[data-role="target"]');
+        var modeEl = row.querySelector('[data-role="mode"]');
+        var downEl = row.querySelector('[data-role="down"]');
+        var upEl = row.querySelector('[data-role="up"]');
+        var prevEl = row.querySelector('[data-role="preview"]');
+        if (!targetEl || !modeEl || !downEl || !upEl || !prevEl) continue;
+
+        var target = parseNum(targetEl.value);
+        sum += target;
+        var isHd = modeEl.value === "half_double";
+        downEl.disabled = isHd;
+        upEl.disabled = isHd;
+        downEl.classList.toggle("opacity-60", isHd);
+        upEl.classList.toggle("opacity-60", isHd);
+
+        var low, high;
+        if (isHd) {
+          low = Math.max(0, target / 2);
+          high = Math.min(100, target * 2);
+        } else {
+          low = Math.max(0, target - parseNum(downEl.value));
+          high = Math.min(100, target + parseNum(upEl.value));
+        }
+        prevEl.textContent = fmtPct(low) + " — " + fmtPct(high);
+      }
+
+      var badge = document.getElementById("metas-sum-badge");
+      if (badge) {
+        badge.textContent = fmtPct(sum);
+        var ok = Math.abs(sum - 100) <= 0.1;
+        badge.classList.toggle("bg-sage/15", ok);
+        badge.classList.toggle("text-sage", ok);
+        badge.classList.toggle("bg-amber-400/15", !ok);
+        badge.classList.toggle("text-amber-400", !ok);
+      }
+    }
+
+    form.addEventListener("input", updateAll);
+    form.addEventListener("change", updateAll);
+    updateAll();
+  })();
+</script>
 {% endblock %}

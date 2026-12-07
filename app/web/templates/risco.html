@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Risco & Cenários — Midas{% endblock %}
+{% block title %}Risco &amp; Cenários — Midas{% endblock %}
 {% block content %}
   <!-- Cabeçalho + Botão de Histórico -->
-  <section class="flex flex-wrap items-end justify-between gap-4 mb-6 pb-5 border-b border-white/[0.08]">
+  <section class="flex flex-wrap items-end justify-between gap-4 mb-4 pb-5 border-b border-white/[0.08]">
     <div>
       <h1 class="text-3xl font-bold text-offwhite leading-none">
         Estatística, Risco &amp; Cenários
@@ -18,15 +18,24 @@
         {% endif %}
       </div>
       <button hx-post="/risco/atualizar" hx-target="#risk-msg"
-              class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
+              class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-sm">
         <i class="mdi mdi-history text-base leading-none"></i>
         <span>Atualizar histórico (2 anos)</span>
       </button>
     </div>
   </section>
 
+  <!-- Âncoras rápidas de navegação -->
+  <nav aria-label="Atalhos da página Risco" class="flex flex-wrap items-center gap-2 mb-6 text-xs">
+    <a href="#cenarios" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Cenários</a>
+    <a href="#insights-corr" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Insights Correlação</a>
+    <a href="#matriz-corr" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Matriz</a>
+    <a href="#risco-ativos" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Risco por Ativo</a>
+    <a href="#projecao-metas" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Projeção de Metas</a>
+  </nav>
+
   {% if not r.has_history %}
-    <div class="bg-surface border border-white/[0.08] rounded-2xl p-8 text-center mb-6">
+    <div class="pc-frame p-8 text-center mb-6">
       <i class="mdi mdi-chart-bell-curve-cumulative text-4xl text-marine"></i>
       <h2 class="text-base font-semibold text-offwhite mt-3">Histórico de preços ainda não carregado</h2>
       <p class="text-xs text-muted mt-1 max-w-md mx-auto">
@@ -52,7 +61,7 @@
 
       <div class="pc-frame p-5">
         <div class="pc-kicker">VaR 30 dias (95% de confiança)</div>
-        <div class="num text-2xl font-semibold text-amber-400 mt-2">-{{ r.var_95_30d_brl|brl }}</div>
+        <div class="num text-2xl font-semibold text-amber-400 mt-2" data-sensitive>-{{ r.var_95_30d_brl|brl }}</div>
         <div class="text-xs text-muted mt-1.5">
           (<span class="num">{{ r.var_95_30d_pct|pct(1) }}</span>) limite em 95% dos meses
         </div>
@@ -70,7 +79,7 @@
     </section>
 
     <!-- Guia Rápido de Leitura (1 clique, sem poluir a tela) -->
-    <details class="bg-surface border border-white/[0.08] rounded-2xl p-4 mb-6 group">
+    <details class="pc-frame p-4 mb-6 group">
       <summary class="cursor-pointer text-xs font-medium text-offwhite flex items-center justify-between list-none">
         <span class="flex items-center gap-2">
           <i class="mdi mdi-help-circle-outline text-marine text-base"></i>
@@ -87,21 +96,22 @@
     </details>
 
     <!-- Cone de Cenários (30d, 90d, 12m) -->
-    <section class="bg-hero border border-marine/25 rounded-2xl p-6 mb-6">
+    <section id="cenarios" class="pc-frame pc-frame--hero p-6 mb-6 scroll-mt-20">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div>
+          <div class="pc-kicker mb-1">Bootstrap Histórico</div>
           <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
             <i class="mdi mdi-chart-timeline-variant text-sage text-base"></i>
             <span>Cone de Cenários (Faixa Provável — Bootstrap Histórico)</span>
           </h2>
           <p class="text-xs text-muted mt-0.5">
-            Patrimônio atual de <span class="num text-offwhite">{{ r.total_value|brl }}</span> projetado sem novos aportes (percentis 10%, 50% e 90%).
+            Patrimônio atual de <span class="num text-offwhite" data-sensitive>{{ r.total_value|brl }}</span> projetado sem novos aportes (percentis 10%, 50% e 90%).
           </p>
         </div>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         {% for sc in r.scenarios %}
-        <div class="bg-ink/65 border border-white/[0.08] rounded-xl p-4">
+        <div class="bg-deep border border-white/[0.08] p-4">
           <div class="flex items-center justify-between mb-3">
             <span class="text-sm font-semibold text-offwhite">{{ sc.label }}</span>
             <span class="text-[11px] text-muted">{{ sc.trading_days }} pregões</span>
@@ -109,15 +119,15 @@
           <div class="space-y-2 text-xs">
             <div class="flex justify-between items-baseline">
               <span class="text-rose-400">Pessimista (P10)</span>
-              <span class="num text-offwhite font-medium">{{ sc.p10_value|brl }} <span class="text-rose-400">({{ '%+.1f%%'|format(sc.p10_pct)|replace('.', ',') }})</span></span>
+              <span class="num text-offwhite font-medium"><span data-sensitive>{{ sc.p10_value|brl }}</span> <span class="text-rose-400">({{ '%+.1f%%'|format(sc.p10_pct)|replace('.', ',') }})</span></span>
             </div>
             <div class="flex justify-between items-baseline py-1 border-y border-white/[0.06]">
               <span class="text-marine font-medium">Mediana (P50)</span>
-              <span class="num text-offwhite font-semibold">{{ sc.p50_value|brl }} <span class="text-marine">({{ '%+.1f%%'|format(sc.p50_pct)|replace('.', ',') }})</span></span>
+              <span class="num text-offwhite font-semibold"><span data-sensitive>{{ sc.p50_value|brl }}</span> <span class="text-marine">({{ '%+.1f%%'|format(sc.p50_pct)|replace('.', ',') }})</span></span>
             </div>
             <div class="flex justify-between items-baseline">
               <span class="text-sage">Otimista (P90)</span>
-              <span class="num text-offwhite font-medium">{{ sc.p90_value|brl }} <span class="text-sage">({{ '%+.1f%%'|format(sc.p90_pct)|replace('.', ',') }})</span></span>
+              <span class="num text-offwhite font-medium"><span data-sensitive>{{ sc.p90_value|brl }}</span> <span class="text-sage">({{ '%+.1f%%'|format(sc.p90_pct)|replace('.', ',') }})</span></span>
             </div>
           </div>
         </div>
@@ -125,13 +135,92 @@
       </div>
     </section>
 
+    <!-- 3 Cartões Executivos: Insights de Correlação -->
+    {% if r.correlation_insights %}
+    <section id="insights-corr" class="mb-6 scroll-mt-20">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <div class="pc-kicker">Diagnóstico Executivo de Diversificação</div>
+          <h2 class="text-sm font-semibold text-offwhite mt-0.5">Insights Acionáveis de Correlação</h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          {% if r.effective_bets is not none %}
+          <span class="pc-tag px-2.5 py-1 bg-surface border border-white/[0.12] text-offwhite num">
+            N_eff: {{ '%.1f'|format(r.effective_bets)|replace('.', ',') }} apostas independentes
+          </span>
+          {% endif %}
+          {% if r.avg_pairwise_corr is not none %}
+          <span class="pc-tag px-2.5 py-1 bg-deep border border-white/[0.08] text-muted num">
+            ρ médio: {{ '%.2f'|format(r.avg_pairwise_corr)|replace('.', ',') }}
+          </span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {% for ins in r.correlation_insights %}
+        <article class="pc-frame p-5 flex flex-col justify-between gap-3">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-2">
+              {% if ins.type == 'concentracao' %}
+                <span class="pc-kicker text-amber-400">01 · Concentração</span>
+                <i class="mdi mdi-layers-triple-outline text-amber-400"></i>
+              {% elif ins.type == 'escudo' %}
+                <span class="pc-kicker text-sage">02 · Escudo Real</span>
+                <i class="mdi mdi-shield-check-outline text-sage"></i>
+              {% else %}
+                <span class="pc-kicker">03 · Ação Sugerida</span>
+                <i class="mdi mdi-compass-outline text-offwhite"></i>
+              {% endif %}
+            </div>
+            <h3 class="text-sm font-semibold text-offwhite mb-1.5">{{ ins.title }}</h3>
+            <p class="text-xs text-muted leading-relaxed">{{ ins.summary }}</p>
+          </div>
+
+          {% if ins.type == 'concentracao' and r.correlation_clusters %}
+          <div class="pt-2.5 border-t border-white/[0.06] flex flex-wrap gap-1.5">
+            {% for cl in r.correlation_clusters[:2] %}
+            <span class="pc-tag px-2 py-0.5 num {{ 'bg-rose-500/15 text-rose-400' if cl.severity == 'duplicado' else 'bg-amber-400/15 text-amber-400' }}">
+              {{ cl.ticker_a }}×{{ cl.ticker_b }} ({{ '%.2f'|format(cl.corr)|replace('.', ',') }})
+            </span>
+            {% endfor %}
+          </div>
+          {% elif ins.type == 'escudo' %}
+          <div class="pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            {% if r.effective_bets is not none %}
+            <span class="num text-sage font-medium">N_eff {{ '%.1f'|format(r.effective_bets)|replace('.', ',') }} / {{ r.asset_risks|length }} RV</span>
+            {% endif %}
+            {% if r.correlation_shields %}
+            <span class="pc-tag px-2 py-0.5 bg-sage/15 text-sage num">{{ r.correlation_shields[0].ticker }} ({{ '%.2f'|format(r.correlation_shields[0].corr)|replace('.', ',') }})</span>
+            {% endif %}
+          </div>
+          {% elif ins.type == 'acao' %}
+          <div class="pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center gap-3 text-xs">
+            <a href="/" class="text-offwhite hover:text-sage underline font-medium">Simular aporte →</a>
+            <a href="/screener?escopo=qualidade" class="text-muted hover:text-offwhite underline">Screener qualidade →</a>
+          </div>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
     <!-- Correlação (Matriz + Pares Críticos) -->
-    <section class="grid grid-cols-1 xl:grid-cols-12 gap-5 mb-6">
-      <div class="xl:col-span-8 bg-surface border border-white/[0.08] rounded-2xl p-6 overflow-x-auto">
-        <h2 class="text-sm font-semibold text-offwhite mb-3 flex items-center gap-2">
-          <i class="mdi mdi-grid text-marine"></i>
-          <span>Matriz de Correlação (Top {{ r.corr_tickers|length }} ativos)</span>
-        </h2>
+    <section id="matriz-corr" class="grid grid-cols-1 xl:grid-cols-12 gap-5 mb-6 scroll-mt-20">
+      <div class="xl:col-span-8 pc-frame p-6 overflow-x-auto">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
+            <i class="mdi mdi-grid text-marine"></i>
+            <span>Matriz de Correlação (Top {{ r.corr_tickers|length }} ativos)</span>
+          </h2>
+          <div class="flex flex-wrap items-center gap-2 text-[11px] num text-muted">
+            <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color: var(--pc-accent);"></span> &le;0,10 Proteção</span>
+            <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color: var(--pc-text-meta);"></span> 0,11–0,39 Neutro</span>
+            <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color: var(--pc-warn);"></span> 0,40–0,59 Atenção</span>
+            <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color: var(--pc-danger);"></span> &ge;0,60 Crítico</span>
+          </div>
+        </div>
         <table class="w-full text-[11px] num">
           <thead>
             <tr>
@@ -168,7 +257,7 @@
       </div>
 
       <div class="xl:col-span-4 space-y-5">
-        <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
+        <div class="pc-frame p-5">
           <h3 class="text-sm font-semibold text-offwhite mb-3 flex items-center gap-2">
             <i class="mdi mdi-link-variant text-amber-400"></i>
             <span>Pares Mais Correlacionados</span>
@@ -183,11 +272,11 @@
               {% endfor %}
             </ul>
           {% else %}
-            <p class="text-xs text-sage">Nenhum par com correlação alta (>= 0,45). Boa diversificação!</p>
+            <p class="text-xs text-sage">Nenhum par com correlação alta (&ge; 0,45). Boa diversificação!</p>
           {% endif %}
         </div>
 
-        <div class="bg-surface border border-white/[0.08] rounded-2xl p-5">
+        <div class="pc-frame p-5">
           <h3 class="text-sm font-semibold text-offwhite mb-3 flex items-center gap-2">
             <i class="mdi mdi-shield-star-outline text-sage"></i>
             <span>Melhores Diversificadores</span>
@@ -205,7 +294,7 @@
     </section>
 
     <!-- Tabela de Risco por Ativo -->
-    <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto">
+    <section id="risco-ativos" class="pc-frame p-6 mb-6 overflow-x-auto scroll-mt-20">
       <h2 class="text-sm font-semibold text-offwhite mb-4 flex items-center gap-2">
         <i class="mdi mdi-pulse text-marine"></i>
         <span>Risco Histórico por Ativo</span>
@@ -243,7 +332,7 @@
   {% include "partials/benchmarks_card.html" %}
 
   <!-- Projeção de Metas de Patrimônio (sempre visível, interativa via HTMX) -->
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6">
+  <section id="projecao-metas" class="pc-frame p-6 scroll-mt-20">
     <div class="flex flex-wrap items-end justify-between gap-4 mb-5">
       <div>
         <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">

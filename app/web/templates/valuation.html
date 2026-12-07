@@ -30,8 +30,8 @@
   <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
     <div class="pc-frame p-5">
       <div class="pc-kicker">Renda Mensal Estimada</div>
-      <div class="num text-2xl font-semibold text-sage mt-2">{{ v.est_monthly_income|brl }}</div>
-      <div class="text-xs text-muted mt-1.5">Anual (12m): <span class="num text-offwhite">{{ v.est_annual_income|brl }}</span></div>
+      <div class="num text-2xl font-semibold text-sage mt-2" data-sensitive>{{ v.est_monthly_income|brl }}</div>
+      <div class="text-xs text-muted mt-1.5">Anual (12m): <span class="num text-offwhite" data-sensitive>{{ v.est_annual_income|brl }}</span></div>
     </div>
 
     <div class="pc-frame p-5">
@@ -149,7 +149,7 @@
             <span class="text-offwhite">{{ r.dy_pct|pct(1) }}</span>
             <span class="text-muted"> / {{ r.yoc_pct|pct(1) }}</span>
           </td>
-          <td class="py-3 text-right num text-sage">{{ r.est_monthly_income|brl }}</td>
+          <td class="py-3 text-right num text-sage"><span data-sensitive>{{ r.est_monthly_income|brl }}</span></td>
           <td class="py-3 pl-4">
             {% if r.status == 'barato' %}
               <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-sage/15 text-sage font-medium">Barato</span>
@@ -236,7 +236,7 @@
             <span class="text-offwhite">{{ r.dy_pct|pct(1) }}</span>
             <span class="text-muted"> / {{ r.yoc_pct|pct(1) }}</span>
           </td>
-          <td class="py-3 text-right num text-sage">{{ r.est_monthly_income|brl }}</td>
+          <td class="py-3 text-right num text-sage"><span data-sensitive>{{ r.est_monthly_income|brl }}</span></td>
           <td class="py-3 pl-4">
             {% if r.status == 'barato' %}
               <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-sage/15 text-sage font-medium">Barato</span>

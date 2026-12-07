@@ -683,19 +683,41 @@ def eventos_page(
         Resultado da operação.
     """
     ensure_classes(session)
+    raw_page = request.query_params.get("page", "1")
+    try:
+        page_num = max(1, int(raw_page))
+    except ValueError:
+        page_num = 1
+    clean_ticker = ticker.strip().upper()
+    clean_cat = categoria.strip()
+    only_unread = nao_lidos == "1"
     report = events.events_report(
         session,
-        ticker_filter=ticker.strip().upper(),
-        category_filter=categoria.strip(),
-        only_unread=nao_lidos == "1",
+        ticker_filter=clean_ticker,
+        category_filter=clean_cat,
+        only_unread=only_unread,
+        page=page_num,
     )
+    if request.headers.get("HX-Target") == "eventos-more":
+        return templates.TemplateResponse(
+            request,
+            "partials/eventos_items.html",
+            {
+                "ev": report,
+                "ticker": clean_ticker,
+                "categoria": clean_cat,
+                "nao_lidos": only_unread,
+                "oob_counter": True,
+            },
+        )
     ctx = _base_context(request, session, "eventos")
     ctx.update(
         {
             "ev": report,
-            "ticker": ticker.strip().upper(),
-            "categoria": categoria.strip(),
-            "nao_lidos": nao_lidos == "1",
+            "ticker": clean_ticker,
+            "categoria": clean_cat,
+            "nao_lidos": only_unread,
+            "oob_counter": False,
         }
     )
     return templates.TemplateResponse(request, "eventos.html", ctx)
@@ -1032,17 +1054,40 @@ async def metas_save(request: Request, session: SessionDep) -> Response:
         for asset_class in classes:
             target = form.get(f"target_{asset_class.id}")
             band = form.get(f"band_{asset_class.id}")
+            down = form.get(f"down_{asset_class.id}") or form.get(
+                f"band_down_{asset_class.id}"
+            )
+            up = form.get(f"up_{asset_class.id}") or form.get(
+                f"band_up_{asset_class.id}"
+            )
             mode = form.get(f"mode_{asset_class.id}")
             if isinstance(target, str) and target.strip():
                 parsed_target = _parse_number(target)
                 if parsed_target < 0:
                     raise ValueError("A meta percentual não pode ser negativa.")
                 asset_class.target_pct = parsed_target
-            if isinstance(band, str) and band.strip():
+            has_asym = (isinstance(down, str) and bool(down.strip())) or (
+                isinstance(up, str) and bool(up.strip())
+            )
+            if has_asym:
+                if isinstance(down, str) and down.strip():
+                    parsed_down = _parse_number(down)
+                    if parsed_down < 0:
+                        raise ValueError("A banda inferior não pode ser negativa.")
+                    asset_class.band_down_pp = parsed_down
+                    asset_class.band_pp = parsed_down
+                if isinstance(up, str) and up.strip():
+                    parsed_up = _parse_number(up)
+                    if parsed_up < 0:
+                        raise ValueError("A banda superior não pode ser negativa.")
+                    asset_class.band_up_pp = parsed_up
+            elif isinstance(band, str) and band.strip():
                 parsed_band = _parse_number(band)
                 if parsed_band < 0:
                     raise ValueError("A banda de tolerância não pode ser negativa.")
                 asset_class.band_pp = parsed_band
+                asset_class.band_down_pp = parsed_band
+                asset_class.band_up_pp = parsed_band
             if isinstance(mode, str) and mode.strip():
                 asset_class.band_mode = BandMode(mode)
             session.add(asset_class)

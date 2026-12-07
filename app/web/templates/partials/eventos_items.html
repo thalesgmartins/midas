@@ -1,0 +1,87 @@
+{% for item in ev.events %}
+{% set is_fr = 'fato relevante' in item.category.lower() %}
+{% set is_aviso = 'aviso' in item.category.lower() %}
+<article class="pc-frame p-5 transition-colors {{ 'opacity-60' if item.is_read else '' }}">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div class="space-y-1.5 min-w-0 flex-1">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="num font-semibold text-sm text-offwhite">{{ item.ticker }}</span>
+        <span class="pc-tag px-2.5 py-0.5 font-medium {{ 'bg-rose-500/15 text-rose-400' if is_fr else ('bg-sage/15 text-sage' if is_aviso else 'bg-marine/20 text-marine') }}">
+          {{ item.category }}
+        </span>
+        <span class="num text-xs text-muted">{{ item.published_at.strftime('%d/%m/%Y') }}</span>
+        {% if not item.is_read %}
+          <span class="pc-tag px-1.5 py-0.5 bg-amber-400/15 text-amber-400">Novo</span>
+        {% endif %}
+      </div>
+      <h3 class="text-sm font-medium text-offwhite leading-snug">{{ item.subject }}</h3>
+      <div class="text-xs text-muted">{{ item.company_name }}</div>
+
+      {% if item.ai_summary %}
+      <div class="mt-3 p-3 bg-deep border border-white/[0.08] text-xs text-offwhite/90">
+        <div class="flex items-center gap-2 mb-1">
+          <i class="mdi mdi-sparkles text-sage"></i>
+          <span class="pc-kicker">Resumo IA</span>
+          {% if item.sentiment %}
+          <span class="pc-tag px-2 py-0.5 {{ 'bg-sage/15 text-sage' if item.sentiment == 'positivo' else ('bg-rose-500/15 text-rose-400' if item.sentiment == 'negativo' else 'bg-white/[0.06] text-muted') }}">
+            {{ item.sentiment }}
+          </span>
+          {% endif %}
+        </div>
+        <p class="leading-relaxed">{{ item.ai_summary }}</p>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="flex items-center gap-2 shrink-0">
+      <a href="{{ item.document_url }}" target="_blank" rel="noopener noreferrer"
+         class="inline-flex items-center gap-1.5 bg-deep hover:bg-hero border border-white/[0.10] text-offwhite px-3 py-1.5 text-xs transition-colors">
+        <i class="mdi mdi-file-pdf-box text-rose-400 text-sm"></i>
+        <span>Documento CVM</span>
+      </a>
+      {% if ev.ai_enabled and not item.ai_summary %}
+      <button hx-post="/eventos/{{ item.id }}/resumir"
+              class="inline-flex items-center gap-1 bg-evergreen hover:bg-marine border border-white/[0.10] text-offwhite px-3 py-1.5 text-xs transition-colors">
+        <i class="mdi mdi-text-short text-sm"></i>
+        <span>Resumir</span>
+      </button>
+      {% endif %}
+      <button hx-post="/eventos/{{ item.id }}/lido"
+              class="inline-flex items-center gap-1 bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite px-3 py-1.5 text-xs transition-colors"
+              title="{{ 'Marcar como não lido' if item.is_read else 'Marcar como lido' }}">
+        <i class="mdi {{ 'mdi-check-all text-sage' if item.is_read else 'mdi-check' }} text-sm"></i>
+        <span>{{ 'Lido' if item.is_read else 'Marcar lido' }}</span>
+      </button>
+    </div>
+  </div>
+</article>
+{% else %}
+{% if ev.page == 1 %}
+<div class="pc-frame p-8 text-center">
+  <i class="mdi mdi-newspaper-variant-outline text-4xl text-muted"></i>
+  <h2 class="text-base font-semibold text-offwhite mt-3">Nenhum evento sincronizado ainda</h2>
+  <p class="text-xs text-muted mt-1">
+    Clique em <strong>Sincronizar CVM</strong> para baixar os Fatos Relevantes e Avisos aos Acionistas dos seus ativos.
+  </p>
+</div>
+{% endif %}
+{% endfor %}
+
+{% if ev.has_more %}
+<div id="eventos-more" class="pt-2 text-center">
+  <button type="button"
+          hx-get="/eventos?page={{ ev.page + 1 }}{% if ticker %}&ticker={{ ticker|urlencode }}{% endif %}{% if categoria %}&categoria={{ categoria|urlencode }}{% endif %}{% if nao_lidos %}&nao_lidos=1{% endif %}"
+          hx-target="#eventos-more"
+          hx-swap="outerHTML"
+          class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.12] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
+    <i class="mdi mdi-chevron-down text-base leading-none"></i>
+    <span>Carregar mais (<span class="num">{{ ev.remaining_count }}</span> restantes)</span>
+  </button>
+</div>
+{% endif %}
+
+{% if oob_counter %}
+<span id="eventos-counter" hx-swap-oob="true" class="num text-xs text-muted">
+  Exibindo <strong class="text-offwhite">{{ ev.displayed_count }}</strong> de <strong class="text-offwhite">{{ ev.total_count }}</strong>
+</span>
+{% endif %}

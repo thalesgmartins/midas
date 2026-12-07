@@ -354,13 +354,322 @@
     true
   );
 
+  /* ------------------------------------------------------------------------
+     Chiaroscuro ASCII Privacy Mode (Cunho choreography) + Shortcuts + Save Flash
+     ------------------------------------------------------------------------ */
+  var PRIVACY_RAMP = "·:-=+*%#";
+  var PRIVACY_STATIC = "·:=*=:·";
+  var PRIVACY_TICK_MS = 240;
+  var PRIVACY_SHUTTER_MS = 220;
+  var PRIVACY_KEY = "midas_privacy";
+
+  var privacyTimer = null;
+  var privacyShutterTimer = null;
+  var privacyPhase = 0;
+
+  function isReducedMotion() {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  function isPrivacyActive() {
+    try {
+      if (localStorage.getItem(PRIVACY_KEY) === "1") return true;
+    } catch (_e) {
+      /* ignore storage errors */
+    }
+    return document.documentElement.classList.contains("pc-privacy");
+  }
+
+  function repeatStaticMask(len) {
+    var out = "";
+    while (out.length < len) {
+      out += PRIVACY_STATIC;
+    }
+    return out.slice(0, len);
+  }
+
+  function prepareSensitiveEl(el, idx) {
+    if (el.dataset.origText === undefined) {
+      el.dataset.origText = el.textContent || "";
+    }
+    var trimmedLen = Math.max(4, el.dataset.origText.trim().length);
+    el.style.minWidth = trimmedLen + "ch";
+    el.dataset.privacyReady = "1";
+    el.classList.add("pc-privacy-mask");
+    el._pcMaskLen = trimmedLen;
+    el._pcMaskOffset = (idx + 1) * 0.85;
+    if (!el._pcBaseIdx || el._pcBaseIdx.length !== trimmedLen) {
+      var base = [];
+      for (var k = 0; k < trimmedLen; k++) {
+        base.push(1 + ((k * 3 + idx) % (PRIVACY_RAMP.length - 2)));
+      }
+      el._pcBaseIdx = base;
+    }
+    return trimmedLen;
+  }
+
+  function renderMaskedFrame(el, phase) {
+    var len = el._pcMaskLen || Math.max(4, (el.dataset.origText || "").trim().length);
+    if (isReducedMotion()) {
+      el.textContent = repeatStaticMask(len);
+      return;
+    }
+    var base = el._pcBaseIdx || [];
+    var offset = el._pcMaskOffset || 0;
+    var html = "";
+    for (var k = 0; k < len; k++) {
+      var delta = Math.round(Math.sin(phase + k * 0.55 + offset));
+      var idx = (base[k] !== undefined ? base[k] : 2) + delta;
+      if (idx < 0) idx = 0;
+      if (idx >= PRIVACY_RAMP.length) idx = PRIVACY_RAMP.length - 1;
+      var cls = delta > 0 ? "pc-privacy-hi" : "pc-privacy-lo";
+      html += '<span class="' + cls + '">' + PRIVACY_RAMP.charAt(idx) + "</span>";
+    }
+    el.innerHTML = html;
+  }
+
+  function stopPrivacyLoop() {
+    if (privacyTimer !== null) {
+      window.clearInterval(privacyTimer);
+      privacyTimer = null;
+    }
+  }
+
+  function startPrivacyLoop() {
+    stopPrivacyLoop();
+    if (!isPrivacyActive() || isReducedMotion() || document.hidden) return;
+    privacyTimer = window.setInterval(function () {
+      if (document.hidden || !isPrivacyActive()) {
+        stopPrivacyLoop();
+        return;
+      }
+      privacyPhase += 0.35;
+      var els = document.querySelectorAll("[data-sensitive]");
+      for (var i = 0; i < els.length; i++) {
+        renderMaskedFrame(els[i], privacyPhase);
+      }
+    }, PRIVACY_TICK_MS);
+  }
+
+  function syncPrivacyButton(active) {
+    var btn = document.getElementById("privacy-toggle");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+    var icon = btn.querySelector("i");
+    if (icon) {
+      icon.classList.toggle("mdi-eye-outline", !active);
+      icon.classList.toggle("mdi-eye-off-outline", active);
+    }
+  }
+
+  function applyPrivacyToRoot(root) {
+    var active = isPrivacyActive();
+    syncPrivacyButton(active);
+    if (!active) return;
+    document.documentElement.classList.add("pc-privacy");
+    var scope = root && root.querySelectorAll ? root : document;
+    var els = scope.querySelectorAll("[data-sensitive]");
+    for (var i = 0; i < els.length; i++) {
+      prepareSensitiveEl(els[i], i);
+      renderMaskedFrame(els[i], privacyPhase);
+    }
+    startPrivacyLoop();
+  }
+
+  function runPrivacyShutter(turningOn) {
+    if (privacyShutterTimer !== null) {
+      window.clearInterval(privacyShutterTimer);
+      privacyShutterTimer = null;
+    }
+    stopPrivacyLoop();
+    var els = document.querySelectorAll("[data-sensitive]");
+    var reduced = isReducedMotion();
+
+    if (turningOn) {
+      document.documentElement.classList.add("pc-privacy");
+      syncPrivacyButton(true);
+      for (var i = 0; i < els.length; i++) {
+        prepareSensitiveEl(els[i], i);
+      }
+      if (reduced || !els.length) {
+        for (var r = 0; r < els.length; r++) {
+          renderMaskedFrame(els[r], privacyPhase);
+        }
+        return;
+      }
+      var stepOn = 0;
+      var totalSteps = 4;
+      var stepMs = Math.max(20, Math.round(PRIVACY_SHUTTER_MS / totalSteps));
+      privacyShutterTimer = window.setInterval(function () {
+        stepOn += 1;
+        for (var j = 0; j < els.length; j++) {
+          var el = els[j];
+          var orig = (el.dataset.origText || "").trim();
+          var len = el._pcMaskLen || Math.max(4, orig.length);
+          var cut = Math.ceil((stepOn / totalSteps) * len);
+          if (stepOn >= totalSteps) {
+            renderMaskedFrame(el, privacyPhase);
+          } else {
+            var maskedPart = repeatStaticMask(len).slice(0, cut);
+            var tailPart = orig.slice(cut);
+            el.textContent = maskedPart + tailPart;
+          }
+        }
+        if (stepOn >= totalSteps) {
+          window.clearInterval(privacyShutterTimer);
+          privacyShutterTimer = null;
+          startPrivacyLoop();
+        }
+      }, stepMs);
+      return;
+    }
+
+    syncPrivacyButton(false);
+    if (reduced || !els.length) {
+      for (var k = 0; k < els.length; k++) {
+        var elem = els[k];
+        if (elem.dataset.origText !== undefined) {
+          elem.textContent = elem.dataset.origText;
+        }
+        elem.classList.remove("pc-privacy-mask");
+        delete elem.dataset.privacyReady;
+        elem.style.minWidth = "";
+      }
+      document.documentElement.classList.remove("pc-privacy");
+      return;
+    }
+
+    var stepOff = 0;
+    var offSteps = 4;
+    var offStepMs = Math.max(20, Math.round(PRIVACY_SHUTTER_MS / offSteps));
+    privacyShutterTimer = window.setInterval(function () {
+      stepOff += 1;
+      for (var j = 0; j < els.length; j++) {
+        var el = els[j];
+        var orig = el.dataset.origText !== undefined ? el.dataset.origText : "";
+        var trimmed = orig.trim();
+        var len = el._pcMaskLen || Math.max(4, trimmed.length);
+        var cut = Math.ceil((stepOff / offSteps) * len);
+        if (stepOff >= offSteps) {
+          el.textContent = orig;
+          el.classList.remove("pc-privacy-mask");
+          delete el.dataset.privacyReady;
+          el.style.minWidth = "";
+        } else {
+          var maskTail = repeatStaticMask(len).slice(cut);
+          el.textContent = trimmed.slice(0, cut) + maskTail;
+        }
+      }
+      if (stepOff >= offSteps) {
+        window.clearInterval(privacyShutterTimer);
+        privacyShutterTimer = null;
+        document.documentElement.classList.remove("pc-privacy");
+      }
+    }, offStepMs);
+  }
+
+  function togglePrivacyMode() {
+    var next = !isPrivacyActive();
+    try {
+      localStorage.setItem(PRIVACY_KEY, next ? "1" : "0");
+    } catch (_e) {
+      /* ignore storage errors */
+    }
+    runPrivacyShutter(next);
+  }
+
+  function initPrivacyControls() {
+    var btn = document.getElementById("privacy-toggle");
+    if (btn && !btn.dataset.privacyBound) {
+      btn.dataset.privacyBound = "1";
+      btn.addEventListener("click", function () {
+        togglePrivacyMode();
+      });
+    }
+    applyPrivacyToRoot(document);
+  }
+
+  function isEditableTarget(target) {
+    if (!target || !target.tagName) return false;
+    var tag = target.tagName.toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return Boolean(target.isContentEditable);
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    if (isEditableTarget(ev.target)) return;
+    if (
+      ev.shiftKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.altKey &&
+      (ev.key === "P" || ev.key === "p")
+    ) {
+      ev.preventDefault();
+      togglePrivacyMode();
+      return;
+    }
+    if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      var searchInput = document.getElementById("global-ticker-search");
+      if (searchInput) {
+        ev.preventDefault();
+        searchInput.focus();
+        if (typeof searchInput.select === "function") {
+          searchInput.select();
+        }
+      }
+    }
+  });
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      stopPrivacyLoop();
+    } else if (isPrivacyActive()) {
+      startPrivacyLoop();
+    }
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     initDropdowns(document);
     initSidebarBackdrop();
+    initPrivacyControls();
   });
 
   document.addEventListener("htmx:afterSwap", function (ev) {
-    initDropdowns(ev.target || document);
+    var target = ev.target || document;
+    initDropdowns(target);
+    applyPrivacyToRoot(target);
+  });
+
+  document.addEventListener("htmx:oobAfterSwap", function (ev) {
+    var target = ev.target || document;
+    initDropdowns(target);
+    applyPrivacyToRoot(target);
+  });
+
+  document.addEventListener("htmx:afterRequest", function (ev) {
+    var detail = ev.detail || {};
+    if (!detail.successful) return;
+    var elt = detail.elt;
+    if (!elt || !elt.getAttribute) return;
+    var postUrl = elt.getAttribute("hx-post") || "";
+    if (elt.getAttribute("hx-swap") !== "none" || postUrl.indexOf("/ativos/") !== 0) {
+      return;
+    }
+    var flashEl = elt;
+    if (elt.tagName === "SELECT") {
+      var wrapper = elt.closest(".midas-dropdown");
+      var trigger = wrapper ? wrapper.querySelector(".midas-dropdown-trigger") : null;
+      if (trigger) flashEl = trigger;
+    }
+    flashEl.classList.add("pc-save-flash");
+    window.setTimeout(function () {
+      flashEl.classList.remove("pc-save-flash");
+    }, 600);
+    showToast("Alteração salva", "success");
   });
 
   document.addEventListener("htmx:beforeSwap", function (ev) {

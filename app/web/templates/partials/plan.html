@@ -4,17 +4,17 @@
     <div class="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-white/[0.08]">
       <div>
         <h2 class="text-base font-semibold text-offwhite flex items-center gap-2">
-          <span>Plano de Compra — <span class="num text-sage">{{ plan.amount|brl }}</span></span>
+          <span>Plano de Compra — <span class="num text-sage" data-sensitive>{{ plan.amount|brl }}</span></span>
         </h2>
         <p class="text-xs text-muted mt-0.5">
-          Patrimônio projetado: <span class="num text-offwhite/80">{{ plan.total_before|brl }}</span>
+          Patrimônio projetado: <span class="num text-offwhite/80" data-sensitive>{{ plan.total_before|brl }}</span>
           <i class="mdi mdi-arrow-right text-[11px] mx-0.5"></i>
-          <span class="num text-offwhite font-medium">{{ plan.total_after|brl }}</span>
+          <span class="num text-offwhite font-medium" data-sensitive>{{ plan.total_after|brl }}</span>
         </p>
       </div>
       {% if plan.leftover > 0 %}
       <span class="num text-xs px-3 py-1 rounded-full bg-deep border border-white/[0.08] text-muted">
-        Sobra em caixa: {{ plan.leftover|brl }}
+        Sobra em caixa: <span data-sensitive>{{ plan.leftover|brl }}</span>
       </span>
       {% endif %}
     </div>
@@ -36,12 +36,15 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-semibold text-offwhite text-base">{{ b.ticker }}</span>
                 <span class="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.06] text-muted">{{ b.class_name }}</span>
+                {% if b.decorrelates %}
+                <span class="pc-tag px-2 py-0.5 bg-sage/15 text-sage inline-flex items-center gap-1"><i class="mdi mdi-shield-star-outline text-xs"></i> Descorrelaciona a carteira</span>
+                {% endif %}
               </div>
               <div class="text-xs text-muted mt-0.5">
                 {% if b.is_leftover %}
                   <span>Guardar sobra do aporte na reserva</span>
                 {% elif b.price %}
-                  <span>Comprar <strong class="num text-offwhite">{{ b.units }} {{ 'cota' if b.units == 1 else 'cotas' }}</strong> × <span class="num">{{ b.price|brl }}</span></span>
+                  <span>Comprar <strong class="num text-offwhite" data-sensitive>{{ b.units }} {{ 'cota' if b.units == 1 else 'cotas' }}</strong> × <span class="num">{{ b.price|brl }}</span></span>
                 {% else %}
                   <span>Aporte direto em renda fixa</span>
                 {% endif %}
@@ -50,7 +53,7 @@
           </div>
 
           <div class="text-right shrink-0">
-            <div class="num text-lg font-semibold text-sage">{{ b.amount|brl }}</div>
+            <div class="num text-lg font-semibold text-sage" data-sensitive>{{ b.amount|brl }}</div>
             <div class="num text-[11px] text-muted">{{ b.share_pct|pct }} do aporte</div>
           </div>
         </div>
@@ -63,7 +66,7 @@
               {% if b.remaining_to_target < 1 %}
                 <span class="text-sage font-medium">Meta atingida</span>
               {% else %}
-                Faltam <span class="text-offwhite">{{ b.remaining_to_target|brl }}</span>
+                Faltam <span class="text-offwhite" data-sensitive>{{ b.remaining_to_target|brl }}</span>
               {% endif %}
             </span>
           </div>
@@ -81,7 +84,7 @@
               <div>· {{ reason }}</div>
               {% endfor %}
               <div class="pt-1 border-t border-white/[0.06]">
-                Atual={{ b.value_before|brl }} · Meta pós-aporte={{ b.target_value|brl }} · Aporte={{ b.amount|brl }} · Restante={{ b.remaining_to_target|brl }}
+                Atual=<span data-sensitive>{{ b.value_before|brl }}</span> · Meta pós-aporte=<span data-sensitive>{{ b.target_value|brl }}</span> · Aporte=<span data-sensitive>{{ b.amount|brl }}</span> · Restante=<span data-sensitive>{{ b.remaining_to_target|brl }}</span>
               </div>
             </div>
           </details>
@@ -133,7 +136,7 @@
         </div>
         <div class="flex items-baseline justify-between text-xs mb-1.5">
           <span class="num text-offwhite font-medium">{{ c.current_pct|pct }} <span class="text-muted font-normal">/ meta {{ c.target_pct|pct(0) }}</span></span>
-          <span class="num text-muted">{{ c.value|brl }}</span>
+          <span class="num text-muted" data-sensitive>{{ c.value|brl }}</span>
         </div>
         <div class="relative h-2 bg-ink rounded-full">
           <div class="absolute h-2 rounded-full {{ 'bg-marine' if c.eligible else ('bg-amber-400/80' if c.current_pct > c.target_pct else 'bg-sage') }}"

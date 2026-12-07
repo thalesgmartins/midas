@@ -18,18 +18,13 @@
         Patrimônio consolidado, desvios frente às metas e edição inline de segmentos, pesos e tetos.
       </p>
     </div>
-    <a href="/metas"
-       class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite pc-mono uppercase text-[11px] tracking-wider px-4 py-2.5 transition-colors">
-      <i class="mdi mdi-target text-sm leading-none"></i>
-      <span>Metas &amp; Bandas</span>
-    </a>
   </section>
 
   <!-- Linha de KPIs (4 colunas) -->
   <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
     <div class="pc-frame p-5">
       <div class="pc-kicker">Patrimônio Total</div>
-      <div class="num text-2xl font-medium text-offwhite mt-2">{{ s.total|brl }}</div>
+      <div class="num text-2xl font-medium text-offwhite mt-2" data-sensitive>{{ s.total|brl }}</div>
       <div class="mt-2 inline-flex items-center gap-1 text-xs px-2 py-0.5 bg-deep border border-white/[0.08] {{ 'text-sage' if rv_var >= 0 else 'text-rose-400' }}">
         <span class="num">{{ '%+.1f'|format(rv_var)|replace('.', ',') }}%</span>
         <span class="text-muted">na RV</span>
@@ -38,8 +33,8 @@
 
     <div class="pc-frame p-5">
       <div class="pc-kicker">Renda Variável</div>
-      <div class="num text-2xl font-medium text-offwhite mt-2">{{ s.variable_value|brl }}</div>
-      <div class="text-xs text-muted mt-2">Custo: <span class="num text-offwhite">{{ s.variable_cost|brl }}</span></div>
+      <div class="num text-2xl font-medium text-offwhite mt-2" data-sensitive>{{ s.variable_value|brl }}</div>
+      <div class="text-xs text-muted mt-2">Custo: <span class="num text-offwhite" data-sensitive>{{ s.variable_cost|brl }}</span></div>
     </div>
 
     <div class="pc-frame p-5">
@@ -96,7 +91,7 @@
           </div>
           <div class="flex justify-between text-[11px] text-muted mt-1">
             <span>Banda: <span class="num">{{ g.band_low|pct }}</span> a <span class="num">{{ g.band_high|pct }}</span></span>
-            <span class="num">{{ g.value|brl }}</span>
+            <span class="num" data-sensitive>{{ g.value|brl }}</span>
           </div>
         </div>
         {% endfor %}
@@ -136,7 +131,7 @@
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-sm font-semibold text-offwhite">
           {{ g.asset_class.name }}
-          <span class="num text-muted font-normal ml-2">{{ g.value|brl }} · {{ g.pct|pct }}</span>
+          <span class="num text-muted font-normal ml-2"><span data-sensitive>{{ g.value|brl }}</span> · {{ g.pct|pct }}</span>
         </h2>
       </div>
       <div class="w-full overflow-x-auto">
@@ -180,11 +175,11 @@
                 <input name="segment" value="{{ a.segment }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
                        class="w-full bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs text-offwhite/80 focus:text-offwhite transition-colors">
               </td>
-              <td class="py-2.5 text-right num text-offwhite">{{ a.quantity|int if not a.divisible else '—' }}</td>
-              <td class="py-2.5 text-right num text-muted">{{ a.avg_price|brl if not a.divisible else (a.principal_cost|brl if a.principal_cost else '—') }}</td>
+              <td class="py-2.5 text-right num text-offwhite">{% if not a.divisible %}<span data-sensitive>{{ a.quantity|int }}</span>{% else %}—{% endif %}</td>
+              <td class="py-2.5 text-right num text-muted">{% if not a.divisible %}<span data-sensitive>{{ a.avg_price|brl }}</span>{% elif a.principal_cost %}<span data-sensitive>{{ a.principal_cost|brl }}</span>{% else %}—{% endif %}</td>
               <td class="py-2.5 text-right num text-offwhite">{{ a.current_price|brl if not a.divisible else '—' }}</td>
               <td class="py-2.5 text-right num {{ 'text-rose-400' if a.variation_pct and a.variation_pct < 0 else 'text-sage' }}">{{ a.variation_pct|pct }}</td>
-              <td class="py-2.5 text-right num font-medium text-offwhite">{{ a.value|brl }}</td>
+              <td class="py-2.5 text-right num font-medium text-offwhite"><span data-sensitive>{{ a.value|brl }}</span></td>
               <td class="py-2.5 text-right num text-offwhite">{{ r.pct|pct }}</td>
               <td class="py-2.5 text-right num text-muted">{{ r.ideal|pct }}</td>
               <td class="py-2.5 pl-2 text-right">

@@ -205,3 +205,49 @@ def test_edicao_inline_renda_fixa_valida_e_rejeita_422() -> None:
         ):
             recalc = client.post("/renda-fixa/recalcular")
             assert recalc.status_code == 200
+
+
+def test_metas_aceita_band_down_up_aliases_e_rejeita_invalidos() -> None:
+    """POST /metas aceita aliases band_down_/band_up_ e rejeita inválidos (422)."""
+    from app.database.models import AssetClass
+
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=50.0, band_pp=5.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        cid = cls.id
+
+    with TestClient(app) as client:
+        ok = client.post(
+            "/metas",
+            data={
+                f"target_{cid}": "55",
+                f"band_down_{cid}": "3",
+                f"band_up_{cid}": "10",
+                f"mode_{cid}": "pp",
+            },
+            follow_redirects=False,
+        )
+        assert ok.status_code == 303
+
+        bad_up = client.post(
+            "/metas",
+            data={f"target_{cid}": "55", f"down_{cid}": "3", f"up_{cid}": "-1"},
+        )
+        assert bad_up.status_code == 422
+
+        bad_nan = client.post(
+            "/metas",
+            data={f"target_{cid}": "55", f"down_{cid}": "nan", f"up_{cid}": "5"},
+        )
+        assert bad_nan.status_code == 422
+
+    with Session(engine) as session:
+        saved = session.get(AssetClass, cid)
+        assert saved is not None
+        assert saved.target_pct == 55.0
+        assert saved.band_down_pp == 3.0
+        assert saved.band_up_pp == 10.0
+        assert saved.band_pp == 3.0

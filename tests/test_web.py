@@ -327,3 +327,197 @@ def test_importar_ledger_b3_ui_valida_e_invalida() -> None:
         assert evo.status_code == 200
         assert "Ledger ainda sem movimentações" not in evo.text
         assert "BBAS3" in evo.text
+
+
+def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
+    """Valida cache-bust v2, Modo Privacidade ASCII, /metas assimétrico e /evolucao."""
+    with TestClient(app) as client:
+        login = client.get("/login")
+        assert login.status_code == 200
+        assert "midas-logo.svg?v=2" in login.text
+        assert "favicon.svg?v=2" in login.text
+        assert "midas.css?v=6" in login.text
+
+        # Importa carteira de exemplo para popular / e /estatisticas
+        with SAMPLE_CSV.open("rb") as fh:
+            assert (
+                client.post(
+                    "/importar", files={"arquivo": ("carteira.csv", fh, "text/csv")}
+                ).status_code
+                == 200
+            )
+
+        dash = client.get("/")
+        assert dash.status_code == 200
+        assert "midas-logo.svg?v=2" in dash.text
+        assert "favicon.svg?v=2" in dash.text
+        assert "midas.css?v=6" in dash.text
+        assert "midas.js?v=4" in dash.text
+        # Script anti-FOUC aparece antes de midas.css
+        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=6")
+        assert 'id="privacy-toggle"' in dash.text
+        assert 'aria-pressed="false"' in dash.text
+        assert "mdi-eye-outline" in dash.text
+        assert "data-sensitive" in dash.text
+        assert ">/</kbd>" in dash.text
+
+        # Contrato Chiaroscuro ASCII em JS e CSS
+        js_text = client.get("/static/js/midas.js").text
+        assert "·:-=+*%#" in js_text
+        assert "·:=*=:·" in js_text
+        assert "PRIVACY_TICK_MS = 240" in js_text
+        assert "PRIVACY_SHUTTER_MS = 220" in js_text
+        assert "prefers-reduced-motion: reduce" in js_text
+        assert "visibilitychange" in js_text
+        assert "htmx:oobAfterSwap" in js_text
+        assert "pc-save-flash" in js_text
+        assert "Alteração salva" in js_text
+
+        css_text = client.get("/static/css/midas.css").text
+        assert "html.pc-privacy [data-sensitive]:not([data-privacy-ready])" in css_text
+        assert ".pc-privacy-mask" in css_text
+        assert ".pc-save-flash" in css_text
+
+        # /estatisticas sem botão duplicado no topo e com data-sensitive
+        est = client.get("/estatisticas")
+        assert est.status_code == 200
+        assert "data-sensitive" in est.text
+        assert "<span>Metas &amp; Bandas</span>" not in est.text
+
+        # /metas com campos Baixo/Alto, preview e badge de soma
+        metas = client.get("/metas")
+        assert metas.status_code == 200
+        assert "max-w-3xl" in metas.text
+        assert "Baixo (- p.p.)" in metas.text
+        assert "Alto (+ p.p.)" in metas.text
+        assert 'data-role="preview"' in metas.text
+        assert 'id="metas-sum-badge"' in metas.text
+        assert "pc-btn-primary" in metas.text
+
+        # /evolucao empty state com microcopy clara da B3
+        evo = client.get("/evolucao")
+        assert evo.status_code == 200
+        assert "Área do Investidor B3" in evo.text
+        assert "Bloco 02 — Ledger B3" in evo.text
+
+
+def test_sprint3_ui_risco_insights_selo_plan_e_eventos_paginados() -> None:
+    """Valida cartões/âncoras/legenda em /risco, selo no plano e /eventos paginado."""
+    from datetime import UTC, date, datetime, timedelta
+
+    import numpy as np
+    from sqlmodel import Session
+
+    from app.database.models import Asset, MarketEvent, PricePoint
+    from app.database.session import engine
+    from app.services.importer import ensure_classes
+
+    now = datetime.now(UTC)
+
+    rng = np.random.default_rng(seed=11)
+    n_days = 60
+    fac = rng.normal(0.0005, 0.014, size=n_days)
+    series = {
+        "AAA3": fac,
+        "BBB3": 0.9 * fac + rng.normal(0.0, 0.004, size=n_days),
+        "SHLD3": -0.5 * fac + rng.normal(0.0002, 0.008, size=n_days),
+    }
+
+    with Session(engine) as session:
+        classes = ensure_classes(session)
+        for name, c_obj in classes.items():
+            c_obj.target_pct = 100.0 if name == "Ações" else 0.0
+            session.add(c_obj)
+        session.commit()
+        cls = classes["Ações"]
+        assert cls.id is not None
+
+        start = date(2026, 1, 1)
+        for tk, qty in (("AAA3", 50.0), ("BBB3", 50.0), ("SHLD3", 10.0)):
+            session.add(
+                Asset(
+                    ticker=tk,
+                    asset_class_id=cls.id,
+                    quantity=qty,
+                    avg_price=20.0,
+                    current_price=20.0,
+                    weight=1.0,
+                )
+            )
+            px = 20.0
+            for idx, r in enumerate(series[tk]):
+                px *= 1.0 + float(r)
+                session.add(
+                    PricePoint(
+                        ticker=tk,
+                        ref_date=start + timedelta(days=idx),
+                        close=round(px, 4),
+                    )
+                )
+
+        # 25 eventos CVM para validar paginação 20/página + Carregar mais
+        for idx in range(25):
+            session.add(
+                MarketEvent(
+                    protocol=f"CVM-PAG-{idx:03d}",
+                    ticker="AAA3" if idx % 2 == 0 else "BBB3",
+                    company_name="Empresa Teste",
+                    category="Fato Relevante",
+                    subject=f"Fato Relevante #{idx + 1}",
+                    published_at=date(2026, 2, 1) + timedelta(days=idx),
+                    document_url=f"https://example.com/doc/{idx}",
+                    is_read=False,
+                    created_at=now,
+                )
+            )
+        session.commit()
+
+    with TestClient(app) as client:
+        # 1) /risco com âncoras, 3 cartões executivos, N_eff, legenda e data-sensitive
+        risco = client.get("/risco")
+        assert risco.status_code == 200
+        for anchor in (
+            'href="#cenarios"',
+            'href="#insights-corr"',
+            'href="#matriz-corr"',
+            'href="#risco-ativos"',
+            'href="#projecao-metas"',
+        ):
+            assert anchor in risco.text
+        assert 'id="insights-corr"' in risco.text
+        assert "01 · Concentração" in risco.text
+        assert "02 · Escudo Real" in risco.text
+        assert "03 · Ação Sugerida" in risco.text
+        assert "N_eff:" in risco.text
+        assert "Proteção" in risco.text
+        assert "Crítico" in risco.text
+        assert "data-sensitive" in risco.text
+
+        # 2) Simulador exibe selo "Descorrelaciona a carteira" para SHLD3
+        sim = client.post("/aporte/simular", data={"valor": "400"})
+        assert sim.status_code == 200
+        assert "SHLD3" in sim.text
+        assert "Descorrelaciona a carteira" in sim.text
+        assert "data-sensitive" in sim.text
+
+        # 3) /eventos paginação 20/página + HTMX Carregar mais preservando filtros
+        ev_p1 = client.get("/eventos")
+        assert ev_p1.status_code == 200
+        assert ev_p1.text.count("<article ") == 20
+        assert 'Exibindo <strong class="text-offwhite">20</strong> de' in ev_p1.text
+        assert 'Carregar mais (<span class="num">5</span> restantes)' in ev_p1.text
+        assert 'hx-target="#eventos-more"' in ev_p1.text
+        assert 'hx-swap="outerHTML"' in ev_p1.text
+
+        ev_p2 = client.get("/eventos?page=2", headers={"HX-Target": "eventos-more"})
+        assert ev_p2.status_code == 200
+        assert ev_p2.text.count("<article ") == 5
+        assert "Carregar mais" not in ev_p2.text
+        assert 'hx-swap-oob="true"' in ev_p2.text
+        assert 'Exibindo <strong class="text-offwhite">25</strong> de' in ev_p2.text
+
+        # Filtro preservado no link de paginação
+        ev_filt = client.get("/eventos?ticker=AAA3&nao_lidos=1")
+        assert ev_filt.status_code == 200
+        assert ev_filt.text.count("<article ") == 13
+        assert "Carregar mais" not in ev_filt.text

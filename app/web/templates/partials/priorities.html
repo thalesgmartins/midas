@@ -8,11 +8,17 @@
       </div>
       <div class="mt-3">
         <div class="pc-mono text-base font-medium text-offwhite truncate" title="{{ b.ticker }}">{{ b.ticker }}</div>
-        <div class="num text-lg font-medium text-sage mt-0.5">{{ b.amount|brl }}</div>
+        <div class="num text-lg font-medium text-sage mt-0.5" data-sensitive>{{ b.amount|brl }}</div>
       </div>
       <div class="mt-2.5 pt-2 border-t border-white/[0.08] text-xs text-muted flex justify-between items-center">
         <span>{{ 'Reserva' if b.is_leftover else 'Qtd' }}</span>
-        <span class="num text-offwhite font-medium">{{ 'Sobra' if b.is_leftover else (b.units ~ 'x' if b.price else '—') }}</span>
+        {% if b.is_leftover %}
+          <span class="num text-offwhite font-medium">Sobra</span>
+        {% elif b.price %}
+          <span class="num text-offwhite font-medium" data-sensitive>{{ b.units }}x</span>
+        {% else %}
+          <span class="num text-offwhite font-medium">—</span>
+        {% endif %}
       </div>
     </div>
     {% endfor %}
