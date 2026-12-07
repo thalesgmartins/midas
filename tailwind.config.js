@@ -4,6 +4,8 @@ module.exports = {
   content: [
     "./app/web/templates/**/*.html",
     "./app/api/**/*.py",
+    "./app/services/charts.py",
+    "./app/web/static/js/**/*.js",
   ],
   theme: {
     extend: {

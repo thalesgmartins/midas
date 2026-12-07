@@ -387,7 +387,8 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         # /metas com campos Baixo/Alto, preview e badge de soma
         metas = client.get("/metas")
         assert metas.status_code == 200
-        assert "max-w-3xl" in metas.text
+        assert "max-w-5xl" in metas.text
+        assert "whitespace-nowrap" in metas.text
         assert "Baixo (- p.p.)" in metas.text
         assert "Alto (+ p.p.)" in metas.text
         assert 'data-role="preview"' in metas.text
