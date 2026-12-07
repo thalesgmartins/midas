@@ -78,6 +78,26 @@
     </div>
   </details>
 
+  <!-- Lollipop Divergente: Margem de Segurança vs Preço Teto -->
+  {% if lollipop_chart %}
+  <section class="pc-frame p-6 mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-white/[0.08]">
+      <div>
+        <div class="pc-kicker">Lollipop Divergente · Top {{ lollipop_chart.items_count }}</div>
+        <h2 class="text-sm font-semibold text-offwhite mt-0.5">Margem de Segurança vs. Preço Teto Consenso</h2>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-[11px] num text-muted">
+        <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#22c55e;"></span>Desconto (&ge;0%)</span>
+        <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#e5c07b;"></span>Ágio leve</span>
+        <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#f08080;"></span>Caro / Trap (!)</span>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      {{ lollipop_chart.svg|safe }}
+    </div>
+  </section>
+  {% endif %}
+
   <!-- Tabela de Ações: Graham, Bazin, Lynch/PEG -->
   {% if v.stocks %}
   <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto">

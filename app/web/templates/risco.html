@@ -110,6 +110,11 @@
           </p>
         </div>
       </div>
+      {% if fan_chart %}
+      <div class="bg-deep border border-white/[0.08] p-4 mb-4 overflow-x-auto">
+        {{ fan_chart.svg|safe }}
+      </div>
+      {% endif %}
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         {% for sc in r.scenarios %}
         <div class="bg-deep border border-white/[0.08] p-4">
@@ -158,6 +163,11 @@
         </div>
       </div>
 
+      {% if fan_chart %}
+      <div class="bg-deep border border-white/[0.08] p-4 mb-4 overflow-x-auto">
+        {{ fan_chart.svg|safe }}
+      </div>
+      {% endif %}
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         {% for ins in r.correlation_insights %}
         <article class="pc-frame p-5 flex flex-col justify-between gap-3">
@@ -303,8 +313,13 @@
     <section id="risco-ativos" class="pc-frame p-6 mb-6 overflow-x-auto scroll-mt-20">
       <h2 class="text-sm font-semibold text-offwhite mb-4 flex items-center gap-2">
         <i class="mdi mdi-pulse text-marine"></i>
-        <span>Risco Histórico por Ativo</span>
+        <span>Risco Histórico por Ativo (Volatilidade × Peso × %RC)</span>
       </h2>
+      {% if scatter_chart %}
+      <div class="bg-deep border border-white/[0.08] p-4 mb-5 overflow-x-auto">
+        {{ scatter_chart.svg|safe }}
+      </div>
+      {% endif %}
       <table class="w-full text-sm">
         <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
           <tr>

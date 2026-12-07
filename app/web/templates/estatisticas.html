@@ -66,7 +66,12 @@
         <h2 class="text-sm font-semibold text-offwhite">Alocação vs. Meta e Banda</h2>
         <a href="/metas" class="text-xs text-marine hover:underline">Configurar</a>
       </div>
-      <div class="space-y-5">
+      {% if bands_chart %}
+      <div class="mb-4 pb-4 border-b border-white/[0.08] overflow-x-auto">
+        {{ bands_chart.svg|safe }}
+      </div>
+      {% endif %}
+      <div class="space-y-3.5">
         {% for g in s.groups %}
         <div>
           <div class="flex justify-between items-baseline text-xs mb-1.5">
