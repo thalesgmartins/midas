@@ -16,6 +16,7 @@ from sqlmodel import Session, col, delete, select
 
 from app.core import config
 from app.database.models import Asset, PricePoint, Transaction, TransactionType
+from app.services import http_client
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,8 @@ def fetch_bcb_series(
             headers=headers,
             transport=transport,
         ) as client:
-            resp = client.get(url, params=params)
-    except httpx.HTTPError as exc:
+            resp = http_client.get_with_retry(client, url, params=params)
+    except (httpx.HTTPError, TimeoutError) as exc:
         logger.warning("Falha de rede ao consultar BCB SGS %d: %s", series_id, exc)
         return []
 

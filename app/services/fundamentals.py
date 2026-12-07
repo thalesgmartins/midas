@@ -4,18 +4,22 @@ import csv
 import io
 import logging
 import math
+import os
+import time
 import zipfile
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import httpx
 from sqlmodel import Session, select
 
 from app.core import config
 from app.database.models import Asset, AssetClass, AssetFundamentals
+from app.services import http_client
 from app.services.events import FII_TICKER_CNPJ
 from app.services.valuation import classify_asset_class
 
@@ -24,6 +28,7 @@ logger = logging.getLogger(__name__)
 CVM_FII_INF_MENSAL_URL = (
     "https://dados.cvm.gov.br/dados/FII/DOC/INF_MENSAL/DADOS/inf_mensal_fii_{year}.zip"
 )
+CVM_CACHE_TTL_SECONDS = 12 * 3600
 MAX_WORKERS = 3
 BATCH_TIMEOUT_SECONDS = 90
 _SNAPSHOT_ERRORS = (
@@ -311,25 +316,59 @@ def parse_cvm_fii_vpa_csv(
     return {tk: val for tk, (_, _, val) in best_by_ticker.items()}
 
 
+def _cvm_cache_path(year: int) -> Path:
+    return config.DATA_DIR / ".cache" / f"inf_mensal_fii_{year}.zip"
+
+
+def _read_cvm_disk_cache(year: int) -> bytes | None:
+    cache_file = _cvm_cache_path(year)
+    if not cache_file.is_file():
+        return None
+    try:
+        age = time.time() - cache_file.stat().st_mtime
+        if age < CVM_CACHE_TTL_SECONDS:
+            return cache_file.read_bytes()
+    except OSError as exc:
+        logger.warning("Falha ao ler cache CVM (%d): %s", year, exc)
+    return None
+
+
+def _write_cvm_disk_cache(year: int, content: bytes) -> None:
+    cache_file = _cvm_cache_path(year)
+    tmp_file = cache_file.with_suffix(".zip.tmp")
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file.write_bytes(content)
+        os.replace(tmp_file, cache_file)
+    except OSError as exc:
+        logger.warning("Falha ao gravar cache CVM (%d): %s", year, exc)
+
+
 def fetch_cvm_fii_vpa_map(
     year: int | None = None,
     timeout: float = 25.0,
     transport: httpx.BaseTransport | None = None,
+    use_disk_cache: bool | None = None,
 ) -> dict[str, float]:
     """Baixa o Informe Mensal de FIIs da CVM e retorna o mapa oficial ``ticker -> VPA``.
 
-    Consulta o ZIP anual ``inf_mensal_fii_{year}.zip`` em memória (com fallback
-    automático para ``year - 1`` em caso de falha ou arquivo vazio).
+    Consulta o ZIP anual ``inf_mensal_fii_{year}.zip`` com cache TTL em disco
+    (12h em ``DATA_DIR/.cache/``, desativado quando ``config.TESTING`` é ``True``),
+    retry HTTP exponencial e fallback automático para ``year - 1``.
 
     Args:
         year: Ano de referência (usa ano UTC atual se omitido).
         timeout: Tempo limite da requisição HTTP em segundos.
         transport: Transporte ``httpx`` opcional para testes isolados.
+        use_disk_cache: Sobrescreve cache em disco (padrão: ``not TESTING``).
 
     Returns:
         Mapa ``ticker -> VPA`` oficial da CVM (vazio em caso de indisponibilidade).
     """
     target_year = year if year is not None else datetime.now(UTC).year
+    disk_cache_enabled = (
+        (not config.TESTING) if use_disk_cache is None else use_disk_cache
+    )
     cnpj_to_ticker = {
         _normalize_cnpj(cnpj): tk.upper() for tk, cnpj in FII_TICKER_CNPJ.items()
     }
@@ -345,28 +384,35 @@ def fetch_cvm_fii_vpa_map(
         transport=transport,
     ) as client:
         for candidate_year in (target_year, target_year - 1):
-            url = CVM_FII_INF_MENSAL_URL.format(year=candidate_year)
-            try:
-                resp = client.get(url)
-            except httpx.HTTPError as exc:
-                logger.warning(
-                    "Falha ao baixar Informe Mensal FII CVM (%d): %s",
-                    candidate_year,
-                    exc,
-                )
-                continue
+            zip_bytes = (
+                _read_cvm_disk_cache(candidate_year) if disk_cache_enabled else None
+            )
+            if zip_bytes is None:
+                url = CVM_FII_INF_MENSAL_URL.format(year=candidate_year)
+                try:
+                    resp = http_client.get_with_retry(client, url)
+                except (httpx.HTTPError, TimeoutError) as exc:
+                    logger.warning(
+                        "Falha ao baixar Informe Mensal FII CVM (%d): %s",
+                        candidate_year,
+                        exc,
+                    )
+                    continue
 
-            if resp.status_code >= 400 or not resp.content:
-                logger.warning(
-                    "CVM Informe Mensal FII (%d) retornou HTTP %d.",
-                    candidate_year,
-                    resp.status_code,
-                )
-                continue
+                if resp.status_code >= 400 or not resp.content:
+                    logger.warning(
+                        "CVM Informe Mensal FII (%d) retornou HTTP %d.",
+                        candidate_year,
+                        resp.status_code,
+                    )
+                    continue
+                zip_bytes = resp.content
+                if disk_cache_enabled and zipfile.is_zipfile(io.BytesIO(zip_bytes)):
+                    _write_cvm_disk_cache(candidate_year, zip_bytes)
 
             expected_csv = f"inf_mensal_fii_complemento_{candidate_year}.csv"
             try:
-                with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
                     names = zf.namelist()
                     target_member = next(
                         (n for n in names if n.lower().endswith(expected_csv)),

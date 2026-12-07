@@ -15,6 +15,7 @@ from app.database.models import (
     TransactionType,
     WatchlistAsset,
 )
+from app.services import analytics
 from app.services.rebalance import AssetInput, ClassInput, Plan, band_bounds
 from app.services.valuation import (
     ValuationInput,
@@ -154,6 +155,8 @@ def _group(asset_class: AssetClass, assets: list[Asset], total: float) -> ClassG
         asset_class.target_pct,
         asset_class.band_pp,
         asset_class.band_mode,
+        asset_class.band_down_pp,
+        asset_class.band_up_pp,
     )
     active_weight = 0.0
     for item in items:
@@ -319,6 +322,7 @@ def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInpu
     names = {c.id: c.name for c in classes}
     funds = _load_fundamentals_map(session)
     watchlist_by_ticker = _load_watchlist_map(session)
+    avg_corrs = analytics.compute_asset_avg_correlations(session)
     engine_assets: list[AssetInput] = []
     for a in assets:
         cname = names[a.asset_class_id]
@@ -342,10 +346,19 @@ def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInpu
                 frozen=a.status == AssetStatus.EM_REVISAO,
                 price_ceiling=ceiling,
                 risk_flags=flags,
+                avg_portfolio_corr=(None if a.divisible else avg_corrs.get(a.ticker)),
             )
         )
     return [
-        ClassInput(c.name, c.target_pct, c.band_pp, c.band_mode) for c in classes
+        ClassInput(
+            c.name,
+            c.target_pct,
+            c.band_pp,
+            c.band_mode,
+            c.band_down_pp,
+            c.band_up_pp,
+        )
+        for c in classes
     ], engine_assets
 
 

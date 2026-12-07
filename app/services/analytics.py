@@ -1,7 +1,9 @@
 """Análise estatística, risco, correlação, cone de cenários e projeção de metas."""
 
+import copy
 import logging
 import math
+import threading
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -9,6 +11,7 @@ import httpx
 import numpy as np
 import pandas as pd
 import polars as pl
+from sqlalchemy import func
 from sqlmodel import Session, col, delete, select
 
 from app.database.models import Asset, PortfolioSnapshot, PricePoint
@@ -116,6 +119,28 @@ class RiskReport:
     scenarios: list[ScenarioHorizon] = field(default_factory=list)
     goals: list[GoalProjection] = field(default_factory=list)
     excluded_tickers: list[str] = field(default_factory=list)
+    avg_pairwise_corr: float | None = None
+    effective_bets: float | None = None
+    correlation_clusters: list[dict[str, object]] = field(default_factory=list)
+    correlation_shields: list[dict[str, object]] = field(default_factory=list)
+    correlation_insights: list[dict[str, str]] = field(default_factory=list)
+    asset_avg_corr: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _CorrelationAnalysis:
+    """Agregado interno de correlação completa sobre todos os ativos RV."""
+
+    top_tickers: list[str]
+    corr_matrix: list[list[float]]
+    high_corr_pairs: list[CorrelationPair]
+    low_corr_pairs: list[CorrelationPair]
+    avg_pairwise_corr: float | None
+    effective_bets: float | None
+    correlation_clusters: list[dict[str, object]]
+    correlation_shields: list[dict[str, object]]
+    correlation_insights: list[dict[str, str]]
+    asset_avg_corr: dict[str, float]
 
 
 def _parse_ref_date(idx: object) -> date:
@@ -367,28 +392,73 @@ def project_goals(
     return projections
 
 
-def _max_drawdown(returns: pd.Series) -> float:
-    if returns.empty:
+def _max_drawdown_arr(returns: np.ndarray) -> float:
+    if returns.size == 0:
         return 0.0
-    cum = (1.0 + returns).cumprod()
-    drawdown = cum / cum.cummax() - 1.0
-    return round(float(drawdown.min()) * 100.0, 1)
+    cum = np.cumprod(1.0 + returns)
+    running_max = np.maximum.accumulate(cum)
+    drawdown = cum / running_max - 1.0
+    return round(float(np.min(drawdown)) * 100.0, 1)
 
 
-def _compute_beta(
-    asset_ret: pd.Series,
-    bench_ret: pd.Series | None,
+def _compute_beta_arrays(
+    asset_arr: np.ndarray,
+    bench_arr: np.ndarray,
 ) -> float | None:
-    if bench_ret is None:
+    if asset_arr.size < 20 or bench_arr.size != asset_arr.size:
         return None
-    aligned = pd.concat([asset_ret, bench_ret], axis=1, join="inner").dropna()
-    if len(aligned) < 20:
+    b_var = float(np.var(bench_arr, ddof=1))
+    if not (math.isfinite(b_var) and b_var > 0):
         return None
-    b_var = float(aligned.iloc[:, 1].var())
-    cov = float(aligned.iloc[:, 0].cov(aligned.iloc[:, 1]))
-    if not (math.isfinite(b_var) and b_var > 0 and math.isfinite(cov)):
+    cov = float(np.cov(asset_arr, bench_arr, ddof=1)[0, 1])
+    if not math.isfinite(cov):
         return None
     return round(cov / b_var, 2)
+
+
+_RISK_CACHE_LOCK = threading.Lock()
+_RISK_CACHE: dict[tuple[object, ...], RiskReport] = {}
+_RISK_CACHE_MAX_ENTRIES = 16
+
+
+def clear_risk_cache() -> None:
+    """Limpa o cache em memória de ``build_risk_report``."""
+    with _RISK_CACHE_LOCK:
+        _RISK_CACHE.clear()
+
+
+def _risk_cache_key(
+    session: Session,
+    assets: list[Asset],
+    monthly_contribution: float,
+    annual_rate_pct: float,
+) -> tuple[object, ...]:
+    assets_sig = tuple(
+        sorted(
+            (
+                a.id,
+                a.ticker,
+                a.divisible,
+                round(a.quantity, 6),
+                round(a.current_price, 4),
+                round(a.balance, 2),
+                a.rf_indexer,
+            )
+            for a in assets
+        )
+    )
+    pp_stats = session.exec(
+        select(func.count(col(PricePoint.id)), func.max(col(PricePoint.ref_date)))
+    ).one()
+    pp_count = int(pp_stats[0] or 0)
+    pp_max_date = pp_stats[1]
+    return (
+        assets_sig,
+        pp_count,
+        pp_max_date,
+        round(monthly_contribution, 2),
+        round(annual_rate_pct, 4),
+    )
 
 
 def _bootstrap_scenarios(
@@ -426,6 +496,9 @@ def build_risk_report(
 ) -> RiskReport:
     """Computa volatilidade, drawdown, correlação, cenários e metas da carteira.
 
+    Usa Polars + NumPy para o pivô de retornos e cache em memória indexado pela
+    assinatura atual de ``Asset`` e ``PricePoint`` (invalidação instantânea).
+
     Args:
         session: Sessão do banco de dados.
         monthly_contribution: Aporte mensal para projeção de metas.
@@ -441,6 +514,26 @@ def build_risk_report(
     total_value = sum(a.value for a in assets)
     goals = project_goals(total_value, monthly_contribution, annual_rate_pct)
 
+    cache_key = _risk_cache_key(session, assets, monthly_contribution, annual_rate_pct)
+    with _RISK_CACHE_LOCK:
+        cached = _RISK_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
+    report = _compute_risk_report(session, assets, total_value, goals)
+    with _RISK_CACHE_LOCK:
+        if len(_RISK_CACHE) >= _RISK_CACHE_MAX_ENTRIES:
+            _RISK_CACHE.clear()
+        _RISK_CACHE[cache_key] = copy.deepcopy(report)
+    return report
+
+
+def _compute_risk_report(
+    session: Session,
+    assets: list[Asset],
+    total_value: float,
+    goals: list[GoalProjection],
+) -> RiskReport:
     variable = [a for a in assets if not a.divisible and a.value > 0]
     if not variable:
         return RiskReport(
@@ -490,18 +583,13 @@ def build_risk_report(
         )
     )
     pivoted = pl_df.pivot(on="ticker", index="date", values="ret").sort("date")
-    returns = (
-        pd.DataFrame(pivoted.to_dict(as_series=False))
-        .set_index("date")
-        .dropna(how="all")
-    )
 
-    available: list[Asset] = []
-    for asset in variable:
-        if asset.ticker not in returns.columns:
-            continue
-        if int(returns[asset.ticker].count()) >= 20:
-            available.append(asset)
+    col_counts: dict[str, int] = {
+        c: int(pivoted[c].drop_nulls().len()) for c in pivoted.columns if c != "date"
+    }
+    available: list[Asset] = [
+        asset for asset in variable if col_counts.get(asset.ticker, 0) >= 20
+    ]
     excluded_tickers = [a.ticker for a in variable if a not in available]
     if not available:
         return RiskReport(
@@ -513,18 +601,18 @@ def build_risk_report(
         )
 
     avail_tickers = [a.ticker for a in available]
-    asset_returns = returns[avail_tickers].dropna(how="any")
-    while len(asset_returns) < 20 and len(available) > 1:
+    aligned_pl = pivoted.select(["date", *avail_tickers]).drop_nulls()
+    while aligned_pl.height < 20 and len(available) > 1:
         shortest = min(
             available,
-            key=lambda a: (int(returns[a.ticker].count()), -a.value),
+            key=lambda a: (col_counts.get(a.ticker, 0), -a.value),
         )
         available.remove(shortest)
         excluded_tickers.append(shortest.ticker)
         avail_tickers = [a.ticker for a in available]
-        asset_returns = returns[avail_tickers].dropna(how="any")
+        aligned_pl = pivoted.select(["date", *avail_tickers]).drop_nulls()
 
-    if len(asset_returns) < 20:
+    if aligned_pl.height < 20:
         for asset in available:
             if asset.ticker not in excluded_tickers:
                 excluded_tickers.append(asset.ticker)
@@ -552,31 +640,35 @@ def build_risk_report(
     rf_weight = rf_value / analyzed_value
     rf_daily = (1.105 ** (1.0 / TRADING_DAYS_YEAR)) - 1.0
 
-    rv_daily = sum(asset_returns[t] * w for t, w in weights.items())
-    port_daily = pd.Series(
-        rv_daily + rf_weight * rf_daily,
-        index=asset_returns.index,
-    ).dropna()
+    rv_mat = aligned_pl.select(avail_tickers).to_numpy()
+    w_vec = np.array([weights[t] for t in avail_tickers], dtype=float)
+    port_arr = np.asarray(rv_mat @ w_vec + rf_weight * rf_daily, dtype=float)
 
-    bench: pd.Series | None = None
-    if BENCHMARK_TICKER in returns.columns:
-        bench = returns[BENCHMARK_TICKER].dropna()
+    has_bench = BENCHMARK_TICKER in pivoted.columns
 
     asset_risks: list[AssetRisk] = []
     weighted_vol_sum = 0.0
     for asset in sorted(available, key=lambda a: -a.value):
-        aligned_s = asset_returns[asset.ticker]
-        aligned_vol = float(aligned_s.std()) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
-        weighted_vol_sum += weights[asset.ticker] * aligned_vol
+        aligned_arr = aligned_pl[asset.ticker].to_numpy()
+        aligned_vol = float(np.std(aligned_arr, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR)
+        weighted_vol_sum += weights[asset.ticker] * (aligned_vol * 100.0)
 
-        full_s = returns[asset.ticker].dropna()
-        vol = float(full_s.std()) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
-        dd = _max_drawdown(full_s)
-        tail_12m = full_s.tail(TRADING_DAYS_YEAR)
+        full_arr = pivoted[asset.ticker].drop_nulls().to_numpy()
+        vol = float(np.std(full_arr, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
+        dd = _max_drawdown_arr(full_arr)
+        tail_12m = full_arr[-TRADING_DAYS_YEAR:]
         ret_12m: float | None = None
-        if len(tail_12m) >= 2:
-            ret_12m = round((float((1.0 + tail_12m).prod()) - 1.0) * 100.0, 1)
-        beta = _compute_beta(full_s, bench)
+        if tail_12m.size >= 2:
+            ret_12m = round((float(np.prod(1.0 + tail_12m)) - 1.0) * 100.0, 1)
+
+        beta: float | None = None
+        if has_bench:
+            pair_df = pivoted.select([asset.ticker, BENCHMARK_TICKER]).drop_nulls()
+            if pair_df.height >= 20:
+                beta = _compute_beta_arrays(
+                    pair_df[asset.ticker].to_numpy(),
+                    pair_df[BENCHMARK_TICKER].to_numpy(),
+                )
         asset_risks.append(
             AssetRisk(
                 ticker=asset.ticker,
@@ -588,39 +680,42 @@ def build_risk_report(
             )
         )
 
-    port_std = float(port_daily.std()) * math.sqrt(TRADING_DAYS_YEAR)
+    port_std = float(np.std(port_arr, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR)
     port_vol = round(port_std * 100.0, 1)
     weighted_avg_vol = round(weighted_vol_sum, 1)
     div_benefit = round(max(0.0, weighted_avg_vol - port_vol), 1)
-    port_dd = _max_drawdown(port_daily)
-    port_beta = _compute_beta(port_daily, bench)
+    port_dd = _max_drawdown_arr(port_arr)
+
+    port_beta: float | None = None
+    if has_bench:
+        port_df = pl.DataFrame(
+            {"date": aligned_pl["date"], "port": port_arr.tolist()}
+        ).join(
+            pivoted.select(["date", BENCHMARK_TICKER]).drop_nulls(),
+            on="date",
+            how="inner",
+        )
+        if port_df.height >= 20:
+            port_beta = _compute_beta_arrays(
+                port_df["port"].to_numpy(),
+                port_df[BENCHMARK_TICKER].to_numpy(),
+            )
 
     # VaR 95% para 30 dias (21 pregões) via bootstrap
-    port_arr = port_daily.to_numpy(dtype=float)
     scenarios = _bootstrap_scenarios(port_arr, total_value)
     rng = np.random.default_rng(seed=99)
     sim_30d = np.prod(1.0 + rng.choice(port_arr, size=(1000, 21)), axis=1)
     var_pct = round(min(0.0, (float(np.percentile(sim_30d, 5)) - 1.0) * 100.0), 1)
     var_brl = round(abs(var_pct) / 100.0 * total_value, 2)
 
-    # Matriz de correlação (top 10 ativos por peso para legibilidade)
-    top_tickers = [r.ticker for r in asset_risks[:10]]
-    corr_df = asset_returns[top_tickers].corr().fillna(0.0)
-    corr_arr = corr_df.to_numpy()
-    corr_matrix = [[round(float(v), 2) for v in row] for row in corr_arr]
-
-    pairs: list[CorrelationPair] = []
-    for i, t_a in enumerate(top_tickers):
-        for j in range(i + 1, len(top_tickers)):
-            pairs.append(CorrelationPair(t_a, top_tickers[j], corr_matrix[i][j]))
-    pairs_desc = sorted(pairs, key=lambda p: -p.corr)
-    high_corr = [p for p in pairs_desc if p.corr >= 0.45][:5]
-    low_corr = sorted(pairs, key=lambda p: p.corr)[:4]
+    # Análise completa de correlação sobre todos os ativos RV com histórico válido
+    all_rv_tickers = [r.ticker for r in asset_risks]
+    corr_analysis = _analyze_correlations(aligned_pl, all_rv_tickers, weights)
 
     return RiskReport(
         has_history=True,
         total_value=total_value,
-        days_analyzed=len(port_daily),
+        days_analyzed=int(port_arr.size),
         portfolio_vol_pct=port_vol,
         weighted_avg_vol_pct=weighted_avg_vol,
         diversification_benefit_pct=div_benefit,
@@ -629,14 +724,341 @@ def build_risk_report(
         var_95_30d_brl=var_brl,
         portfolio_beta=port_beta,
         asset_risks=asset_risks,
-        corr_tickers=top_tickers,
-        corr_matrix=corr_matrix,
-        high_corr_pairs=high_corr,
-        low_corr_pairs=low_corr,
+        corr_tickers=corr_analysis.top_tickers,
+        corr_matrix=corr_analysis.corr_matrix,
+        high_corr_pairs=corr_analysis.high_corr_pairs,
+        low_corr_pairs=corr_analysis.low_corr_pairs,
         scenarios=scenarios,
         goals=goals,
         excluded_tickers=excluded_tickers,
+        avg_pairwise_corr=corr_analysis.avg_pairwise_corr,
+        effective_bets=corr_analysis.effective_bets,
+        correlation_clusters=corr_analysis.correlation_clusters,
+        correlation_shields=corr_analysis.correlation_shields,
+        correlation_insights=corr_analysis.correlation_insights,
+        asset_avg_corr=corr_analysis.asset_avg_corr,
     )
+
+
+def _fmt_pt(val: float, digits: int = 2) -> str:
+    return f"{val:.{digits}f}".replace(".", ",")
+
+
+def _build_correlation_insights(
+    all_tickers: list[str],
+    avg_corr: float | None,
+    effective_bets: float | None,
+    clusters: list[dict[str, object]],
+    shields: list[dict[str, object]],
+) -> list[dict[str, str]]:
+    if len(all_tickers) < 2 or avg_corr is None or effective_bets is None:
+        return []
+
+    n_assets = len(all_tickers)
+    n_eff_str = _fmt_pt(effective_bets, 1)
+    rho_str = _fmt_pt(avg_corr, 2)
+
+    if clusters:
+        top_cluster = clusters[0]
+        c_pair = f"{top_cluster['ticker_a']} × {top_cluster['ticker_b']}"
+        c_corr = _fmt_pt(float(str(top_cluster["corr"])), 2)
+        c_wt = _fmt_pt(float(str(top_cluster["combined_weight_pct"])), 1)
+        conc_title = (
+            "Risco duplicado detectado"
+            if top_cluster["severity"] == "duplicado"
+            else "Concentração fatorial identificada"
+        )
+        conc_summary = (
+            f"Sua RV tem {n_assets} ativos, mas apenas {n_eff_str} apostas "
+            f"independentes efetivas (correlação média {rho_str}). Maior "
+            f"sobreposição: {c_pair} (r = {c_corr}; {c_wt}% da carteira)."
+        )
+    else:
+        conc_title = "Baixa sobreposição entre ativos"
+        conc_summary = (
+            f"Sua RV tem {n_assets} ativos equivalentes a {n_eff_str} apostas "
+            f"independentes efetivas (correlação média {rho_str}), sem pares "
+            f"com correlação acima de 0,45."
+        )
+
+    if shields:
+        top_shield = shields[0]
+        s_ticker = str(top_shield["ticker"])
+        s_corr = _fmt_pt(float(str(top_shield["corr"])), 2)
+        s_wt = _fmt_pt(float(str(top_shield["weight_pct"])), 1)
+        escudo_title = f"Amortecedor de risco: {s_ticker}"
+        escudo_summary = (
+            f"{s_ticker} apresenta correlação de {s_corr} frente à carteira "
+            f"(peso de {s_wt}%), ajudando a suavizar quedas sincronizadas."
+        )
+    else:
+        escudo_title = "Carteira sem amortecedor forte (r <= 0,10)"
+        escudo_summary = (
+            f"Nenhum ativo RV atual opera com correlação média <= 0,10 frente "
+            f"aos demais (média ponderada em {rho_str})."
+        )
+
+    if clusters and shields:
+        top_cluster = clusters[0]
+        top_shield = shields[0]
+        acao_title = "Priorize aportes fora do cluster principal"
+        acao_summary = (
+            f"Direcione novos aportes para ativos descorrelacionados como "
+            f"{top_shield['ticker']} ou novas teses fora de "
+            f"{top_cluster['ticker_a']}/{top_cluster['ticker_b']} para elevar "
+            f"suas {n_eff_str} apostas efetivas."
+        )
+    elif clusters:
+        top_cluster = clusters[0]
+        acao_title = "Amplie descorrelação nos próximos aportes"
+        acao_summary = (
+            f"Evite concentrar novos aportes em "
+            f"{top_cluster['ticker_a']}/{top_cluster['ticker_b']} e avalie "
+            f"classes ou setores pouco correlacionados no Screener."
+        )
+    else:
+        acao_title = "Mantenha disciplina de diversificação"
+        acao_summary = (
+            f"Com {n_eff_str} apostas efetivas em {n_assets} ativos RV, siga "
+            f"as bandas de rebalanceamento e preserve os ativos amortecedores."
+        )
+
+    return [
+        {"type": "concentracao", "title": conc_title, "summary": conc_summary},
+        {"type": "escudo", "title": escudo_title, "summary": escudo_summary},
+        {"type": "acao", "title": acao_title, "summary": acao_summary},
+    ]
+
+
+def _analyze_correlations(
+    aligned_pl: pl.DataFrame,
+    all_tickers: list[str],
+    portfolio_weights: dict[str, float],
+) -> _CorrelationAnalysis:
+    if not all_tickers:
+        return _CorrelationAnalysis([], [], [], [], None, None, [], [], [], {})
+
+    mat = aligned_pl.select(all_tickers).to_numpy()
+    if len(all_tickers) == 1:
+        full_arr = np.array([[1.0]], dtype=float)
+    else:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            raw_corr = np.corrcoef(mat, rowvar=False)
+        full_arr = np.nan_to_num(raw_corr, nan=0.0, posinf=0.0, neginf=0.0)
+
+    top_tickers = all_tickers[:10]
+    top_n = len(top_tickers)
+    corr_matrix = [
+        [round(float(full_arr[i, j]), 2) for j in range(top_n)] for i in range(top_n)
+    ]
+
+    rv_weight_sum = sum(portfolio_weights.get(t, 0.0) for t in all_tickers)
+    if rv_weight_sum > 0:
+        rv_w = {t: portfolio_weights.get(t, 0.0) / rv_weight_sum for t in all_tickers}
+    else:
+        equal = 1.0 / len(all_tickers)
+        rv_w = {t: equal for t in all_tickers}
+
+    pairs: list[CorrelationPair] = []
+    clusters: list[dict[str, object]] = []
+    low_corr_pair_shields: list[dict[str, object]] = []
+
+    num_rho = 0.0
+    den_rho = 0.0
+    denom_neff = sum(rv_w[t] ** 2 for t in all_tickers)
+
+    for i, t_a in enumerate(all_tickers):
+        for j in range(i + 1, len(all_tickers)):
+            t_b = all_tickers[j]
+            raw_r = float(full_arr[i, j])
+            if not math.isfinite(raw_r):
+                raw_r = 0.0
+            r_clamped = max(-1.0, min(1.0, raw_r))
+            r_round = round(r_clamped, 2)
+            pairs.append(CorrelationPair(t_a, t_b, r_round))
+
+            wi_wj = rv_w[t_a] * rv_w[t_b]
+            num_rho += wi_wj * r_clamped
+            den_rho += wi_wj
+            denom_neff += 2.0 * wi_wj * max(0.0, r_clamped)
+
+            combined_wt = round(
+                (portfolio_weights.get(t_a, 0.0) + portfolio_weights.get(t_b, 0.0))
+                * 100.0,
+                1,
+            )
+            if r_clamped >= 0.45:
+                is_dup = r_clamped >= 0.70
+                clusters.append(
+                    {
+                        "ticker_a": t_a,
+                        "ticker_b": t_b,
+                        "corr": r_round,
+                        "severity": "duplicado" if is_dup else "cluster",
+                        "label": (
+                            "Risco duplicado" if is_dup else "Cluster setorial/fatorial"
+                        ),
+                        "combined_weight_pct": combined_wt,
+                    }
+                )
+            elif r_clamped <= 0.10:
+                low_corr_pair_shields.append(
+                    {
+                        "kind": "pair",
+                        "ticker": f"{t_a} × {t_b}",
+                        "ticker_a": t_a,
+                        "ticker_b": t_b,
+                        "corr": r_round,
+                        "weight_pct": combined_wt,
+                        "label": "Amortecedor de risco",
+                    }
+                )
+
+    avg_pairwise_corr: float | None = (
+        round(num_rho / den_rho, 3) if den_rho > 0 and len(all_tickers) >= 2 else None
+    )
+    effective_bets: float | None = (
+        round(1.0 / denom_neff, 2) if denom_neff > 0 else None
+    )
+
+    asset_avg_corr: dict[str, float] = {}
+    asset_shields: list[dict[str, object]] = []
+    if len(all_tickers) >= 2:
+        for i, t_i in enumerate(all_tickers):
+            w_num = 0.0
+            w_den = 0.0
+            for j, t_j in enumerate(all_tickers):
+                if i == j:
+                    continue
+                raw_r = float(full_arr[i, j])
+                if not math.isfinite(raw_r):
+                    raw_r = 0.0
+                r_clamped = max(-1.0, min(1.0, raw_r))
+                w_num += rv_w[t_j] * r_clamped
+                w_den += rv_w[t_j]
+            if w_den > 0:
+                avg_i = round(w_num / w_den, 3)
+                asset_avg_corr[t_i] = avg_i
+                if avg_i <= 0.10:
+                    asset_shields.append(
+                        {
+                            "kind": "asset",
+                            "ticker": t_i,
+                            "corr": round(avg_i, 2),
+                            "weight_pct": round(
+                                portfolio_weights.get(t_i, 0.0) * 100.0, 1
+                            ),
+                            "label": "Amortecedor de risco",
+                        }
+                    )
+
+    pairs_desc = sorted(pairs, key=lambda p: -p.corr)
+    high_corr = [p for p in pairs_desc if p.corr >= 0.45][:5]
+    low_corr = sorted(pairs, key=lambda p: p.corr)[:4]
+    clusters.sort(key=lambda item: -float(str(item["corr"])))
+    asset_shields.sort(key=lambda item: float(str(item["corr"])))
+    low_corr_pair_shields.sort(key=lambda item: float(str(item["corr"])))
+    shields = asset_shields if asset_shields else low_corr_pair_shields[:5]
+
+    insights = _build_correlation_insights(
+        all_tickers, avg_pairwise_corr, effective_bets, clusters, shields
+    )
+
+    return _CorrelationAnalysis(
+        top_tickers=top_tickers,
+        corr_matrix=corr_matrix,
+        high_corr_pairs=high_corr,
+        low_corr_pairs=low_corr,
+        avg_pairwise_corr=avg_pairwise_corr,
+        effective_bets=effective_bets,
+        correlation_clusters=clusters,
+        correlation_shields=shields,
+        correlation_insights=insights,
+        asset_avg_corr=asset_avg_corr,
+    )
+
+
+def compute_asset_avg_correlations(session: Session) -> dict[str, float]:
+    """Calcula de forma leve a correlação média ponderada de cada ativo RV.
+
+    Usada pelo motor de aporte para identificar ativos que descorrelacionam a
+    carteira sem executar simulações bootstrap completas.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Mapa ``ticker -> correlacao_media_ponderada`` (vazio se histórico
+        insuficiente ou menos de 2 ativos RV com série comum).
+    """
+    assets = list(session.exec(select(Asset)).all())
+    variable = [a for a in assets if not a.divisible and a.value > 0]
+    if len(variable) < 2:
+        return {}
+
+    tickers = [a.ticker for a in variable]
+    points = list(
+        session.exec(
+            select(PricePoint).where(
+                PricePoint.ticker.in_(tickers)  # type: ignore[attr-defined]
+            )
+        ).all()
+    )
+    if not points:
+        return {}
+
+    df = pl.DataFrame(
+        {
+            "ticker": [p.ticker for p in points],
+            "ref_date": [p.ref_date for p in points],
+            "close": [float(p.close) for p in points],
+        }
+    )
+    wide = (
+        df.sort("ref_date")
+        .pivot(on="ticker", index="ref_date", values="close", aggregate_function="last")
+        .sort("ref_date")
+    )
+    available = [a for a in variable if a.ticker in wide.columns]
+    if len(available) < 2:
+        return {}
+
+    avail_tickers = [a.ticker for a in available]
+    ret_exprs = [pl.col(t).pct_change().alias(t) for t in avail_tickers]
+    ret_df = wide.select(ret_exprs).drop_nulls()
+    if ret_df.height < 15:
+        return {}
+
+    valid_mask = pl.all_horizontal(
+        [pl.col(t).abs() <= MAX_ABS_DAILY_RETURN for t in avail_tickers]
+    )
+    clean_df = ret_df.filter(valid_mask)
+    if clean_df.height < 15:
+        return {}
+
+    mat = clean_df.to_numpy()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        corr_mat = np.corrcoef(mat, rowvar=False)
+    corr_mat = np.nan_to_num(corr_mat, nan=0.0, posinf=0.0, neginf=0.0)
+
+    total_rv = sum(a.value for a in available)
+    if total_rv <= 0:
+        return {}
+    rv_w = {a.ticker: a.value / total_rv for a in available}
+
+    result: dict[str, float] = {}
+    for i, t_i in enumerate(avail_tickers):
+        w_num = 0.0
+        w_den = 0.0
+        for j, t_j in enumerate(avail_tickers):
+            if i == j:
+                continue
+            r_val = max(-1.0, min(1.0, float(corr_mat[i, j])))
+            w_num += rv_w[t_j] * r_val
+            w_den += rv_w[t_j]
+        if w_den > 0:
+            result[t_i] = round(w_num / w_den, 3)
+    return result
 
 
 def compute_rv_daily_returns(session: Session) -> list[float]:

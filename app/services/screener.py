@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from sqlmodel import Session, select
 
 from app.database.models import Asset, WatchlistAsset
-from app.services.b3_catalog import fetch_b3_liquid_universe
+from app.services.b3_catalog import fetch_b3_liquid_universe, is_etf_item
 from app.services.fundamentals import fetch_cvm_fii_vpa_map, fetch_many_snapshots
 from app.services.valuation import (
     ValuationInput,
@@ -417,19 +417,31 @@ def update_screener_data(
         )
     }
     cvm_vpa_map = fetch_cvm_fii_vpa_map() if fii_missing_vpa else {}
+    portfolio_segments = {
+        a.ticker.upper(): a.segment.strip()
+        for a in session.exec(select(Asset)).all()
+        if a.segment and a.segment.strip()
+    }
 
     now = datetime.now(UTC)
     updated = 0
 
     for rec in records:
+        tkr_upper = rec.ticker.upper()
+        portfolio_seg = portfolio_segments.get(tkr_upper)
+        seg_changed = False
+        if portfolio_seg and rec.segment != portfolio_seg:
+            rec.segment = portfolio_seg
+            seg_changed = True
         snap = snapshots.get(rec.ticker)
         if snap is None:
+            if seg_changed:
+                session.add(rec)
             continue
         if snap.price is not None:
             rec.current_price = snap.price
         effective_vpa = snap.vpa
         effective_pvp = snap.pvp
-        tkr_upper = rec.ticker.upper()
         if (effective_vpa is None or effective_vpa <= 0) and tkr_upper in cvm_vpa_map:
             cvm_vpa = cvm_vpa_map[tkr_upper]
             if cvm_vpa > 0:
@@ -538,16 +550,35 @@ def screener_report(
         Resultado da operação.
     """
     ensure_default_universe(session)
-    records = list(session.exec(select(WatchlistAsset)).all())
+    records = [
+        rec
+        for rec in session.exec(select(WatchlistAsset)).all()
+        if not (
+            classify_asset_class(rec.class_name) == "fii"
+            and not rec.in_watchlist
+            and is_etf_item(rec.ticker, rec.segment)
+        )
+    ]
     portfolio_assets = list(session.exec(select(Asset)).all())
     owned_tickers = {a.ticker.upper() for a in portfolio_assets}
+    portfolio_segments = {
+        a.ticker.upper(): a.segment.strip()
+        for a in portfolio_assets
+        if a.segment and a.segment.strip()
+    }
     owned_segments = " ".join(a.segment.lower() for a in portfolio_assets)
 
     covered_besst = [s for s in BESST_SECTORS if s.lower() in owned_segments]
     missing_besst = [s for s in BESST_SECTORS if s not in covered_besst]
 
     all_items: list[ScreenerItem] = []
+    synced_any = False
     for rec in records:
+        portfolio_seg = portfolio_segments.get(rec.ticker.upper())
+        if portfolio_seg and rec.segment != portfolio_seg:
+            rec.segment = portfolio_seg
+            session.add(rec)
+            synced_any = True
         val = evaluate_asset(
             ValuationInput(
                 ticker=rec.ticker,
@@ -579,6 +610,8 @@ def screener_report(
                 score_breakdown=breakdown,
             )
         )
+    if synced_any:
+        session.commit()
 
     opportunities = [
         item

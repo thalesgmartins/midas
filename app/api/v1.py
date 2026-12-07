@@ -25,6 +25,7 @@ from app.database.models import (
 from app.database.session import get_session
 from app.services import (
     analytics,
+    jobs,
     metrics,
     performance,
     pluggy,
@@ -99,6 +100,7 @@ def api_health(session: SessionDep) -> Response:
         "total_value_brl": round(summary.total, 2),
         "last_quote_at": _iso(summary.last_quote_at),
         "fundamentals_updated_at": _iso(val_report.last_updated_at),
+        "jobs": jobs.list_states(),
     }
     return _json_response(payload)
 
@@ -157,6 +159,8 @@ def api_portfolio_snapshot(session: SessionDep) -> Response:
                 "diff_pp": round(grp.diff, 2),
                 "band_mode": grp.asset_class.band_mode.value,
                 "band_pp": grp.asset_class.band_pp,
+                "band_down_pp": grp.asset_class.band_down_pp,
+                "band_up_pp": grp.asset_class.band_up_pp,
                 "band_low": round(grp.band_low, 2),
                 "band_high": round(grp.band_high, 2),
                 "state": grp.state,

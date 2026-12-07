@@ -96,9 +96,12 @@ RELEVANT_CATEGORIES = (
 )
 
 
+EVENTS_PER_PAGE = 20
+
+
 @dataclass
 class EventsReport:
-    """Visão filtrada do feed de eventos da CVM."""
+    """Visão filtrada e paginada do feed de eventos da CVM."""
 
     events: list[MarketEvent]
     tickers: list[str]
@@ -106,6 +109,12 @@ class EventsReport:
     fatos_count: int
     telegram_enabled: bool
     ai_enabled: bool
+    total_count: int = 0
+    page: int = 1
+    per_page: int = EVENTS_PER_PAGE
+    displayed_count: int = 0
+    remaining_count: int = 0
+    has_more: bool = False
 
 
 def _normalize(text: str) -> str:
@@ -454,16 +463,19 @@ def events_report(
     ticker_filter: str = "",
     category_filter: str = "",
     only_unread: bool = False,
+    page: int = 1,
 ) -> EventsReport:
-    """Retorna o feed de eventos filtrado e contadores para a tela ``/eventos``.
+    """Retorna o feed de eventos filtrado, paginado (20/página) e contadores.
 
     Args:
         session: Sessão ativa do banco de dados.
         ticker_filter: Filtro opcional por ticker.
         category_filter: Filtro opcional por categoria.
         only_unread: Quando True, retorna apenas não lidos.
+        page: Página solicitada (base 1; 20 eventos por página).
+
     Returns:
-        Resultado da operação.
+        ``EventsReport`` com os eventos da página e metadados de paginação.
     """
     all_events = list(
         session.exec(
@@ -486,13 +498,27 @@ def events_report(
     if only_unread:
         filtered = [e for e in filtered if not e.is_read]
 
+    safe_page = max(1, page)
+    total_count = len(filtered)
+    start = (safe_page - 1) * EVENTS_PER_PAGE
+    end = start + EVENTS_PER_PAGE
+    page_events = filtered[start:end]
+    displayed_count = min(end, total_count)
+    remaining_count = max(0, total_count - displayed_count)
+
     return EventsReport(
-        events=filtered[:100],
+        events=page_events,
         tickers=tickers,
         unread_count=unread_count,
         fatos_count=fatos_count,
         telegram_enabled=bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),
         ai_enabled=bool(GEMINI_API_KEY),
+        total_count=total_count,
+        page=safe_page,
+        per_page=EVENTS_PER_PAGE,
+        displayed_count=displayed_count,
+        remaining_count=remaining_count,
+        has_more=remaining_count > 0,
     )
 
 

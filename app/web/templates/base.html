@@ -4,15 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Midas{% endblock %}</title>
-  <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg">
+  <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg?v=2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/static/css/tailwind.min.css">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="/static/css/midas.css?v=5">
+  <script>try{if(localStorage.getItem("midas_privacy")==="1")document.documentElement.classList.add("pc-privacy");}catch(e){}</script>
+  <link rel="stylesheet" href="/static/css/midas.css?v=6">
   <script src="/static/js/htmx.min.js"></script>
-  <script src="/static/js/midas.js?v=3" defer></script>
+  <script src="/static/js/midas.js?v=4" defer></script>
 </head>
 <body class="bg-ink text-offwhite font-sans antialiased min-h-screen flex">
   <div id="sidebar-backdrop" class="fixed inset-0 z-30 bg-ink/70 hidden lg:hidden"></div>
@@ -21,7 +22,7 @@
   <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-60 bg-surface border-r border-white/[0.08] flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
     <div class="h-16 px-5 flex items-center gap-3 border-b border-white/[0.08]">
       <a href="/" class="flex items-center gap-3 min-w-0">
-        <img src="/static/images/midas-logo.svg" alt="Midas" class="w-8 h-8 shrink-0">
+        <img src="/static/images/midas-logo.svg?v=2" alt="Midas" class="w-8 h-8 shrink-0">
         <div class="min-w-0">
           <span class="pc-display font-bold tracking-wide text-offwhite text-xl leading-none block">MIDAS</span>
           <span class="text-[11px] text-muted block mt-0.5">Copiloto de Carteira</span>
@@ -102,11 +103,16 @@
         <form action="/estatisticas" method="get" class="relative flex-1">
           <i class="mdi mdi-magnify text-muted text-base leading-none absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
           <input id="global-ticker-search" name="q" value="{{ query|default('') }}" placeholder="Buscar ticker ou segmento..."
-                 class="w-full bg-surface border border-white/[0.08] focus:border-marine focus:outline-none pl-9 pr-3 py-1.5 text-sm text-offwhite transition-colors">
+                 class="w-full bg-surface border border-white/[0.08] focus:border-marine focus:outline-none pl-9 pr-9 py-1.5 text-sm text-offwhite transition-colors">
+          <kbd class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] pc-mono text-muted bg-deep border border-white/[0.10]" aria-hidden="true">/</kbd>
         </form>
       </div>
 
       <div class="flex items-center gap-3">
+        <button id="privacy-toggle" type="button" aria-pressed="false" aria-label="Modo privacidade (Shift+P)" title="Modo privacidade (Shift+P)"
+                class="p-2 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">
+          <i class="mdi mdi-eye-outline text-base leading-none"></i>
+        </button>
         <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-surface border border-white/[0.08] text-xs text-muted">
           <span class="pc-dot inline-block w-1.5 h-1.5" style="background-color: {{ '#22c55e' if last_quote_at else '#8c8c96' }};"></span>
           <span>

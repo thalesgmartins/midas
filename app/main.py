@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
+from urllib.parse import urlsplit
 
 import orjson
 from fastapi import FastAPI, Request
@@ -24,6 +25,8 @@ logging.basicConfig(
 
 PUBLIC_PREFIXES = ("/login", "/auth/", "/logout", "/static/", "/api/webhooks/pluggy")
 API_V1_PREFIX = "/api/v1"
+_MUTATING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
+_CSRF_EXEMPT_PREFIXES = ("/api/v1", "/api/webhooks/pluggy", "/auth/")
 
 
 @asynccontextmanager
@@ -53,11 +56,37 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="Midas", lifespan=lifespan)
 
 
+def _apply_security_headers(response: Response) -> Response:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+def _is_csrf_origin_valid(request: Request) -> bool:
+    origin = (request.headers.get("origin") or "").strip()
+    referer = (request.headers.get("referer") or "").strip()
+    source_url = origin or referer
+    if not source_url:
+        return True
+    raw_host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or request.url.netloc
+        or ""
+    )
+    req_host = raw_host.split(",")[0].strip().lower()
+    source_host = (urlsplit(source_url).netloc or "").strip().lower()
+    return bool(source_host) and bool(req_host) and source_host == req_host
+
+
 def _api_unauthorized(detail: str) -> Response:
-    return Response(
-        content=orjson.dumps({"detail": detail}),
-        status_code=401,
-        media_type="application/json",
+    return _apply_security_headers(
+        Response(
+            content=orjson.dumps({"detail": detail}),
+            status_code=401,
+            media_type="application/json",
+        )
     )
 
 
@@ -65,14 +94,15 @@ def _api_unauthorized(detail: str) -> Response:
 async def require_google_session(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
-    """Protege rotas web via Google OAuth e rotas ``/api/v1/*`` via Bearer token.
+    """Protege rotas web via Google OAuth, CSRF Origin/Referer e API via Bearer.
 
     Args:
         request: Requisição HTTP recebida.
         call_next: Próximo manipulador na cadeia ASGI.
 
     Returns:
-        Resposta HTTP autorizada ou de bloqueio (303/401).
+        Resposta HTTP autorizada ou de bloqueio (303/401/403) com headers de
+        segurança aplicados.
     """
     path = request.url.path
     if path == API_V1_PREFIX or path.startswith(f"{API_V1_PREFIX}/"):
@@ -80,22 +110,40 @@ async def require_google_session(
         if token_configured:
             if not auth.verify_api_token(request.headers.get("Authorization")):
                 return _api_unauthorized("Token de API ausente ou inválido.")
-            return await call_next(request)
+            return _apply_security_headers(await call_next(request))
         if config.is_auth_enabled():
             return _api_unauthorized("MIDAS_API_TOKEN não configurado no servidor.")
-        return await call_next(request)
+        return _apply_security_headers(await call_next(request))
+
+    if (
+        config.is_auth_enabled()
+        and request.method.upper() in _MUTATING_METHODS
+        and not path.startswith(_CSRF_EXEMPT_PREFIXES)
+        and not _is_csrf_origin_valid(request)
+    ):
+        return _apply_security_headers(
+            Response(
+                content=orjson.dumps(
+                    {"detail": "Origem da requisição não autorizada (CSRF)."}
+                ),
+                status_code=403,
+                media_type="application/json",
+            )
+        )
 
     if not config.is_auth_enabled() or path.startswith(PUBLIC_PREFIXES):
-        return await call_next(request)
+        return _apply_security_headers(await call_next(request))
 
     user = auth.verify_session_token(request.cookies.get(auth.SESSION_COOKIE_NAME))
     if user is None:
         if request.headers.get("HX-Request") == "true":
-            return Response(status_code=401, headers={"HX-Redirect": "/login"})
-        return RedirectResponse("/login", status_code=303)
+            return _apply_security_headers(
+                Response(status_code=401, headers={"HX-Redirect": "/login"})
+            )
+        return _apply_security_headers(RedirectResponse("/login", status_code=303))
 
     request.state.user = user
-    return await call_next(request)
+    return _apply_security_headers(await call_next(request))
 
 
 app.mount(
