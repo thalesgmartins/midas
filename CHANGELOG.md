@@ -2,6 +2,25 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.15.0](https://github.com/thalesgmartins/midas/compare/v0.14.0...v0.15.0) (2026-12-07)
+
+
+### Features
+
+* **charts:** adicionar módulo puro charts.py com 4 gráficos SVG Precision Chiaroscuro ([d8c638e](https://github.com/thalesgmartins/midas/commit/d8c638ef6ed66310d73fdb7f71866875e69350f9))
+* **login:** redesign /login Chiaroscuro com esfera Fibonacci ASCII e layout centralizado ([5769ac7](https://github.com/thalesgmartins/midas/commit/5769ac7ff74eb05d60e7435a745d4883ed9e67c8))
+* **risk:** adicionar Risk Parity (%RC_i por ativo/classe) e guardrails de concentração ([7aaec79](https://github.com/thalesgmartins/midas/commit/7aaec794af8b0375cb9e04369e47d1d721b0f18e))
+* Sprint 4 — Login Chiaroscuro, Gráficos SVG, Hover Tooltips, Paridade CSS e Risk Parity ([f8b5b5a](https://github.com/thalesgmartins/midas/commit/f8b5b5ab93eced3afbe0a912e338c218de4b563a))
+* **ui:** adicionar hover/focus tooltips .pc-tip nos 8 KPIs, alertas e matriz de correlação ([68545ec](https://github.com/thalesgmartins/midas/commit/68545ecbfd729c70beac498dbfd10615fd50b56a))
+* **ux:** paginar /screener via HTMX (25/pág), filtros rápidos e barra linear HTMX 2px ([d62728a](https://github.com/thalesgmartins/midas/commit/d62728a6f668aeaf72c8c4e52e3341334b17793b))
+
+
+### Bug Fixes
+
+* **css:** adicionar .pc-metas-grid, shims lg:grid-cols-4/5 e teste de paridade CSS ([9927e15](https://github.com/thalesgmartins/midas/commit/9927e15b83dd8b187ab626b7fb54e1a1e6932cd2))
+* **css:** recompilar tailwind.min.css, corrigir faixa em /metas e ampliar paridade CSS ([152963d](https://github.com/thalesgmartins/midas/commit/152963d49a71070742a07dacdd6ca50175393d7d))
+* **css:** recompilar tailwind.min.css, corrigir faixa em /metas e ampliar paridade CSS ([4d5ef3b](https://github.com/thalesgmartins/midas/commit/4d5ef3b8dcb42b1137db95bec3b8202659009017))
+
 ## [0.14.0](https://github.com/thalesgmartins/midas/compare/v0.13.0...v0.14.0) (2026-12-07)
 
 
