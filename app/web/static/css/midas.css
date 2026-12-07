@@ -670,3 +670,71 @@ html.pc-privacy [data-sensitive]:not([data-privacy-ready]) {
   border-color: var(--pc-accent) !important;
   transition: border-color 600ms var(--pc-ease);
 }
+
+/* --------------------------------------------------------------------------
+   11. Login Chiaroscuro Layout (Centered Desktop & Mobile 390px)
+   -------------------------------------------------------------------------- */
+.pc-login-page {
+  min-height: 100dvh;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.pc-login-shell {
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.pc-login-visual {
+  display: none;
+}
+
+.pc-login-form {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 1.75rem 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .pc-login-page {
+    padding: 1.5rem;
+  }
+
+  .pc-login-form {
+    padding: 2.5rem 2.75rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .pc-login-page {
+    padding: 2.5rem;
+  }
+
+  .pc-login-shell {
+    padding: 1rem;
+    min-height: 520px;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+
+  .pc-login-visual {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    position: relative;
+    overflow: hidden;
+    background-color: var(--pc-void);
+    border: 1px solid var(--pc-border);
+    border-radius: 4px;
+    padding: 2.25rem;
+    min-height: 100%;
+  }
+}

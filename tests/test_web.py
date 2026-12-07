@@ -521,3 +521,28 @@ def test_sprint3_ui_risco_insights_selo_plan_e_eventos_paginados() -> None:
         assert ev_filt.status_code == 200
         assert ev_filt.text.count("<article ") == 13
         assert "Carregar mais" not in ev_filt.text
+
+
+def test_login_chiaroscuro_s4() -> None:
+    """Valida a tela /login Chiaroscuro (esfera Fibonacci ASCII e copy limpo)."""
+    with TestClient(app) as client:
+        resp = client.get("/login")
+        assert resp.status_code == 200
+        html = resp.text
+        assert 'id="pc-dither-canvas"' in html
+        assert "pc-login-page" in html
+        assert "pc-login-shell" in html
+        assert "Precisão e clareza em cada aporte." in html
+        assert (
+            "Patrimônio consolidado, bandas de risco e auditoria em um único cofre."
+            in html
+        )
+        assert "Bem-vindo de volta" in html
+        assert "Continuar com Google" in html
+        assert "prefers-reduced-motion: reduce" in html
+        assert "ResizeObserver" in html
+        # Elementos removidos na S4-T1
+        assert "Midas · Carteira Pessoal" not in html
+        assert "Acesse sua carteira com sua conta Google autorizada." not in html
+        assert "Acesso restrito" not in html
+        assert "Cookie assinado HttpOnly" not in html

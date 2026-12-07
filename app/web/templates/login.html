@@ -10,51 +10,28 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="/static/css/tailwind.min.css">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="/static/css/midas.css?v=6">
+  <link rel="stylesheet" href="/static/css/midas.css?v=7">
 </head>
-<body class="bg-ink text-offwhite min-h-screen flex items-center justify-center p-3 sm:p-6 lg:p-10 font-sans antialiased">
+<body class="bg-ink text-offwhite font-sans antialiased pc-login-page">
 
-  <main class="pc-frame pc-frame--hero w-full max-w-5xl bg-surface p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[520px]">
+  <main class="pc-frame pc-frame--hero bg-surface pc-login-shell">
 
-    <!-- Painel Esquerdo: Estética Chiaroscuro com Gravura Dither Estática Sutil -->
-    <section class="hidden lg:flex lg:col-span-5 bg-ink p-8 flex-col justify-between relative overflow-hidden border border-white/[0.08] min-h-full" style="border-radius: 4px;">
-      <canvas id="pc-dither-canvas" class="absolute inset-0 w-full h-full pointer-events-none z-0"></canvas>
+    <!-- Painel Esquerdo: Estética Chiaroscuro com Esfera Fibonacci & Anel Orbital ASCII -->
+    <section class="pc-login-visual">
+      <canvas id="pc-dither-canvas" class="absolute inset-0 w-full h-full pointer-events-none z-0" aria-hidden="true"></canvas>
 
-      <div class="relative z-10 flex items-center justify-between text-xs text-muted">
-        <span class="pc-kicker">Midas · Carteira Pessoal</span>
-        <span class="inline-flex items-center gap-1.5 text-offwhite pc-mono text-[11px]">
-          <span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#22c55e;"></span>
-          Online
-        </span>
-      </div>
-
-      <div class="relative z-10 space-y-4 py-8">
-        <h1 class="pc-display text-3xl lg:text-[32px] font-bold text-offwhite leading-[1.2]">
-          Aloque seus aportes com precisão e clareza.
+      <div class="relative z-10 space-y-3">
+        <h1 class="pc-display text-3xl font-bold text-offwhite leading-tight">
+          Precisão e clareza em cada aporte.
         </h1>
         <p class="text-sm text-muted leading-relaxed max-w-xs">
-          Rebalanceamento por bandas, preço teto multi-método, Open Finance e fatos relevantes da CVM em um único cofre pessoal.
+          Patrimônio consolidado, bandas de risco e auditoria em um único cofre.
         </p>
-      </div>
-
-      <div class="relative z-10 pt-5 border-t border-white/[0.08] grid grid-cols-3 gap-3 text-xs">
-        <div>
-          <div class="pc-kicker">Aporte</div>
-          <div class="text-offwhite mt-1 font-medium">Bandas</div>
-        </div>
-        <div>
-          <div class="pc-kicker">Auditoria</div>
-          <div class="text-offwhite mt-1 font-medium">TWR &amp; TIR</div>
-        </div>
-        <div>
-          <div class="pc-kicker">Fontes</div>
-          <div class="text-offwhite mt-1 font-medium">B3 · Pluggy</div>
-        </div>
       </div>
     </section>
 
     <!-- Painel Direito: Acesso Exclusivo Google -->
-    <section class="lg:col-span-7 bg-surface px-4 py-6 sm:px-12 sm:py-10 flex flex-col justify-center">
+    <section class="pc-login-form bg-surface">
       <div class="w-full max-w-md mx-auto">
 
         <!-- Marca Midas -->
@@ -71,9 +48,6 @@
           <h2 class="pc-display text-2xl sm:text-3xl font-bold text-offwhite leading-tight">
             Bem-vindo de volta
           </h2>
-          <p class="text-sm text-muted mt-1.5">
-            Acesse sua carteira com sua conta Google autorizada.
-          </p>
         </div>
 
         {% if error_message %}
@@ -97,15 +71,6 @@
         </div>
         {% endif %}
 
-        <div class="mt-8 pt-5 border-t border-white/[0.08] flex items-center justify-between text-xs text-muted">
-          <span class="inline-flex items-center gap-1.5">
-            <i class="mdi mdi-lock-outline text-sage"></i> Acesso restrito
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            <i class="mdi mdi-shield-check-outline text-offwhite"></i> Cookie assinado HttpOnly
-          </span>
-        </div>
-
       </div>
     </section>
 
@@ -118,45 +83,157 @@
       var ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      var bayer = [
-        [0, 8, 2, 10],
-        [12, 4, 14, 6],
-        [3, 11, 1, 9],
-        [15, 7, 13, 5]
-      ];
+      var RAMP = "·:-=+*#%@";
+      var N_SPHERE = 1000;
+      var N_RING = 280;
+      var GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+      var TILT_X = 0.18;
+      var COS_TILT = Math.cos(TILT_X);
+      var SIN_TILT = Math.sin(TILT_X);
+      var ROLL = -0.4887;
+      var COS_ROLL = Math.cos(ROLL);
+      var SIN_ROLL = Math.sin(ROLL);
+      var PITCH = 0.24;
+      var COS_PITCH = Math.cos(PITCH);
+      var SIN_PITCH = Math.sin(PITCH);
+      var ROT_SPEED = 0.22;
+      var FRAME_MS = 71;
 
-      function render() {
+      var lightLen = Math.hypot(-0.68, -0.52, 0.52);
+      var LX = -0.68 / lightLen;
+      var LY = -0.52 / lightLen;
+      var LZ = 0.52 / lightLen;
+
+      var spherePts = new Array(N_SPHERE);
+      for (var i = 0; i < N_SPHERE; i++) {
+        var sy = 1 - (2 * i + 1) / N_SPHERE;
+        var sr = Math.sqrt(Math.max(0, 1 - sy * sy));
+        var phi = GOLDEN_ANGLE * i;
+        spherePts[i] = [Math.cos(phi) * sr, sy, Math.sin(phi) * sr];
+      }
+
+      var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      var width = 0;
+      var height = 0;
+      var dpr = 1;
+      var theta = 0.45;
+      var lastTs = 0;
+      var rafId = null;
+
+      function resize() {
         var rect = canvas.getBoundingClientRect();
-        var w = Math.max(1, Math.floor(rect.width));
-        var h = Math.max(1, Math.floor(rect.height));
-        canvas.width = w;
-        canvas.height = h;
-        ctx.fillStyle = "#050505";
-        ctx.fillRect(0, 0, w, h);
+        width = Math.max(1, Math.floor(rect.width));
+        height = Math.max(1, Math.floor(rect.height));
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        renderFrame(theta);
+      }
 
-        var step = 6;
-        var startY = Math.floor((h * 0.52) / step) * step;
-        var spanY = Math.max(1, h - startY);
-        for (var y = startY; y < h; y += step) {
-          var by = Math.floor(y / step) % 4;
-          for (var x = 0; x < w; x += step) {
-            var bx = Math.floor(x / step) % 4;
-            var nx = x * 0.012;
-            var ny = y * 0.012;
-            var wave = Math.sin(nx * 1.3) * Math.cos(ny * 0.9) + 0.4 * Math.sin((nx + ny) * 0.8);
-            var val = (wave + 1.4) / 2.8;
-            var threshold = bayer[by][bx] / 16.0;
-            if (val > threshold) {
-              var fade = (y - startY) / spanY;
-              ctx.fillStyle = "rgba(244, 244, 245, " + (fade * 0.16).toFixed(3) + ")";
-              ctx.fillRect(x, y, 2, 2);
-            }
-          }
+      function drawGlyph(px, py, lum) {
+        var clamped = Math.min(1, Math.max(0, lum));
+        var idx = Math.min(RAMP.length - 1, Math.floor(clamped * (RAMP.length - 1) + 0.5));
+        var alpha = 0.16 + 0.16 * clamped;
+        ctx.fillStyle = "rgba(245, 245, 247, " + alpha.toFixed(3) + ")";
+        ctx.fillText(RAMP.charAt(idx), px, py);
+      }
+
+      function renderFrame(angle) {
+        if (width <= 1 || height <= 1) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = "#050505";
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.font = '11px "IBM Plex Mono", ui-monospace, monospace';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        var R = Math.min(width, height) * 0.28;
+        var cx = width * 0.56;
+        var cy = height * 0.54;
+        var cosT = Math.cos(angle);
+        var sinT = Math.sin(angle);
+
+        for (var i = 0; i < N_SPHERE; i++) {
+          var pt = spherePts[i];
+          var x1 = pt[0] * cosT + pt[2] * sinT;
+          var z1 = -pt[0] * sinT + pt[2] * cosT;
+          var y1 = pt[1];
+
+          var nx = x1;
+          var ny = y1 * COS_TILT - z1 * SIN_TILT;
+          var nz = y1 * SIN_TILT + z1 * COS_TILT;
+          if (nz < -0.08) continue;
+
+          var diff = Math.max(0, nx * LX + ny * LY + nz * LZ);
+          var rim = Math.pow(1 - Math.max(0, nz), 2.4) * 0.28;
+          drawGlyph(cx + nx * R, cy + ny * R, diff + rim);
+        }
+
+        var rx = R * 1.48;
+        var rz = R * 0.49;
+        var occR = R * 0.99;
+        for (var j = 0; j < N_RING; j++) {
+          var a = (j / N_RING) * Math.PI * 2 + angle * 0.35;
+          var ux = Math.cos(a) * rx;
+          var uz = Math.sin(a) * rz;
+
+          var yP = -uz * SIN_PITCH;
+          var zP = uz * COS_PITCH;
+          var pxR = ux * COS_ROLL - yP * SIN_ROLL;
+          var pyR = ux * SIN_ROLL + yP * COS_ROLL;
+          var pzR = zP;
+
+          if (pzR < 0 && Math.hypot(pxR, pyR) < occR) continue;
+
+          var baseLum = 0.42 + 0.22 * (pxR / (rx || 1));
+          if (pzR >= 0) baseLum += 0.15;
+          drawGlyph(cx + pxR, cy + pyR, baseLum);
         }
       }
 
-      render();
-      window.addEventListener("resize", render);
+      function tick(ts) {
+        if (document.hidden || reducedMotion) {
+          rafId = null;
+          return;
+        }
+        if (!lastTs) lastTs = ts;
+        var dtMs = ts - lastTs;
+        if (dtMs >= FRAME_MS) {
+          theta += ROT_SPEED * (Math.min(dtMs, 250) / 1000);
+          lastTs = ts;
+          renderFrame(theta);
+        }
+        rafId = window.requestAnimationFrame(tick);
+      }
+
+      function startLoop() {
+        if (reducedMotion || document.hidden || rafId !== null) return;
+        lastTs = 0;
+        rafId = window.requestAnimationFrame(tick);
+      }
+
+      if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(resize).observe(canvas);
+      } else {
+        window.addEventListener("resize", resize);
+      }
+
+      document.addEventListener("visibilitychange", function () {
+        if (document.hidden) {
+          if (rafId !== null) {
+            window.cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+        } else {
+          startLoop();
+        }
+      });
+
+      resize();
+      if (!reducedMotion) {
+        startLoop();
+      }
     })();
   </script>
 </body>
