@@ -31,6 +31,7 @@
     <a href="#insights-corr" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Insights Correlação</a>
     <a href="#matriz-corr" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Matriz</a>
     <a href="#risco-ativos" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Risco por Ativo</a>
+    <a href="#guardrails" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Risk Parity &amp; Guardrails</a>
     <a href="#projecao-metas" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Projeção de Metas</a>
   </nav>
 
@@ -309,6 +310,7 @@
           <tr>
             <th class="py-2 text-left font-medium">Ativo</th>
             <th class="py-2 text-right font-medium">Peso</th>
+            <th class="py-2 text-right font-medium"><span class="pc-tip" tabindex="0" data-tip="Contribuição percentual de risco (%RC_i = w_i · (Σw)_i / σ_p²). Soma 100% entre os ativos com histórico." data-tip-pos="bottom">% Risco (RC)</span></th>
             <th class="py-2 text-right font-medium">Volatilidade (a.a.)</th>
             <th class="py-2 text-right font-medium">Drawdown Máx.</th>
             <th class="py-2 text-right font-medium">Retorno ~12m</th>
@@ -320,6 +322,7 @@
           <tr class="hover:bg-white/[0.02]">
             <td class="py-2.5 font-semibold text-offwhite">{{ a.ticker }}</td>
             <td class="py-2.5 text-right num text-muted">{{ a.weight_pct|pct(1) }}</td>
+            <td class="py-2.5 text-right num {{ 'text-amber-400 font-medium' if a.risk_contribution_pct > a.weight_pct + 5 else 'text-offwhite' }}">{{ a.risk_contribution_pct|pct(1) }}</td>
             <td class="py-2.5 text-right num text-offwhite">{{ a.annual_vol_pct|pct(1) }}</td>
             <td class="py-2.5 text-right num text-rose-400">{{ a.max_drawdown_pct|pct(1) }}</td>
             <td class="py-2.5 text-right num {{ 'text-sage' if a.return_12m_pct and a.return_12m_pct >= 0 else 'text-rose-400' }}">
@@ -332,6 +335,81 @@
       </table>
     </section>
   {% endif %}
+
+  <!-- Risk Parity (%RC por Classe) & Guardrails de Concentração -->
+  <section id="guardrails" class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6 scroll-mt-20">
+    <div class="pc-frame p-6">
+      <div class="flex items-center justify-between gap-2 mb-4">
+        <div>
+          <div class="pc-kicker">Risk Parity · Ray Dalio</div>
+          <h2 class="text-sm font-semibold text-offwhite mt-0.5">Contribuição de Risco (%RC) vs. Peso por Classe</h2>
+        </div>
+        <span class="pc-tag px-2 py-0.5 bg-deep border border-white/[0.08] text-muted num">Σ %RC = 100%</span>
+      </div>
+      {% if r.class_risk_contributions %}
+      <table class="w-full text-xs">
+        <thead class="border-b border-white/[0.08]">
+          <tr>
+            <th class="py-2 text-left">Classe</th>
+            <th class="py-2 text-right">Peso</th>
+            <th class="py-2 text-right">% Risco (RC)</th>
+            <th class="py-2 text-right">Δ (RC − Peso)</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-white/[0.06]">
+          {% for cr in r.class_risk_contributions %}
+          <tr>
+            <td class="py-2.5 font-medium text-offwhite">{{ cr.class_name }}</td>
+            <td class="py-2.5 text-right num text-muted">{{ cr.weight_pct|pct(1) }}</td>
+            <td class="py-2.5 text-right num font-semibold text-offwhite">{{ cr.risk_contribution_pct|pct(1) }}</td>
+            <td class="py-2.5 text-right num {{ 'text-amber-400' if cr.delta_pp > 5 else ('text-sage' if cr.delta_pp < -5 else 'text-muted') }}">
+              {{ '%+.1f'|format(cr.delta_pp)|replace('.', ',') }} p.p.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="text-xs text-muted">Atualize o histórico de preços (2 anos) para decompor a contribuição de risco por classe.</p>
+      {% endif %}
+    </div>
+
+    <div class="pc-frame p-6">
+      <div class="flex items-center justify-between gap-2 mb-4">
+        <div>
+          <div class="pc-kicker">Guardrails de Concentração</div>
+          <h2 class="text-sm font-semibold text-offwhite mt-0.5">Limites por Ativo (15%) &amp; Segmento (35%)</h2>
+        </div>
+        {% if r.concentration_alerts %}
+          <span class="pc-tag px-2 py-0.5 bg-rose-500/15 text-rose-400 num">{{ r.concentration_alerts|length }} {{ 'alerta' if r.concentration_alerts|length == 1 else 'alertas' }}</span>
+        {% else %}
+          <span class="pc-tag px-2 py-0.5 bg-sage/15 text-sage">Dentro dos limites</span>
+        {% endif %}
+      </div>
+      {% if r.concentration_alerts %}
+      <ul class="space-y-2.5 text-xs">
+        {% for al in r.concentration_alerts %}
+        <li class="p-3 bg-deep border border-white/[0.08] flex items-start justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-offwhite">{{ al.name }}</span>
+              <span class="pc-tag px-1.5 py-0.5 text-[10px] {{ 'bg-rose-500/15 text-rose-400' if al.severity == 'critico' else 'bg-amber-400/15 text-amber-400' }}">
+                {{ 'Crítico' if al.severity == 'critico' else 'Aviso' }} · {{ al.scope }}
+              </span>
+            </div>
+            <p class="text-muted mt-1">{{ al.message }}</p>
+          </div>
+          <span class="num font-semibold shrink-0 {{ 'text-rose-400' if al.severity == 'critico' else 'text-amber-400' }}">
+            +{{ '%.1f'|format(al.excess_pp)|replace('.', ',') }} p.p.
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-xs text-sage">Nenhum ativo individual (&gt;15%, exceto ETFs/fundos diversificados e RF) nem segmento (&gt;35%) viola os guardrails.</p>
+      {% endif %}
+    </div>
+  </section>
 
   <!-- Benchmarks & Taxa Livre de Risco (estilo Ward) -->
   {% include "partials/benchmarks_card.html" %}

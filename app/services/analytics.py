@@ -14,8 +14,8 @@ import polars as pl
 from sqlalchemy import func
 from sqlmodel import Session, col, delete, select
 
-from app.database.models import Asset, PortfolioSnapshot, PricePoint
-from app.services import benchmarks
+from app.database.models import Asset, AssetClass, PortfolioSnapshot, PricePoint
+from app.services import b3_catalog, benchmarks
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,10 @@ _BENCHMARK_INTERNAL_TICKERS = frozenset(
 )
 # Descarta ticks corrompidos do Yahoo (ex.: -99% / +75000% em FIIs)
 MAX_ABS_DAILY_RETURN = 0.45
+MAX_ASSET_WEIGHT_PCT = 15.0
+MAX_SEGMENT_WEIGHT_PCT = 35.0
+RISK_PARITY_SHRINKAGE_LAMBDA = 0.1
+_DIVERSIFIED_KEYWORDS = ("etf", "índice", "indice", "fundo", "internacional")
 DEFAULT_MILESTONES: tuple[float, ...] = (
     5_000,
     10_000,
@@ -61,6 +65,42 @@ class AssetRisk:
     max_drawdown_pct: float
     return_12m_pct: float | None
     beta_ibov: float | None
+    risk_contribution_pct: float = 0.0
+    class_name: str = ""
+
+
+@dataclass(frozen=True)
+class ClassRiskContribution:
+    """Agregado de contribuição de risco (%RC) vs peso patrimonial por classe."""
+
+    class_name: str
+    weight_pct: float
+    risk_contribution_pct: float
+    delta_pp: float
+
+
+@dataclass(frozen=True)
+class ConcentrationInput:
+    """Entrada pura de uma posição para avaliação de guardrails de concentração."""
+
+    ticker: str
+    class_name: str
+    segment: str
+    value: float
+    divisible: bool = False
+
+
+@dataclass(frozen=True)
+class ConcentrationAlert:
+    """Alerta de violação de guardrail de concentração por ativo ou segmento."""
+
+    scope: str
+    name: str
+    weight_pct: float
+    limit_pct: float
+    excess_pp: float
+    severity: str
+    message: str
 
 
 @dataclass
@@ -125,6 +165,8 @@ class RiskReport:
     correlation_shields: list[dict[str, object]] = field(default_factory=list)
     correlation_insights: list[dict[str, str]] = field(default_factory=list)
     asset_avg_corr: dict[str, float] = field(default_factory=dict)
+    class_risk_contributions: list[ClassRiskContribution] = field(default_factory=list)
+    concentration_alerts: list[ConcentrationAlert] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -438,6 +480,8 @@ def _risk_cache_key(
             (
                 a.id,
                 a.ticker,
+                a.asset_class_id,
+                a.segment,
                 a.divisible,
                 round(a.quantity, 6),
                 round(a.current_price, 4),
@@ -528,12 +572,211 @@ def build_risk_report(
     return report
 
 
+def compute_risk_contributions(
+    returns_matrix: np.ndarray,
+    weights: np.ndarray,
+    shrinkage_lambda: float = RISK_PARITY_SHRINKAGE_LAMBDA,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Calcula contribuição de risco absoluta (RC_i) e percentual (%RC_i).
+
+    Implementa decomposição de Euler da volatilidade anualizada da carteira
+    ``RC_i = w_i * (Sigma @ w)_i / sigma_p`` e ``%RC_i = RC_i / sigma_p * 100``,
+    com shrinkage leve na diagonal (``lambda=0.1``) quando ``n < 2 * k``.
+
+    Args:
+        returns_matrix: Matriz ``(n, k)`` de retornos diários alinhados.
+        weights: Vetor ``(k,)`` de pesos da carteira.
+        shrinkage_lambda: Peso de shrinkage diagonal quando ``n < 2 * k``.
+
+    Returns:
+        Tupla ``(rc_annual_pct, rc_share_pct)`` de vetores ``(k,)``.
+    """
+    k = int(weights.size)
+    zeros = np.zeros(k, dtype=float)
+    if k == 0 or returns_matrix.ndim != 2 or returns_matrix.shape[0] < 2:
+        return zeros, zeros.copy()
+    if returns_matrix.shape[1] != k:
+        raise ValueError("Dimensões de returns_matrix e weights incompatíveis.")
+
+    n_obs = int(returns_matrix.shape[0])
+    cov = np.atleast_2d(np.cov(returns_matrix, rowvar=False, ddof=1)) * float(
+        TRADING_DAYS_YEAR
+    )
+    if not np.all(np.isfinite(cov)):
+        return zeros, zeros.copy()
+
+    if n_obs < 2 * k and shrinkage_lambda > 0.0:
+        diag = np.diag(np.diag(cov))
+        cov = (1.0 - shrinkage_lambda) * cov + shrinkage_lambda * diag
+
+    sigma_w = cov @ weights
+    port_var = float(weights @ sigma_w)
+    if not math.isfinite(port_var) or port_var <= 1e-18:
+        return zeros, zeros.copy()
+
+    sigma_p = math.sqrt(port_var)
+    rc_abs = weights * (sigma_w / sigma_p)
+    rc_share = (rc_abs / sigma_p) * 100.0
+    return rc_abs * 100.0, rc_share
+
+
+def is_diversified_vehicle(
+    ticker: str,
+    class_name: str,
+    segment: str,
+    divisible: bool = False,
+) -> bool:
+    """Identifica ETFs, fundos diversificados e RF isentos do teto por ativo.
+
+    Args:
+        ticker: Código do ativo.
+        class_name: Nome da classe do ativo.
+        segment: Segmento ou setor do ativo.
+        divisible: Se o ativo é divisível (Renda Fixa / caixa).
+
+    Returns:
+        ``True`` quando o ativo é isento do limite individual de concentração.
+    """
+    if divisible:
+        return True
+    tk_upper = ticker.strip().upper()
+    if tk_upper in b3_catalog.KNOWN_ETF_TICKERS:
+        return True
+    blob = f"{class_name} {segment}".lower()
+    if "renda fixa" in blob:
+        return True
+    return any(kw in blob for kw in _DIVERSIFIED_KEYWORDS)
+
+
+def evaluate_concentration_guardrails(
+    items: list[ConcentrationInput],
+    max_asset_pct: float = MAX_ASSET_WEIGHT_PCT,
+    max_segment_pct: float = MAX_SEGMENT_WEIGHT_PCT,
+) -> list[ConcentrationAlert]:
+    """Avalia violações dos guardrails de concentração por ativo e segmento.
+
+    Args:
+        items: Posições da carteira com valor positivo.
+        max_asset_pct: Limite máximo (%) por ativo individual não diversificado.
+        max_segment_pct: Limite máximo (%) por segmento econômico.
+
+    Returns:
+        Lista de alertas ordenada por ``excess_pp`` decrescente.
+    """
+    valid = [item for item in items if math.isfinite(item.value) and item.value > 0]
+    total = sum(item.value for item in valid)
+    if total <= 0:
+        return []
+
+    alerts: list[ConcentrationAlert] = []
+    seg_values: dict[str, float] = {}
+
+    for item in valid:
+        w_pct = item.value / total * 100.0
+        if not is_diversified_vehicle(
+            item.ticker, item.class_name, item.segment, item.divisible
+        ):
+            if w_pct > max_asset_pct:
+                excess = round(w_pct - max_asset_pct, 1)
+                severity = "critico" if w_pct > max_asset_pct * 1.2 else "aviso"
+                alerts.append(
+                    ConcentrationAlert(
+                        scope="ativo",
+                        name=item.ticker,
+                        weight_pct=round(w_pct, 1),
+                        limit_pct=max_asset_pct,
+                        excess_pp=excess,
+                        severity=severity,
+                        message=(
+                            f"{item.ticker} representa {_fmt_pt(w_pct, 1)}% "
+                            f"(teto {_fmt_pt(max_asset_pct, 0)}%, "
+                            f"+{_fmt_pt(excess, 1)} p.p.)."
+                        ),
+                    )
+                )
+
+        seg_key = item.segment.strip()
+        if seg_key and not item.divisible:
+            seg_values[seg_key] = seg_values.get(seg_key, 0.0) + item.value
+
+    for seg_name, seg_val in seg_values.items():
+        seg_pct = seg_val / total * 100.0
+        if seg_pct > max_segment_pct:
+            excess = round(seg_pct - max_segment_pct, 1)
+            severity = "critico" if seg_pct > max_segment_pct * 1.2 else "aviso"
+            alerts.append(
+                ConcentrationAlert(
+                    scope="segmento",
+                    name=seg_name,
+                    weight_pct=round(seg_pct, 1),
+                    limit_pct=max_segment_pct,
+                    excess_pp=excess,
+                    severity=severity,
+                    message=(
+                        f"Segmento {seg_name} soma {_fmt_pt(seg_pct, 1)}% "
+                        f"(teto {_fmt_pt(max_segment_pct, 0)}%, "
+                        f"+{_fmt_pt(excess, 1)} p.p.)."
+                    ),
+                )
+            )
+
+    alerts.sort(key=lambda a: (-a.excess_pp, -a.weight_pct, a.name))
+    return alerts
+
+
+def compute_concentration_alerts(session: Session) -> list[ConcentrationAlert]:
+    """Calcula alertas de concentração direto da composição atual do banco.
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        Lista de alertas ordenada por excesso decrescente.
+    """
+    class_map = {
+        c.id: c.name
+        for c in session.exec(select(AssetClass)).all()
+        if c.id is not None
+    }
+    assets = list(session.exec(select(Asset)).all())
+    inputs = [
+        ConcentrationInput(
+            ticker=a.ticker,
+            class_name=class_map.get(a.asset_class_id, "Sem classe"),
+            segment=a.segment,
+            value=a.value,
+            divisible=a.divisible,
+        )
+        for a in assets
+        if a.value > 0
+    ]
+    return evaluate_concentration_guardrails(inputs)
+
+
 def _compute_risk_report(
     session: Session,
     assets: list[Asset],
     total_value: float,
     goals: list[GoalProjection],
 ) -> RiskReport:
+    class_map = {
+        c.id: c.name
+        for c in session.exec(select(AssetClass)).all()
+        if c.id is not None
+    }
+    conc_inputs = [
+        ConcentrationInput(
+            ticker=a.ticker,
+            class_name=class_map.get(a.asset_class_id, "Sem classe"),
+            segment=a.segment,
+            value=a.value,
+            divisible=a.divisible,
+        )
+        for a in assets
+        if a.value > 0
+    ]
+    concentration_alerts = evaluate_concentration_guardrails(conc_inputs)
+
     variable = [a for a in assets if not a.divisible and a.value > 0]
     if not variable:
         return RiskReport(
@@ -541,6 +784,7 @@ def _compute_risk_report(
             total_value=total_value,
             days_analyzed=0,
             goals=goals,
+            concentration_alerts=concentration_alerts,
         )
 
     tickers = [a.ticker for a in variable]
@@ -560,6 +804,7 @@ def _compute_risk_report(
             days_analyzed=0,
             goals=goals,
             excluded_tickers=[a.ticker for a in variable],
+            concentration_alerts=concentration_alerts,
         )
 
     pl_df = (
@@ -598,6 +843,7 @@ def _compute_risk_report(
             days_analyzed=0,
             goals=goals,
             excluded_tickers=excluded_tickers,
+            concentration_alerts=concentration_alerts,
         )
 
     avail_tickers = [a.ticker for a in available]
@@ -622,6 +868,7 @@ def _compute_risk_report(
             days_analyzed=0,
             goals=goals,
             excluded_tickers=excluded_tickers,
+            concentration_alerts=concentration_alerts,
         )
 
     avail_value = sum(a.value for a in available)
@@ -634,6 +881,7 @@ def _compute_risk_report(
             days_analyzed=0,
             goals=goals,
             excluded_tickers=excluded_tickers,
+            concentration_alerts=concentration_alerts,
         )
 
     weights = {a.ticker: a.value / analyzed_value for a in available}
@@ -643,6 +891,10 @@ def _compute_risk_report(
     rv_mat = aligned_pl.select(avail_tickers).to_numpy()
     w_vec = np.array([weights[t] for t in avail_tickers], dtype=float)
     port_arr = np.asarray(rv_mat @ w_vec + rf_weight * rf_daily, dtype=float)
+    _, rc_share_arr = compute_risk_contributions(rv_mat, w_vec)
+    rc_share_by_ticker = {
+        tk: round(float(rc_share_arr[idx]), 1) for idx, tk in enumerate(avail_tickers)
+    }
 
     has_bench = BENCHMARK_TICKER in pivoted.columns
 
@@ -677,8 +929,38 @@ def _compute_risk_report(
                 max_drawdown_pct=dd,
                 return_12m_pct=ret_12m,
                 beta_ibov=beta,
+                risk_contribution_pct=rc_share_by_ticker.get(asset.ticker, 0.0),
+                class_name=class_map.get(asset.asset_class_id, "Sem classe"),
             )
         )
+
+    # Agregado %RC por classe (inclui RF e ativos sem histórico com %RC = 0)
+    class_weights: dict[str, float] = {}
+    class_rc: dict[str, float] = {}
+    for asset in assets:
+        if asset.value <= 0:
+            continue
+        cname = class_map.get(asset.asset_class_id, "Sem classe")
+        w_pct = (asset.value / total_value * 100.0) if total_value > 0 else 0.0
+        class_weights[cname] = class_weights.get(cname, 0.0) + w_pct
+        class_rc.setdefault(cname, 0.0)
+    for idx, tk in enumerate(avail_tickers):
+        asset_obj = available[idx]
+        cname = class_map.get(asset_obj.asset_class_id, "Sem classe")
+        class_rc[cname] = class_rc.get(cname, 0.0) + float(rc_share_arr[idx])
+
+    class_risk_contributions = sorted(
+        (
+            ClassRiskContribution(
+                class_name=cname,
+                weight_pct=round(w_pct, 1),
+                risk_contribution_pct=round(class_rc.get(cname, 0.0), 1),
+                delta_pp=round(class_rc.get(cname, 0.0) - w_pct, 1),
+            )
+            for cname, w_pct in class_weights.items()
+        ),
+        key=lambda item: (-item.risk_contribution_pct, -item.weight_pct, item.class_name),
+    )
 
     port_std = float(np.std(port_arr, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR)
     port_vol = round(port_std * 100.0, 1)
@@ -737,6 +1019,8 @@ def _compute_risk_report(
         correlation_shields=corr_analysis.correlation_shields,
         correlation_insights=corr_analysis.correlation_insights,
         asset_avg_corr=corr_analysis.asset_avg_corr,
+        class_risk_contributions=class_risk_contributions,
+        concentration_alerts=concentration_alerts,
     )
 
 

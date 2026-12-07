@@ -233,6 +233,7 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
             "v": val_summary,
             "plan": plan,
             "default_amount": int(DEFAULT_CONTRIBUTION),
+            "concentration_alerts": analytics.compute_concentration_alerts(session),
         }
     )
     return templates.TemplateResponse(request, "dashboard.html", ctx)

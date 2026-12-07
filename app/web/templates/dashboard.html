@@ -34,17 +34,30 @@
       <i class="mdi mdi-newspaper-variant-outline text-xl text-muted group-hover:text-offwhite transition-colors"></i>
     </a>
 
-    <a href="/estatisticas" class="pc-frame group hover:border-white/[0.14] p-4 flex items-center justify-between transition-colors">
-      <div>
-        <div class="pc-kicker">Patrimônio &amp; Equilíbrio</div>
-        <div class="num text-2xl font-medium text-offwhite mt-1.5" data-sensitive>{{ s.total|brl }}</div>
-        <div class="text-xs text-muted mt-1">
-          <span class="pc-tip" tabindex="0" data-tip="Aderência = max(0, 100% - Σ|peso_i - meta_i| / 2). Mede o quão próxima a carteira atual está das metas por classe." data-tip-pos="bottom">Aderência</span> <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }}">{{ s.adherence_pct|pct(1) }}</span>
-          {% if s.review_count %} · {{ s.review_count }} em revisão{% endif %}
+    <div class="pc-frame p-4 flex flex-col justify-between gap-2">
+      <a href="/estatisticas" class="group flex items-center justify-between transition-colors">
+        <div>
+          <div class="pc-kicker">Patrimônio &amp; Equilíbrio</div>
+          <div class="num text-2xl font-medium text-offwhite mt-1.5" data-sensitive>{{ s.total|brl }}</div>
+          <div class="text-xs text-muted mt-1">
+            <span class="pc-tip" tabindex="0" data-tip="Aderência = max(0, 100% - Σ|peso_i - meta_i| / 2). Mede o quão próxima a carteira atual está das metas por classe." data-tip-pos="bottom">Aderência</span> <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }}">{{ s.adherence_pct|pct(1) }}</span>
+            {% if s.review_count %} · {{ s.review_count }} em revisão{% endif %}
+          </div>
         </div>
-      </div>
-      <i class="mdi mdi-briefcase-outline text-xl text-muted group-hover:text-offwhite transition-colors"></i>
-    </a>
+        <i class="mdi mdi-briefcase-outline text-xl text-muted group-hover:text-offwhite transition-colors"></i>
+      </a>
+      {% if concentration_alerts %}
+      {% set has_crit = concentration_alerts|selectattr('severity', 'equalto', 'critico')|list|length > 0 %}
+      <a href="/risco#guardrails"
+         class="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] {{ 'text-rose-400' if has_crit else 'text-amber-400' }} hover:text-offwhite transition-colors">
+        <span class="inline-flex items-center gap-1.5 num">
+          <i class="mdi mdi-shield-alert-outline text-sm leading-none"></i>
+          <span>{{ concentration_alerts|length }} {{ 'alerta de concentração' if concentration_alerts|length == 1 else 'alertas de concentração' }}</span>
+        </span>
+        <span class="text-muted">Ver em Risco →</span>
+      </a>
+      {% endif %}
+    </div>
   </section>
 
   <!-- Card Hero: Simulador de Aporte Rápido + Prioridades Dinâmicas -->

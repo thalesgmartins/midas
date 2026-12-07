@@ -493,3 +493,141 @@ def test_correlation_insights_neff_clusters_shields_e_decorrelates() -> None:
         assert rr["effective_bets"] is not None
         assert len(rr["correlation_insights"]) == 3
         assert len(rr["asset_avg_corr"]) == 12
+
+
+def test_risk_parity_contributions_sum_100_and_shrinkage() -> None:
+    """Valida RC_i/%RC_i (soma 100%) e shrinkage diagonal quando n < 2*k."""
+    import numpy as np
+
+    from app.services.analytics import compute_risk_contributions
+
+    rng = np.random.default_rng(seed=123)
+    # Caso normal: n=100, k=3
+    rets = rng.normal(0.0, [0.01, 0.02, 0.03], size=(100, 3))
+    weights = np.array([0.5, 0.3, 0.2], dtype=float)
+    rc_abs, rc_share = compute_risk_contributions(rets, weights)
+    assert rc_abs.shape == (3,)
+    assert rc_share.shape == (3,)
+    assert pytest.approx(float(np.sum(rc_share)), abs=1e-6) == 100.0
+    # Ativo mais volátil contribui mais que seu peso linear
+    assert rc_share[2] > 20.0
+
+    # Caso n < 2*k -> aciona shrinkage diagonal (lambda=0.1) e soma 100%
+    small_rets = rng.normal(0.0, 0.015, size=(5, 4))
+    small_w = np.array([0.25, 0.25, 0.25, 0.25], dtype=float)
+    _, rc_small = compute_risk_contributions(small_rets, small_w)
+    assert pytest.approx(float(np.sum(rc_small)), abs=1e-6) == 100.0
+
+    # Caso vol = 0 -> zeros sem NaN
+    zero_rets = np.zeros((30, 2), dtype=float)
+    rc_z, rc_share_z = compute_risk_contributions(
+        zero_rets, np.array([0.5, 0.5], dtype=float)
+    )
+    assert float(np.sum(rc_z)) == 0.0
+    assert float(np.sum(rc_share_z)) == 0.0
+
+
+def test_concentration_guardrails_etf_exempt_and_severity_order() -> None:
+    """Valida isenção de ETFs/RF, aviso (<=1.2x), crítico (>1.2x) e ordenação."""
+    from app.services.analytics import (
+        ConcentrationInput,
+        evaluate_concentration_guardrails,
+    )
+
+    items = [
+        # ETF > 15% -> isento do teto por ativo
+        ConcentrationInput("IVVB11", "Internacional", "ETF S&P500", 25_000.0),
+        # RF divisível > 15% -> isento
+        ConcentrationInput("CDB_LIQ", "Renda Fixa", "Liquidez", 20_000.0, True),
+        # Ação 22% (> 15% * 1.2 = 18%) -> crítico (+7.0 p.p.)
+        ConcentrationInput("PETR4", "Ações", "Petróleo", 22_000.0),
+        # Ação 17% (entre 15% e 18%) -> aviso (+2.0 p.p.)
+        ConcentrationInput("BBAS3", "Ações", "Bancos", 17_000.0),
+        # Ação 16% -> aviso (+1.0 p.p.), mas segmento Petróleo = 22+16 = 38% (aviso)
+        ConcentrationInput("PRIO3", "Ações", "Petróleo", 16_000.0),
+    ]
+    alerts = evaluate_concentration_guardrails(items)
+    names = [(a.scope, a.name, a.severity) for a in alerts]
+    assert ("ativo", "IVVB11", "critico") not in names
+    assert ("ativo", "IVVB11", "aviso") not in names
+    assert ("ativo", "CDB_LIQ", "critico") not in names
+
+    # Ordenado por excess_pp desc: PETR4 (+7.0), Petróleo (+3.0), BBAS3 (+2.0), PRIO3 (+1.0)
+    assert [a.name for a in alerts] == ["PETR4", "Petróleo", "BBAS3", "PRIO3"]
+    assert alerts[0].severity == "critico"
+    assert alerts[1].scope == "segmento"
+    assert alerts[1].severity == "aviso"
+    assert alerts[2].severity == "aviso"
+
+
+def test_build_risk_report_class_rc_includes_rf_zero_and_dashboard_badge() -> None:
+    """Valida %RC por classe incluindo RF (0%) e badge de concentração no /."""
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    rng = np.random.default_rng(seed=21)
+    n_days = 40
+    with Session(engine) as session:
+        cls_ac = AssetClass(name="Ações", target_pct=70.0, band_pp=5.0, sort_order=1)
+        cls_rf = AssetClass(
+            name="Renda Fixa", target_pct=30.0, band_pp=5.0, sort_order=2
+        )
+        session.add(cls_ac)
+        session.add(cls_rf)
+        session.commit()
+        session.refresh(cls_ac)
+        session.refresh(cls_rf)
+        assert cls_ac.id is not None and cls_rf.id is not None
+
+        session.add(
+            Asset(
+                ticker="CONC3",
+                asset_class_id=cls_ac.id,
+                segment="Energia",
+                quantity=700.0,
+                avg_price=10.0,
+                current_price=10.0,
+            )
+        )
+        session.add(
+            Asset(
+                ticker="TESOURO_SELIC",
+                asset_class_id=cls_rf.id,
+                segment="Liquidez",
+                divisible=True,
+                balance=3000.0,
+            )
+        )
+        start = date(2026, 1, 1)
+        px = 10.0
+        for idx, r in enumerate(rng.normal(0.0004, 0.012, size=n_days)):
+            px *= 1.0 + float(r)
+            session.add(
+                PricePoint(
+                    ticker="CONC3",
+                    ref_date=start + timedelta(days=idx),
+                    close=round(px, 4),
+                )
+            )
+        session.commit()
+
+        rep = build_risk_report(session)
+        assert rep.has_history is True
+        by_cls = {c.class_name: c for c in rep.class_risk_contributions}
+        assert by_cls["Ações"].risk_contribution_pct == pytest.approx(100.0, abs=0.2)
+        assert by_cls["Renda Fixa"].risk_contribution_pct == 0.0
+        assert by_cls["Renda Fixa"].weight_pct == pytest.approx(30.0, abs=0.2)
+        assert any(a.name == "CONC3" and a.severity == "critico" for a in rep.concentration_alerts)
+
+    with TestClient(app) as client:
+        dash = client.get("/")
+        assert dash.status_code == 200
+        assert 'href="/risco#guardrails"' in dash.text
+        assert "alerta" in dash.text
+
+        risco = client.get("/risco")
+        assert risco.status_code == 200
+        assert 'id="guardrails"' in risco.text
+        assert "CONC3" in risco.text
