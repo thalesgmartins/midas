@@ -20,11 +20,14 @@ from app.database.models import (
     AssetStatus,
     BandMode,
     MarketEvent,
+    PricePoint,
     Transaction,
 )
 from app.database.session import get_session
 from app.services import (
     analytics,
+    benchmarks,
+    charts,
     events,
     jobs,
     metrics,
@@ -40,7 +43,14 @@ from app.services.importer import (
     import_portfolio_file,
     parse_brl,
 )
-from app.services.rebalance import Buy, Plan, format_brl, format_pct, plan_contribution
+from app.services.rebalance import (
+    Buy,
+    Plan,
+    band_bounds,
+    format_brl,
+    format_pct,
+    plan_contribution,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +217,92 @@ def _base_context(
     }
 
 
+def _build_bands_bullet_chart(
+    summary: portfolio.Summary,
+) -> charts.ChartSvg | None:
+    items: list[charts.BandBulletItem] = []
+    for grp in summary.groups:
+        cls = grp.asset_class
+        low, high = band_bounds(
+            cls.target_pct,
+            cls.band_pp,
+            cls.band_mode.value,
+            cls.band_down_pp,
+            cls.band_up_pp,
+        )
+        items.append(
+            charts.BandBulletItem(
+                name=cls.name,
+                current_pct=grp.pct,
+                target_pct=cls.target_pct,
+                band_low=low,
+                band_high=high,
+            )
+        )
+    return charts.render_bands_bullet_chart(items)
+
+
+def _build_valuation_lollipop_chart(
+    val_summary: portfolio.ValuationSummary,
+) -> charts.ChartSvg | None:
+    items = [
+        charts.LollipopMarginItem(
+            ticker=r.ticker,
+            margin_pct=r.margin_of_safety_pct,
+            status=r.status,
+            risk_flags_count=len(r.risk_flags),
+        )
+        for r in (*val_summary.stocks, *val_summary.fiis)
+        if r.margin_of_safety_pct is not None
+    ]
+    return charts.render_valuation_lollipop_chart(items)
+
+
+def _build_base100_chart(
+    session: Session,
+    quota_list: list[dict[str, object]],
+) -> charts.ChartSvg | None:
+    port_pts: list[tuple[date, float]] = []
+    for row in quota_list:
+        raw_d = str(row.get("date", ""))[:10]
+        raw_q = row.get("quota")
+        if not raw_d or not isinstance(raw_q, (int, float)):
+            continue
+        try:
+            port_pts.append((date.fromisoformat(raw_d), float(raw_q)))
+        except ValueError:
+            continue
+    if len(port_pts) < 2:
+        return None
+
+    bm_specs = (
+        ("CDI", benchmarks.CDI_TICKER, charts.ACCENT, False),
+        ("IBOV", analytics.BENCHMARK_TICKER, charts.WARN, False),
+        ("IFIX", benchmarks.IFIX_TICKER, charts.TEXT_META, True),
+    )
+    tickers = [spec[1] for spec in bm_specs]
+    pp_rows = session.exec(
+        select(PricePoint)
+        .where(PricePoint.ticker.in_(tickers))  # type: ignore[attr-defined]
+        .order_by(col(PricePoint.ref_date))
+    ).all()
+    grouped: dict[str, list[tuple[date, float]]] = {}
+    for pp in pp_rows:
+        grouped.setdefault(pp.ticker, []).append((pp.ref_date, float(pp.close)))
+
+    series = [
+        charts.BenchmarkSeries(
+            name=name,
+            color=color,
+            points=tuple(grouped.get(ticker, ())),
+            dashed=dashed,
+        )
+        for name, ticker, color, dashed in bm_specs
+        if len(grouped.get(ticker, ())) >= 2
+    ]
+    return charts.render_base100_comparison_chart(port_pts, series)
+
+
 @router.get("/", response_class=HTMLResponse)
 def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
     """Central de decisão: sinais do dia, simulador de aporte e pulso da carteira.
@@ -233,6 +329,8 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
             "v": val_summary,
             "plan": plan,
             "default_amount": int(DEFAULT_CONTRIBUTION),
+            "concentration_alerts": analytics.compute_concentration_alerts(session),
+            "bands_chart": _build_bands_bullet_chart(summary),
         }
     )
     return templates.TemplateResponse(request, "dashboard.html", ctx)
@@ -254,7 +352,14 @@ def estatisticas_page(
     ensure_classes(session)
     summary = portfolio.summary(session)
     ctx = _base_context(request, session, "estatisticas")
-    ctx.update({"s": summary, "statuses": list(AssetStatus), "query": q.strip()})
+    ctx.update(
+        {
+            "s": summary,
+            "statuses": list(AssetStatus),
+            "query": q.strip(),
+            "bands_chart": _build_bands_bullet_chart(summary),
+        }
+    )
     return templates.TemplateResponse(request, "estatisticas.html", ctx)
 
 
@@ -439,6 +544,7 @@ def evolucao_page(
             "pluggy": pluggy.get_webhook_status(),
             "benchmarks": perf.get("benchmarks", {}),
             "rf_audit": _risk_free_audit_context(session),
+            "base100_chart": _build_base100_chart(session, quota_list),
         }
     )
     return templates.TemplateResponse(request, "evolucao.html", ctx)
@@ -455,8 +561,14 @@ def valuation_page(request: Request, session: SessionDep) -> HTMLResponse:
         Resultado da operação.
     """
     ensure_classes(session)
+    val_summary = portfolio.valuation_report(session)
     ctx = _base_context(request, session, "valuation")
-    ctx["v"] = portfolio.valuation_report(session)
+    ctx.update(
+        {
+            "v": val_summary,
+            "lollipop_chart": _build_valuation_lollipop_chart(val_summary),
+        }
+    )
     return templates.TemplateResponse(request, "valuation.html", ctx)
 
 
@@ -496,6 +608,9 @@ def atualizar_fundamentos(request: Request) -> HTMLResponse:
     )
 
 
+SCREENER_PAGE_SIZE = 25
+
+
 @router.get("/screener", response_class=HTMLResponse)
 def screener_page(
     request: Request,
@@ -504,7 +619,7 @@ def screener_page(
     escopo: str = "todos",
     segmento: str = "",
 ) -> HTMLResponse:
-    """Screener de oportunidades fora da carteira e Watchlist.
+    """Screener de oportunidades fora da carteira e Watchlist (paginado 25/pág).
 
     Args:
         request: Requisição HTTP recebida.
@@ -516,11 +631,41 @@ def screener_page(
         Resultado da operação.
     """
     ensure_classes(session)
+    try:
+        safe_page = max(1, int(request.query_params.get("page", "1")))
+    except ValueError:
+        safe_page = 1
     report = screener.screener_report(
         session, class_filter=classe, scope=escopo, segment_filter=segmento
     )
+    total_items = len(report.items)
+    start_idx = (safe_page - 1) * SCREENER_PAGE_SIZE
+    end_idx = start_idx + SCREENER_PAGE_SIZE
+    page_items = report.items[start_idx:end_idx]
+    shown_count = min(end_idx, total_items)
+    remaining_count = max(0, total_items - shown_count)
+    is_htmx_more = request.headers.get("HX-Target") == "screener-more"
+
+    page_ctx: dict[str, object] = {
+        "sc": report,
+        "classe": classe,
+        "escopo": escopo,
+        "segmento": segmento,
+        "page": safe_page,
+        "page_items": page_items,
+        "total_items": total_items,
+        "shown_count": shown_count,
+        "remaining_count": remaining_count,
+        "has_more": remaining_count > 0,
+        "is_htmx_more": is_htmx_more,
+    }
+    if is_htmx_more:
+        return templates.TemplateResponse(
+            request, "partials/screener_rows.html", page_ctx
+        )
+
     ctx = _base_context(request, session, "screener")
-    ctx.update({"sc": report, "classe": classe, "escopo": escopo, "segmento": segmento})
+    ctx.update(page_ctx)
     return templates.TemplateResponse(request, "screener.html", ctx)
 
 
@@ -600,6 +745,32 @@ def risco_page(request: Request, session: SessionDep) -> HTMLResponse:
     report = analytics.build_risk_report(
         session, monthly_contribution=DEFAULT_CONTRIBUTION
     )
+    fan_chart = charts.render_scenario_fan_chart(
+        [
+            charts.FanHorizonPoint(
+                label=sc.label,
+                p10_pct=sc.p10_pct,
+                p50_pct=sc.p50_pct,
+                p90_pct=sc.p90_pct,
+                p10_value=sc.p10_value,
+                p50_value=sc.p50_value,
+                p90_value=sc.p90_value,
+            )
+            for sc in report.scenarios
+        ]
+    )
+    scatter_chart = charts.render_risk_scatter_chart(
+        [
+            charts.RiskScatterPoint(
+                ticker=ar.ticker,
+                weight_pct=ar.weight_pct,
+                annual_vol_pct=ar.annual_vol_pct,
+                risk_contribution_pct=ar.risk_contribution_pct,
+                class_name=ar.class_name,
+            )
+            for ar in report.asset_risks
+        ]
+    )
     ctx = _base_context(request, session, "risco")
     ctx.update(
         {
@@ -608,6 +779,8 @@ def risco_page(request: Request, session: SessionDep) -> HTMLResponse:
             "taxa_anual": 10,
             "benchmarks": analytics.compute_benchmarks_report(session),
             "rf_audit": _risk_free_audit_context(session),
+            "fan_chart": fan_chart,
+            "scatter_chart": scatter_chart,
         }
     )
     return templates.TemplateResponse(request, "risco.html", ctx)

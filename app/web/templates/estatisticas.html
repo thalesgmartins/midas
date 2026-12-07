@@ -66,7 +66,12 @@
         <h2 class="text-sm font-semibold text-offwhite">Alocação vs. Meta e Banda</h2>
         <a href="/metas" class="text-xs text-marine hover:underline">Configurar</a>
       </div>
-      <div class="space-y-5">
+      {% if bands_chart %}
+      <div class="mb-4 pb-4 border-b border-white/[0.08] overflow-x-auto">
+        {{ bands_chart.svg|safe }}
+      </div>
+      {% endif %}
+      <div class="space-y-3.5">
         {% for g in s.groups %}
         <div>
           <div class="flex justify-between items-baseline text-xs mb-1.5">
@@ -124,10 +129,40 @@
     </div>
   </section>
 
+  <!-- Filtro rápido client-side -->
+  <section class="pc-frame p-4 mb-5 flex flex-wrap items-end gap-3" data-quick-bar="estatisticas">
+    <label class="block">
+      <span class="pc-kicker block mb-1">Buscar ativo / segmento</span>
+      <input type="search" data-quick-text="estatisticas" value="{{ query }}"
+             placeholder="Ex: BBAS3, Bancos..."
+             class="w-48 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Classe</span>
+      <select data-quick-class="estatisticas"
+              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+        <option value="">Todas</option>
+        {% for g in s.groups if g.rows %}
+        <option value="{{ g.asset_class.name }}">{{ g.asset_class.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Status</span>
+      <select data-quick-status="estatisticas"
+              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+        <option value="">Todos</option>
+        <option value="ativo">Ativo</option>
+        <option value="em_revisao">Em revisão</option>
+      </select>
+    </label>
+    <span data-quick-count="estatisticas" class="pc-kicker ml-auto"></span>
+  </section>
+
   <!-- Tabela Detalhada da Carteira -->
   <section class="space-y-5 min-w-0">
     {% for g in s.groups if g.rows %}
-    <div class="pc-frame p-6 min-w-0">
+    <div class="pc-frame p-6 min-w-0" data-quick-group="estatisticas" data-group-class="{{ g.asset_class.name }}">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-sm font-semibold text-offwhite">
           {{ g.asset_class.name }}
@@ -169,6 +204,9 @@
           <tbody class="divide-y divide-white/[0.06]">
           {% for r in g.rows %}{% set a = r.asset %}
             <tr data-search="{{ (a.ticker ~ ' ' ~ a.segment ~ ' ' ~ g.asset_class.name)|lower }}"
+                data-filter-row="estatisticas"
+                data-class="{{ g.asset_class.name }}"
+                data-status="{{ a.status.value }}"
                 class="asset-row hover:bg-white/[0.03] transition-colors {{ 'bg-amber-500/[0.06]' if a.status.value == 'em_revisao' else '' }} {{ 'opacity-60' if (a.weight == 0 or a.status.value == 'em_revisao') else '' }}">
               <td class="py-2.5 pr-3 font-semibold text-offwhite truncate" title="{{ a.ticker }}">{{ a.ticker }}</td>
               <td class="py-2.5 pr-2">

@@ -24,13 +24,13 @@
   {% endif %}
 
   <form id="metas-form" method="post" class="space-y-3">
-    <div class="hidden md:grid grid-cols-12 gap-3 pc-kicker pb-2 border-b border-white/[0.08]">
-      <span class="col-span-2">Classe</span>
-      <span class="col-span-2">Meta (%)</span>
-      <span class="col-span-3">Regra</span>
-      <span class="col-span-2">Baixo (- p.p.)</span>
-      <span class="col-span-1">Alto (+ p.p.)</span>
-      <span class="col-span-2 text-right">Faixa</span>
+    <div class="pc-metas-header pc-kicker pb-2 border-b border-white/[0.08]">
+      <span>Classe</span>
+      <span>Meta (%)</span>
+      <span>Regra</span>
+      <span>Baixo (- p.p.)</span>
+      <span>Alto (+ p.p.)</span>
+      <span class="text-right">Faixa</span>
     </div>
 
     {% for c in classes %}
@@ -39,21 +39,21 @@
     {% set is_hd = c.band_mode.value == 'half_double' %}
     {% set low_init = (c.target_pct / 2) if is_hd else ([0.0, c.target_pct - eff_down]|max) %}
     {% set high_init = ([100.0, c.target_pct * 2]|min) if is_hd else ([100.0, c.target_pct + eff_up]|min) %}
-    <div class="meta-row grid grid-cols-1 md:grid-cols-12 gap-3 items-center py-2.5 border-b border-white/[0.06] last:border-0">
-      <div class="md:col-span-2 text-sm font-medium text-offwhite">
+    <div class="meta-row pc-metas-grid py-2.5 border-b border-white/[0.06] last:border-0">
+      <div class="pc-metas-class text-sm font-medium text-offwhite">
         {{ c.name }}
       </div>
 
-      <label class="md:col-span-2 block">
-        <span class="md:hidden pc-kicker block mb-1">Meta (%)</span>
+      <label class="block">
+        <span class="pc-metas-mobile-label pc-kicker block mb-1">Meta (%)</span>
         <input name="target_{{ c.id }}"
                value="{{ '%g'|format(c.target_pct) }}"
                data-role="target"
                class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite">
       </label>
 
-      <label class="md:col-span-3 block">
-        <span class="md:hidden pc-kicker block mb-1">Regra da Banda</span>
+      <label class="block">
+        <span class="pc-metas-mobile-label pc-kicker block mb-1">Regra da Banda</span>
         <select name="mode_{{ c.id }}"
                 data-role="mode"
                 class="w-full bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-xs text-offwhite">
@@ -62,8 +62,8 @@
         </select>
       </label>
 
-      <label class="md:col-span-2 block">
-        <span class="md:hidden pc-kicker block mb-1">Baixo (- p.p.)</span>
+      <label class="block">
+        <span class="pc-metas-mobile-label pc-kicker block mb-1">Baixo (- p.p.)</span>
         <input name="down_{{ c.id }}"
                value="{{ '%g'|format(eff_down) }}"
                data-role="down"
@@ -71,8 +71,8 @@
                class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
       </label>
 
-      <label class="md:col-span-1 block">
-        <span class="md:hidden pc-kicker block mb-1">Alto (+ p.p.)</span>
+      <label class="block">
+        <span class="pc-metas-mobile-label pc-kicker block mb-1">Alto (+ p.p.)</span>
         <input name="up_{{ c.id }}"
                value="{{ '%g'|format(eff_up) }}"
                data-role="up"
@@ -80,8 +80,8 @@
                class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
       </label>
 
-      <div class="md:col-span-2 md:text-right">
-        <span class="md:hidden pc-kicker mr-2">Faixa:</span>
+      <div class="pc-metas-range">
+        <span class="pc-metas-mobile-label pc-kicker mr-2">Faixa:</span>
         <span data-role="preview" class="num text-xs text-offwhite bg-deep border border-white/[0.08] px-2.5 py-1 inline-block">
           {{ '%g'|format(low_init|round(1))|replace('.', ',') }}% — {{ '%g'|format(high_init|round(1))|replace('.', ',') }}%
         </span>

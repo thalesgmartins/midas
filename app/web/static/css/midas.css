@@ -638,9 +638,59 @@ input[type="file"]::file-selector-button:hover {
   color: var(--pc-text-secondary);
 }
 
+.pc-metas-header {
+  display: none;
+}
+
+.pc-metas-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.pc-metas-class,
+.pc-metas-range {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 768px) {
+  .pc-metas-header {
+    display: grid;
+    grid-template-columns: minmax(140px, 1.4fr) 92px minmax(170px, 1.5fr) 96px 96px minmax(110px, 1fr);
+    gap: 0.75rem;
+    align-items: center;
+  }
+
+  .pc-metas-grid {
+    grid-template-columns: minmax(140px, 1.4fr) 92px minmax(170px, 1.5fr) 96px 96px minmax(110px, 1fr);
+  }
+
+  .pc-metas-mobile-label {
+    display: none;
+  }
+
+  .pc-metas-class,
+  .pc-metas-range {
+    grid-column: auto;
+  }
+
+  .pc-metas-range {
+    text-align: right;
+  }
+}
+
 @media (min-width: 1024px) {
   .lg\:grid-cols-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lg\:grid-cols-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .lg\:grid-cols-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
@@ -669,4 +719,181 @@ html.pc-privacy [data-sensitive]:not([data-privacy-ready]) {
 .pc-save-flash {
   border-color: var(--pc-accent) !important;
   transition: border-color 600ms var(--pc-ease);
+}
+
+/* --------------------------------------------------------------------------
+   11. Login Chiaroscuro Layout (Centered Desktop & Mobile 390px)
+   -------------------------------------------------------------------------- */
+.pc-login-page {
+  min-height: 100dvh;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.pc-login-shell {
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.pc-login-visual {
+  display: none;
+}
+
+.pc-login-form {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 1.75rem 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .pc-login-page {
+    padding: 1.5rem;
+  }
+
+  .pc-login-form {
+    padding: 2.5rem 2.75rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .pc-login-page {
+    padding: 2.5rem;
+  }
+
+  .pc-login-shell {
+    padding: 1rem;
+    min-height: 520px;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+
+  .pc-login-visual {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    position: relative;
+    overflow: hidden;
+    background-color: var(--pc-void);
+    border: 1px solid var(--pc-border);
+    border-radius: 4px;
+    padding: 2.25rem;
+    min-height: 100%;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   12. Precision Hover & Keyboard Tooltips (.pc-tip[data-tip])
+   -------------------------------------------------------------------------- */
+.pc-tip[data-tip] {
+  position: relative;
+  cursor: help;
+}
+
+.pc-tip[data-tip]:focus-visible {
+  outline: 1px solid var(--pc-border-active);
+  outline-offset: 2px;
+}
+
+.pc-tip[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(2px);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background-color: #16161a;
+  border: 1px solid #45454d;
+  border-radius: 2px;
+  color: var(--pc-text-primary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: normal;
+  text-align: left;
+  padding: 0.4rem 0.55rem;
+  width: max-content;
+  max-width: 240px;
+  z-index: 40;
+  transition: opacity 140ms var(--pc-ease) 0ms, transform 140ms var(--pc-ease) 0ms,
+    visibility 0ms linear 0ms;
+}
+
+.pc-tip[data-tip][data-tip-pos="bottom"]::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-2px);
+}
+
+.pc-tip[data-tip][data-tip-pos="left"]::after {
+  bottom: auto;
+  top: 50%;
+  left: auto;
+  right: calc(100% + 6px);
+  transform: translateY(-50%) translateX(2px);
+}
+
+.pc-tip[data-tip][data-tip-pos="right"]::after {
+  bottom: auto;
+  top: 50%;
+  left: calc(100% + 6px);
+  transform: translateY(-50%) translateX(-2px);
+}
+
+.pc-tip[data-tip]:not(.pc-tip-dismissed):hover::after,
+.pc-tip[data-tip]:not(.pc-tip-dismissed):focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  transition-delay: 200ms;
+}
+
+.pc-tip[data-tip][data-tip-pos="left"]:not(.pc-tip-dismissed):hover::after,
+.pc-tip[data-tip][data-tip-pos="left"]:not(.pc-tip-dismissed):focus-visible::after,
+.pc-tip[data-tip][data-tip-pos="right"]:not(.pc-tip-dismissed):hover::after,
+.pc-tip[data-tip][data-tip-pos="right"]:not(.pc-tip-dismissed):focus-visible::after {
+  transform: translateY(-50%) translateX(0);
+}
+
+/* --------------------------------------------------------------------------
+   13. Linear Top HTMX Progress Indicator (2px)
+   -------------------------------------------------------------------------- */
+.pc-htmx-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 60;
+  pointer-events: none;
+  background-color: var(--pc-text-primary);
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 180ms var(--pc-ease), opacity 160ms var(--pc-ease);
+}
+
+.pc-htmx-bar.is-loading {
+  opacity: 1;
+  transform: scaleX(0.78);
+  transition: transform 600ms var(--pc-ease), opacity 100ms var(--pc-ease);
+}
+
+.pc-htmx-bar.is-done {
+  opacity: 0;
+  transform: scaleX(1);
+  transition: transform 160ms var(--pc-ease), opacity 220ms var(--pc-ease) 100ms;
 }

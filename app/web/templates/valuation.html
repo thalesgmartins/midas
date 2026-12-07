@@ -78,9 +78,62 @@
     </div>
   </details>
 
+  <!-- Lollipop Divergente: Margem de Segurança vs Preço Teto -->
+  {% if lollipop_chart %}
+  <section class="pc-frame p-6 mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-white/[0.08]">
+      <div>
+        <div class="pc-kicker">Lollipop Divergente · Top {{ lollipop_chart.items_count }}</div>
+        <h2 class="text-sm font-semibold text-offwhite mt-0.5">Margem de Segurança vs. Preço Teto Consenso</h2>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-[11px] num text-muted">
+        <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#22c55e;"></span>Desconto (&ge;0%)</span>
+        <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#e5c07b;"></span>Ágio leve</span>
+        <span class="inline-flex items-center gap-1"><span class="pc-dot inline-block w-1.5 h-1.5" style="background-color:#f08080;"></span>Caro / Trap (!)</span>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      {{ lollipop_chart.svg|safe }}
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- Filtro rápido client-side -->
+  {% if v.stocks or v.fiis %}
+  <section class="pc-frame p-4 mb-5 flex flex-wrap items-end gap-3" data-quick-bar="valuation">
+    <label class="block">
+      <span class="pc-kicker block mb-1">Buscar ticker</span>
+      <input type="search" data-quick-text="valuation" placeholder="Ex: BBAS3, HGLG11..."
+             class="w-48 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Classe</span>
+      <select data-quick-class="valuation"
+              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+        <option value="">Todas</option>
+        <option value="Ações">Ações</option>
+        <option value="FIIs">FIIs</option>
+      </select>
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Sinal</span>
+      <select data-quick-status="valuation"
+              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+        <option value="">Todos</option>
+        <option value="barato">Barato</option>
+        <option value="justo">Justo</option>
+        <option value="alerta">Alerta (trap)</option>
+        <option value="caro">Acima do teto</option>
+        <option value="sem_dados">Sem dados</option>
+      </select>
+    </label>
+    <span data-quick-count="valuation" class="pc-kicker ml-auto"></span>
+  </section>
+  {% endif %}
+
   <!-- Tabela de Ações: Graham, Bazin, Lynch/PEG -->
   {% if v.stocks %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto">
+  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto" data-quick-group="valuation" data-group-class="Ações">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-domain text-marine"></i>
@@ -96,8 +149,8 @@
           <th class="py-2.5 text-right font-medium">Graham</th>
           <th class="py-2.5 text-right font-medium">Bazin</th>
           <th class="py-2.5 text-right font-medium">Lynch</th>
-          <th class="py-2.5 text-right font-medium">PEG</th>
-          <th class="py-2.5 text-right font-medium">Consenso</th>
+          <th class="py-2.5 text-right font-medium"><span class="pc-tip" tabindex="0" data-tip="PEGY / PEG: P/L dividido pelo crescimento sustentável (ROE × (1 - Payout)) somado ao DY. Valores ≤ 1 indicam crescimento barato." data-tip-pos="bottom">PEG</span></th>
+          <th class="py-2.5 text-right font-medium"><span class="pc-tip" tabindex="0" data-tip="Preço Teto Consenso: mediana dos métodos aplicáveis (Graham, Bazin e Lynch). Alimenta o motor de aporte quando não há teto manual." data-tip-pos="bottom">Consenso</span></th>
           <th class="py-2.5 text-right font-medium">Margem</th>
           <th class="py-2.5 text-right font-medium">DY / YoC</th>
           <th class="py-2.5 text-right font-medium">Renda/mês</th>
@@ -106,16 +159,16 @@
       </thead>
       <tbody class="divide-y divide-white/[0.06]">
         {% for r in v.stocks %}
-        <tr class="hover:bg-white/[0.03] transition-colors">
+        <tr data-filter-row="valuation" data-search="{{ r.ticker|lower }}" data-class="Ações" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
               <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-marine/20 text-marine font-normal">manual</span>
             {% endif %}
             {% if r.risk_flags|length == 1 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">1 alerta</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">1 alerta</span>
             {% elif r.risk_flags|length >= 2 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">{{ r.risk_flags|length }} alertas · trap</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">{{ r.risk_flags|length }} alertas · trap</span>
             {% endif %}
           </td>
           <td class="py-3 text-right num text-offwhite">{{ r.current_price|brl }}</td>
@@ -172,7 +225,7 @@
 
   <!-- Tabela de FIIs: P/VP + Yield Alvo -->
   {% if v.fiis %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto">
+  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto" data-quick-group="valuation" data-group-class="FIIs">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-office-building-outline text-sage"></i>
@@ -187,7 +240,7 @@
           <th class="py-2.5 text-right font-medium">P/VP</th>
           <th class="py-2.5 text-right font-medium">Patrimonial</th>
           <th class="py-2.5 text-right font-medium">Teto Yield</th>
-          <th class="py-2.5 text-right font-medium">Consenso</th>
+          <th class="py-2.5 text-right font-medium"><span class="pc-tip" tabindex="0" data-tip="Preço Teto Consenso (FII): mediana entre Valor Patrimonial (P/VP = 1) e Teto por Yield Alvo (Tijolo 10% · Papel 12,5%)." data-tip-pos="bottom">Consenso</span></th>
           <th class="py-2.5 text-right font-medium">Margem</th>
           <th class="py-2.5 text-right font-medium">DY / YoC</th>
           <th class="py-2.5 text-right font-medium">Renda/mês</th>
@@ -196,16 +249,16 @@
       </thead>
       <tbody class="divide-y divide-white/[0.06]">
         {% for r in v.fiis %}
-        <tr class="hover:bg-white/[0.03] transition-colors">
+        <tr data-filter-row="valuation" data-search="{{ r.ticker|lower }}" data-class="FIIs" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
               <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-marine/20 text-marine font-normal">manual</span>
             {% endif %}
             {% if r.risk_flags|length == 1 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">1 alerta</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">1 alerta</span>
             {% elif r.risk_flags|length >= 2 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">{{ r.risk_flags|length }} alertas · trap</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">{{ r.risk_flags|length }} alertas · trap</span>
             {% endif %}
           </td>
           <td class="py-3 text-right num text-offwhite">{{ r.current_price|brl }}</td>

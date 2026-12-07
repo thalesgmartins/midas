@@ -336,7 +336,7 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert login.status_code == 200
         assert "midas-logo.svg?v=2" in login.text
         assert "favicon.svg?v=2" in login.text
-        assert "midas.css?v=6" in login.text
+        assert "midas.css?v=7" in login.text
 
         # Importa carteira de exemplo para popular / e /estatisticas
         with SAMPLE_CSV.open("rb") as fh:
@@ -351,10 +351,10 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert dash.status_code == 200
         assert "midas-logo.svg?v=2" in dash.text
         assert "favicon.svg?v=2" in dash.text
-        assert "midas.css?v=6" in dash.text
-        assert "midas.js?v=4" in dash.text
+        assert "midas.css?v=7" in dash.text
+        assert "midas.js?v=5" in dash.text
         # Script anti-FOUC aparece antes de midas.css
-        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=6")
+        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=7")
         assert 'id="privacy-toggle"' in dash.text
         assert 'aria-pressed="false"' in dash.text
         assert "mdi-eye-outline" in dash.text
@@ -521,3 +521,89 @@ def test_sprint3_ui_risco_insights_selo_plan_e_eventos_paginados() -> None:
         assert ev_filt.status_code == 200
         assert ev_filt.text.count("<article ") == 13
         assert "Carregar mais" not in ev_filt.text
+
+
+def test_login_chiaroscuro_s4() -> None:
+    """Valida a tela /login Chiaroscuro (esfera Fibonacci ASCII e copy limpo)."""
+    with TestClient(app) as client:
+        resp = client.get("/login")
+        assert resp.status_code == 200
+        html = resp.text
+        assert 'id="pc-dither-canvas"' in html
+        assert "pc-login-page" in html
+        assert "pc-login-shell" in html
+        assert "Precisão e clareza em cada aporte." in html
+        assert (
+            "Patrimônio consolidado, bandas de risco e auditoria em um único cofre."
+            in html
+        )
+        assert "Bem-vindo de volta" in html
+        assert "Continuar com Google" in html
+        assert "prefers-reduced-motion: reduce" in html
+        assert "ResizeObserver" in html
+        # Elementos removidos na S4-T1
+        assert "Midas · Carteira Pessoal" not in html
+        assert "Acesse sua carteira com sua conta Google autorizada." not in html
+        assert "Acesso restrito" not in html
+        assert "Cookie assinado HttpOnly" not in html
+
+
+def test_screener_pagination_htmx_quick_filters_and_progress_bar() -> None:
+    """Valida paginação 25/pág em /screener, filtros rápidos e barra HTMX 2px."""
+    from sqlmodel import Session
+
+    from app.database.models import WatchlistAsset
+    from app.database.session import engine
+
+    with Session(engine) as session:
+        for idx in range(30):
+            session.add(
+                WatchlistAsset(
+                    ticker=f"SCR{idx:02d}3",
+                    class_name="Ações",
+                    segment="Energia",
+                    current_price=20.0,
+                    lpa=2.5,
+                    vpa=18.0,
+                    div_12m=1.6,
+                    pl=8.0,
+                    roe=0.18,
+                    payout=0.5,
+                    in_watchlist=True,
+                )
+            )
+        session.commit()
+
+    with TestClient(app) as client:
+        # Página 1 do screener: 25 itens + botão Carregar mais (5 restantes)
+        p1 = client.get("/screener")
+        assert p1.status_code == 200
+        assert 'id="htmx-progress"' in p1.text
+        assert 'id="screener-more"' in p1.text
+        assert 'Carregar mais (<span class="num">5</span> restantes)' in p1.text
+        assert p1.text.count("/watchlist") == 25
+
+        # Página 2 via HTMX partial
+        p2 = client.get("/screener?page=2", headers={"HX-Target": "screener-more"})
+        assert p2.status_code == 200
+        assert p2.text.count("/watchlist") == 5
+        assert "Carregar mais" not in p2.text
+        assert 'hx-swap-oob="true"' in p2.text
+        assert 'id="screener-counter"' in p2.text
+
+        # Filtros rápidos em /estatisticas e /valuation
+        with SAMPLE_CSV.open("rb") as fh:
+            assert (
+                client.post(
+                    "/importar", files={"arquivo": ("carteira.csv", fh, "text/csv")}
+                ).status_code
+                == 200
+            )
+        est = client.get("/estatisticas")
+        assert est.status_code == 200
+        assert 'data-quick-bar="estatisticas"' in est.text
+        assert 'class="block w-full h-auto pc-svg-chart"' in est.text
+
+        val = client.get("/valuation")
+        assert val.status_code == 200
+        assert 'data-quick-bar="valuation"' in val.text

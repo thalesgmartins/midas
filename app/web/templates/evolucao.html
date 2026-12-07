@@ -91,7 +91,7 @@
       </div>
 
       <div class="pc-frame p-5">
-        <div class="pc-kicker">TIR / XIRR Real (Anual)</div>
+        <div class="pc-kicker"><span class="pc-tip" tabindex="0" data-tip="TIR/XIRR mede o retorno ponderado pelo dinheiro (efeito das datas e valores dos aportes); TWR (cota) mede a performance pura da estratégia sem efeito dos aportes." data-tip-pos="bottom">TIR / XIRR Real (Anual)</span></div>
         <div class="num text-2xl font-medium mt-2 {{ 'text-sage' if (xirr.value is not none and xirr.value >= 0) else 'text-rose-400' }}">
           {% if xirr.value is not none %}
             {{ '%+.2f%%'|format(xirr.value)|replace('.', ',') }} <span class="text-xs font-normal text-muted">a.a.</span>
@@ -153,6 +153,32 @@
         </div>
       </div>
     </details>
+
+    <!-- Curva Base 100 Comparativa: Carteira TWR vs CDI / IBOV / IFIX -->
+    {% if base100_chart %}
+    <section class="pc-frame p-6 mb-6">
+      <div class="flex flex-wrap items-start justify-between gap-3 mb-4 pb-3 border-b border-white/[0.08]">
+        <div>
+          <div class="pc-kicker">Base 100 · Interseção de Datas</div>
+          <h2 class="text-sm font-semibold text-offwhite mt-0.5">
+            Carteira (TWR) vs. Benchmarks de Mercado
+          </h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-3 text-xs num">
+          {% for leg in base100_chart.legend %}
+          <span class="inline-flex items-center gap-1.5 text-muted">
+            <span class="pc-dot inline-block w-1.5 h-1.5" style="background-color: {{ leg.color }};"></span>
+            <span class="text-offwhite font-medium">{{ leg.name }}</span>
+            <span>{{ leg.value }} ({{ leg.delta }})</span>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="bg-deep border border-white/[0.08] p-4 overflow-x-auto">
+        {{ base100_chart.svg|safe }}
+      </div>
+    </section>
+    {% endif %}
 
     <!-- Bloco 1: Crescimento Mensal de Proventos + Ranking de Pagadores -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
