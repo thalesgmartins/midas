@@ -2,6 +2,17 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.14.0](https://github.com/thalesgmartins/midas/compare/v0.13.0...v0.14.0) (2026-12-07)
+
+
+### Features
+
+* **brand:** substituir logo e favicon pelo símbolo Cunho Eclipse ([98ef4e7](https://github.com/thalesgmartins/midas/commit/98ef4e7f8d51f61e9ab868a82c5b81e85189a2bb))
+* **eng,security:** migrar risco para Polars com cache, retry/TTL CVM, headers/CSRF e health jobs ([8ac70e0](https://github.com/thalesgmartins/midas/commit/8ac70e05a750c3e70efc199d08daa09902b7eef0))
+* marca Cunho Eclipse, Modo Privacidade Chiaroscuro ASCII, bandas assimétricas e insights de correlação (Sprint 3) ([03b2006](https://github.com/thalesgmartins/midas/commit/03b2006caf6e91e4235106eca98b196dbc2c50a5))
+* **rebalance,risk,screener:** adicionar bandas assimétricas, insights N_eff e higiene catálogo B3 ([841dfd9](https://github.com/thalesgmartins/midas/commit/841dfd91ffb2c7ae92c198b20ef785035e61158a))
+* **ui,privacy:** adicionar modo privacidade Chiaroscuro ASCII, UI de bandas/insights e paginação em eventos ([9774b1b](https://github.com/thalesgmartins/midas/commit/9774b1ba8425ad8db36afccc3a4aafc8cb0d3bbd))
+
 ## [0.13.0](https://github.com/thalesgmartins/midas/compare/v0.12.0...v0.13.0) (2026-12-06)
 
 
