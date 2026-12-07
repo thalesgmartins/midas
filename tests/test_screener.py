@@ -244,3 +244,192 @@ def test_screener_calibracao_pegy_financeiras_teto_45_e_breakdown() -> None:
         assert by_tk["VGHF11"].sub_class == "FII Papel"
         assert by_tk["BBSE3"].score_breakdown
         assert by_tk["VGHF11"].score <= 45
+
+
+def test_b3_catalog_exclui_etfs_11_e_heuristica_de_nome() -> None:
+    """ETFs terminados em 11 e por nome nunca entram como FIIs no catálogo B3."""
+    from unittest.mock import patch
+
+    import orjson
+
+    from app.services.b3_catalog import fetch_b3_liquid_universe, is_etf_item
+
+    for etf in (
+        "SMAL11",
+        "SPXI11",
+        "NASD11",
+        "XINA11",
+        "BOVA11",
+        "IVVB11",
+        "WRLD11",
+        "DIVO11",
+        "HASH11",
+        "QBTC11",
+        "XFIX11",
+        "BOVV11",
+        "ECOO11",
+        "FIND11",
+        "MATB11",
+        "GOLD11",
+        "FIXA11",
+        "IMAB11",
+        "IRFM11",
+        "LFTB11",
+        "B5P211",
+        "TECE11",
+        "EURP11",
+        "ACWI11",
+    ):
+        assert is_etf_item(etf) is True
+
+    assert is_etf_item("NOVO11", "TREND EUROPA FUNDO DE INDICE") is True
+    assert is_etf_item("XYZB11", "ISHARES MSCI BRAZIL") is True
+    assert is_etf_item("EXTE11", "FUNDO DE INVESTIMENTO NO EXTERIOR") is True
+    assert is_etf_item("ABCX11", "GLOBAL TECH ETF") is True
+    assert is_etf_item("HGLG11", "CSHG LOGISTICA FII") is False
+    assert is_etf_item("MXRF11", "MAXI RENDA FII") is False
+
+    payload = orjson.dumps(
+        {
+            "stocks": [
+                {
+                    "stock": "SMAL11",
+                    "name": "ISHARES BMFBOVESPA SMALL CAP",
+                    "type": "fund",
+                    "volume": 500_000,
+                    "close": 100.0,
+                },
+                {
+                    "stock": "IVVB11",
+                    "name": "ISHARES S&P 500",
+                    "type": "fund",
+                    "volume": 300_000,
+                    "close": 330.0,
+                },
+                {
+                    "stock": "XXXX11",
+                    "name": "TREND CRYPTO ETF",
+                    "type": "fund",
+                    "volume": 400_000,
+                    "close": 50.0,
+                },
+                {
+                    "stock": "HGLG11",
+                    "name": "CSHG LOGISTICA FII",
+                    "type": "fund",
+                    "volume": 200_000,
+                    "close": 160.0,
+                },
+                {
+                    "stock": "BBAS3",
+                    "name": "BANCO DO BRASIL",
+                    "type": "stock",
+                    "sector": "Finance",
+                    "volume": 1_000_000,
+                    "close": 25.0,
+                },
+            ]
+        }
+    )
+
+    class _FakeResp:
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return payload
+
+    with patch("app.services.b3_catalog.urlopen", return_value=_FakeResp()):
+        items = fetch_b3_liquid_universe()
+
+    tickers = {t for t, _, _, _ in items}
+    assert "HGLG11" in tickers
+    assert "BBAS3" in tickers
+    assert "SMAL11" not in tickers
+    assert "IVVB11" not in tickers
+    assert "XXXX11" not in tickers
+
+
+def test_screener_sincroniza_segmento_da_carteira_para_watchlist() -> None:
+    """Asset.segment da carteira prevalece sobre segmento genérico no Screener."""
+    from unittest.mock import patch
+
+    from sqlmodel import select
+
+    from app.database.models import Asset, AssetClass
+    from app.services.fundamentals import TickerSnapshot
+    from app.services.screener import update_screener_data
+
+    with Session(engine) as session:
+        cls_fii = AssetClass(name="FIIs", target_pct=100.0, sort_order=1)
+        session.add(cls_fii)
+        session.commit()
+        session.refresh(cls_fii)
+        assert cls_fii.id is not None
+
+        session.add(
+            Asset(
+                ticker="VGHF11",
+                asset_class_id=cls_fii.id,
+                segment="Papel · Multiestratégia",
+                quantity=50.0,
+                avg_price=8.5,
+                current_price=7.8,
+            )
+        )
+        session.add(
+            WatchlistAsset(
+                ticker="VGHF11",
+                class_name="FIIs",
+                segment="FII",
+                current_price=7.8,
+                vpa=8.6,
+                pvp=0.91,
+                div_12m=0.98,
+            )
+        )
+        session.commit()
+
+        # 1) screener_report sincroniza e classifica como FII Papel (12.5%)
+        rep = screener_report(session)
+        vghf_item = next(i for i in rep.items if i.record.ticker == "VGHF11")
+        assert vghf_item.record.segment == "Papel · Multiestratégia"
+        assert vghf_item.sub_class == "FII Papel"
+        assert vghf_item.valuation.fii_target_yield_pct == 12.5
+
+        # 2) update_screener_data também sincroniza Asset.segment -> WatchlistAsset
+        vghf_db = session.exec(
+            select(WatchlistAsset).where(WatchlistAsset.ticker == "VGHF11")
+        ).first()
+        assert vghf_db is not None
+        vghf_db.segment = "FII"
+        session.add(vghf_db)
+        session.commit()
+
+        fake_snap = TickerSnapshot(
+            ticker="VGHF11",
+            price=7.9,
+            lpa=None,
+            vpa=8.6,
+            pl=None,
+            pvp=0.92,
+            roe=None,
+            payout=None,
+            div_12m=0.98,
+            div_avg_5y=1.0,
+        )
+        with (
+            patch(
+                "app.services.screener.fetch_many_snapshots",
+                return_value=({"VGHF11": fake_snap}, []),
+            ),
+            patch("app.services.screener.fetch_cvm_fii_vpa_map", return_value={}),
+        ):
+            updated, _failed = update_screener_data(session)
+
+        assert updated >= 1
+        session.refresh(vghf_db)
+        assert vghf_db.segment == "Papel · Multiestratégia"

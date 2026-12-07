@@ -354,3 +354,142 @@ def test_update_price_history_ignora_nat_e_salva_data_valida() -> None:
         assert {p.ref_date for p in pts} == {date(2025, 2, 1)}
         by_tkr = {p.ticker: p.close for p in pts}
         assert by_tkr == {"PETR4": 33.0, "VALE3": 61.0, "^BVSP": 125000.0}
+
+
+def test_correlation_insights_neff_clusters_shields_e_decorrelates() -> None:
+    """Valida rho_w, N_eff, clusters/shields em >10 ativos RV, API v1 e decorrelates."""
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.services import analytics, portfolio, rebalance
+
+    rng = np.random.default_rng(seed=7)
+    n_days = 80
+    factor_a = rng.normal(0.0005, 0.015, size=n_days)
+    # 12 ativos RV: 10 principais + 2 menores (DUP11/DUP12 com r ~ 0.99 fora do top 10)
+    # + SHIELD3 com correlação negativa/baixa frente aos demais
+    series_rets: dict[str, np.ndarray] = {
+        "MAIN1": factor_a,
+        "MAIN2": 0.65 * factor_a + rng.normal(0.0, 0.012, size=n_days),
+        "SHIELD3": -0.45 * factor_a + rng.normal(0.0002, 0.009, size=n_days),
+    }
+    for k in range(3, 10):
+        series_rets[f"MID0{k}"] = rng.normal(0.0003, 0.011, size=n_days)
+    # Par 11 e 12 (menores em peso, fora do top 10 heatmap) quase idênticos (r > 0.95)
+    shared_small = rng.normal(0.0004, 0.014, size=n_days)
+    series_rets["DUP11"] = shared_small
+    series_rets["DUP12"] = shared_small + rng.normal(0.0, 0.001, size=n_days)
+
+    weights_map = {
+        "MAIN1": 1000.0,
+        "MAIN2": 900.0,
+        "SHIELD3": 800.0,
+        "MID03": 700.0,
+        "MID04": 650.0,
+        "MID05": 600.0,
+        "MID06": 550.0,
+        "MID07": 500.0,
+        "MID08": 450.0,
+        "MID09": 400.0,
+        "DUP11": 200.0,
+        "DUP12": 150.0,
+    }
+
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, band_pp=5.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+
+        start = date(2025, 10, 1)
+        for ticker, val in weights_map.items():
+            session.add(
+                Asset(
+                    ticker=ticker,
+                    asset_class_id=cls.id,
+                    quantity=val / 20.0,
+                    avg_price=20.0,
+                    current_price=20.0,
+                    weight=1.0,
+                )
+            )
+            px = 20.0
+            for idx, r in enumerate(series_rets[ticker]):
+                px *= 1.0 + float(r)
+                session.add(
+                    PricePoint(
+                        ticker=ticker,
+                        ref_date=start + timedelta(days=idx),
+                        close=round(px, 4),
+                    )
+                )
+        session.commit()
+
+        report = build_risk_report(session)
+        assert report.has_history is True
+        # Heatmap mantém top 10 por peso
+        assert len(report.corr_tickers) == 10
+        assert len(report.corr_matrix) == 10
+        # Mas clusters e asset_avg_corr cobrem todos os 12 ativos RV
+        assert len(report.asset_avg_corr) == 12
+        assert report.avg_pairwise_corr is not None
+        assert report.effective_bets is not None
+        assert 1.0 < report.effective_bets <= 12.0
+
+        # Par DUP11 x DUP12 (fora do top 10) deve aparecer como "Risco duplicado"
+        dup_cluster = next(
+            (
+                c
+                for c in report.correlation_clusters
+                if {c["ticker_a"], c["ticker_b"]} == {"DUP11", "DUP12"}
+            ),
+            None,
+        )
+        assert dup_cluster is not None
+        assert dup_cluster["severity"] == "duplicado"
+        assert dup_cluster["label"] == "Risco duplicado"
+        assert float(str(dup_cluster["corr"])) >= 0.70
+
+        # Par MAIN1 x MAIN2 deve aparecer como cluster (>=0.45)
+        assert any(
+            {c["ticker_a"], c["ticker_b"]} == {"MAIN1", "MAIN2"}
+            for c in report.correlation_clusters
+        )
+
+        # SHIELD3 deve aparecer como amortecedor (r médio <= 0.10)
+        assert report.asset_avg_corr["SHIELD3"] <= 0.10
+        assert any(s["ticker"] == "SHIELD3" for s in report.correlation_shields)
+
+        # 3 insights executivos completos
+        assert [ins["type"] for ins in report.correlation_insights] == [
+            "concentracao",
+            "escudo",
+            "acao",
+        ]
+        assert all(
+            ins["title"] and ins["summary"] for ins in report.correlation_insights
+        )
+
+        # Integração leve com portfolio.to_engine_inputs -> Buy.decorrelates
+        avg_corrs = analytics.compute_asset_avg_correlations(session)
+        assert avg_corrs["SHIELD3"] < 0.15
+        classes_in, assets_in = portfolio.to_engine_inputs(session)
+        shield_in = next(a for a in assets_in if a.ticker == "SHIELD3")
+        assert shield_in.avg_portfolio_corr is not None
+        assert shield_in.avg_portfolio_corr < 0.15
+        plan = rebalance.plan_contribution(500.0, classes_in, assets_in)
+        shield_buy = next((b for b in plan.buys if b.ticker == "SHIELD3"), None)
+        if shield_buy is not None:
+            assert shield_buy.decorrelates is True
+            assert "Descorrelaciona a carteira" in shield_buy.reasons
+
+    with TestClient(app) as client:
+        r_risk = client.get("/api/v1/portfolio/risk")
+        assert r_risk.status_code == 200
+        rr = r_risk.json()["risk_report"]
+        assert rr["avg_pairwise_corr"] is not None
+        assert rr["effective_bets"] is not None
+        assert len(rr["correlation_insights"]) == 3
+        assert len(rr["asset_avg_corr"]) == 12

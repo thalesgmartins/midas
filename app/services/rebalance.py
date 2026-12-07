@@ -29,6 +29,26 @@ class ClassInput:
     target_pct: float
     band_pp: float
     band_mode: str = "pp"
+    band_down_pp: float | None = None
+    band_up_pp: float | None = None
+
+    @property
+    def resolved_band_down_pp(self) -> float:
+        """Retorna a tolerância inferior efetiva em pontos percentuais.
+
+        Returns:
+            ``band_down_pp`` quando definido, senão ``band_pp``.
+        """
+        return self.band_down_pp if self.band_down_pp is not None else self.band_pp
+
+    @property
+    def resolved_band_up_pp(self) -> float:
+        """Retorna a tolerância superior efetiva em pontos percentuais.
+
+        Returns:
+            ``band_up_pp`` quando definido, senão ``band_pp``.
+        """
+        return self.band_up_pp if self.band_up_pp is not None else self.band_pp
 
 
 @dataclass
@@ -44,6 +64,7 @@ class AssetInput:
     frozen: bool = False
     price_ceiling: float | None = None
     risk_flags: tuple[str, ...] = ()
+    avg_portfolio_corr: float | None = None
 
 
 @dataclass
@@ -62,6 +83,26 @@ class ClassReport:
     deficit_after: float
     eligible: bool = False
     reason: str = ""
+    band_down_pp: float | None = None
+    band_up_pp: float | None = None
+
+    @property
+    def resolved_band_down_pp(self) -> float:
+        """Retorna a tolerância inferior efetiva em pontos percentuais.
+
+        Returns:
+            ``band_down_pp`` quando definido, senão ``band_pp``.
+        """
+        return self.band_down_pp if self.band_down_pp is not None else self.band_pp
+
+    @property
+    def resolved_band_up_pp(self) -> float:
+        """Retorna a tolerância superior efetiva em pontos percentuais.
+
+        Returns:
+            ``band_up_pp`` quando definido, senão ``band_pp``.
+        """
+        return self.band_up_pp if self.band_up_pp is not None else self.band_pp
 
 
 @dataclass
@@ -78,6 +119,7 @@ class Buy:
     target_value: float = 0.0
     share_pct: float = 0.0
     is_leftover: bool = False
+    decorrelates: bool = False
 
     @property
     def progress_after_pct(self) -> float:
@@ -181,30 +223,65 @@ def format_pct(value: float, digits: int = 1) -> str:
     return f"{value:.{digits}f}".replace(".", ",")
 
 
+def _fmt_pp(value: float) -> str:
+    if abs(value - round(value)) <= 1e-9:
+        return f"{round(value):.0f}"
+    return format_pct(value, 1)
+
+
+def format_band_pp_label(down_pp: float, up_pp: float) -> str:
+    """Formata o rótulo humano de banda em pontos percentuais (simétrica ou não).
+
+    Args:
+        down_pp: Tolerância inferior em pontos percentuais.
+        up_pp: Tolerância superior em pontos percentuais.
+
+    Returns:
+        Texto amigável como ``"±5 p.p."`` ou ``"-5/+10 p.p."``.
+    """
+    if abs(down_pp - up_pp) <= 1e-9:
+        return f"±{_fmt_pp(down_pp)} p.p."
+    return f"-{_fmt_pp(down_pp)}/+{_fmt_pp(up_pp)} p.p."
+
+
 def band_bounds(
     target_pct: float,
     band_pp: float,
     band_mode: str = "pp",
+    band_down_pp: float | None = None,
+    band_up_pp: float | None = None,
 ) -> tuple[float, float]:
     """Retorna os limites inferior e superior (em %) da banda de tolerância.
 
+    No modo ``"pp"``, utiliza ``band_down_pp`` e ``band_up_pp`` quando definidos,
+    com fallback retrocompatível para ``band_pp``.
+
     Args:
         target_pct: Percentual alvo da classe.
-        band_pp: Largura da banda em pontos percentuais.
+        band_pp: Largura padrão da banda em pontos percentuais.
         band_mode: Modo da banda (``"pp"`` ou ``"half_double"``).
+        band_down_pp: Tolerância inferior opcional em pontos percentuais.
+        band_up_pp: Tolerância superior opcional em pontos percentuais.
 
     Returns:
         Tupla ``(limite_inferior, limite_superior)``.
     """
     if band_mode == "half_double":
         return max(0.0, target_pct / 2), min(100.0, target_pct * 2)
-    return max(0.0, target_pct - band_pp), min(100.0, target_pct + band_pp)
+    down = band_down_pp if band_down_pp is not None else band_pp
+    up = band_up_pp if band_up_pp is not None else band_pp
+    return max(0.0, target_pct - down), min(100.0, target_pct + up)
 
 
-def _band_label(band_pp: float, band_mode: str, low: float, high: float) -> str:
-    if band_mode == "half_double":
-        return f"banda {format_pct(low)}%–{format_pct(high)}% (metade/dobro)"
-    return f"banda ±{band_pp:.0f} p.p."
+def _band_label(report: ClassReport) -> str:
+    if report.band_mode == "half_double":
+        low_s = format_pct(report.band_low)
+        high_s = format_pct(report.band_high)
+        return f"banda {low_s}%–{high_s}% (metade/dobro)"
+    pp_label = format_band_pp_label(
+        report.resolved_band_down_pp, report.resolved_band_up_pp
+    )
+    return f"banda {pp_label}"
 
 
 def _class_reports(
@@ -219,7 +296,13 @@ def _class_reports(
     reports = {}
     for c in classes:
         target_after = total_after * c.target_pct / 100
-        low, high = band_bounds(c.target_pct, c.band_pp, c.band_mode)
+        low, high = band_bounds(
+            c.target_pct,
+            c.band_pp,
+            c.band_mode,
+            c.band_down_pp,
+            c.band_up_pp,
+        )
         reports[c.name] = ClassReport(
             name=c.name,
             value=values[c.name],
@@ -231,6 +314,8 @@ def _class_reports(
             band_high=high,
             target_value_after=target_after,
             deficit_after=target_after - values[c.name],
+            band_down_pp=c.band_down_pp,
+            band_up_pp=c.band_up_pp,
         )
 
     out_of_band = {r.name for r in reports.values() if r.current_pct < r.band_low}
@@ -250,7 +335,7 @@ def _class_reports(
         elif r.current_pct > r.target_pct:
             r.reason = prefix + "acima da meta"
         else:
-            label = _band_label(r.band_pp, r.band_mode, r.band_low, r.band_high)
+            label = _band_label(r)
             r.reason = prefix + f"dentro da {label}"
     return reports
 
@@ -405,6 +490,7 @@ def plan_contribution(
             excluded.append(Excluded(asset.ticker, reason))
 
     flags_by_ticker = {a.ticker: a.risk_flags for a in buyable}
+    corr_by_ticker = {a.ticker: a.avg_portfolio_corr for a in buyable}
     for buy in buys.values():
         report = reports[buy.class_name]
         remaining = format_brl(max(deficit[buy.ticker], 0))
@@ -416,6 +502,10 @@ def plan_contribution(
         ticker_flags = flags_by_ticker.get(buy.ticker, ())
         if len(ticker_flags) == 1:
             buy.reasons.append(f"Atenção (anti-value-trap): {ticker_flags[0]}")
+        avg_corr = corr_by_ticker.get(buy.ticker)
+        if avg_corr is not None and avg_corr < 0.15:
+            buy.decorrelates = True
+            buy.reasons.append("Descorrelaciona a carteira")
 
     total = sum(a.value for a in assets)
     total_after = total + amount

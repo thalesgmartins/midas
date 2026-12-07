@@ -281,3 +281,163 @@ def test_excluded_by_category_agrupa_motivos_canonicos_com_detalhe() -> None:
     assert ">" in teto_items["BBSE3"]
     assert "Em revisão" in cats
     assert cats["Em revisão"] == [("EGIE3", "tese congelada")]
+
+
+def test_bandas_assimetricas_bounds_labels_e_elegibilidade() -> None:
+    """Valida limites assimétricos, rótulos amigáveis e fallback para band_pp."""
+    from app.services.rebalance import band_bounds, format_band_pp_label
+
+    assert band_bounds(25.0, 5.0, "pp") == (20.0, 30.0)
+    assert band_bounds(25.0, 5.0, "pp", 3.0, 10.0) == (22.0, 35.0)
+    assert band_bounds(25.0, 5.0, "pp", None, 12.0) == (20.0, 37.0)
+    assert band_bounds(20.0, 5.0, "half_double", 3.0, 10.0) == (10.0, 40.0)
+
+    assert format_band_pp_label(5.0, 5.0) == "±5 p.p."
+    assert format_band_pp_label(5.0, 10.0) == "-5/+10 p.p."
+
+    # Ações: meta 50%, banda -5/+15 (45%..65%) -> em 60% ainda dentro da banda
+    # Renda Fixa: meta 50%, banda -2/+5 (48%..55%) -> em 40% abaixo da banda
+    classes = [
+        ClassInput("Ações", 50.0, 5.0, "pp", band_down_pp=5.0, band_up_pp=15.0),
+        ClassInput("Renda Fixa", 50.0, 2.0, "pp", band_down_pp=2.0, band_up_pp=5.0),
+    ]
+    assets = [
+        AssetInput("BBAS3", "Ações", 600.0, 20.0),
+        AssetInput("CDB", "Renda Fixa", 400.0, 0.0, divisible=True),
+    ]
+    plan = plan_contribution(100.0, classes, assets)
+    acoes_rep = next(c for c in plan.classes if c.name == "Ações")
+    rf_rep = next(c for c in plan.classes if c.name == "Renda Fixa")
+    assert acoes_rep.band_low == 45.0
+    assert acoes_rep.band_high == 65.0
+    assert acoes_rep.resolved_band_down_pp == 5.0
+    assert acoes_rep.resolved_band_up_pp == 15.0
+    assert "sobrealocada" not in acoes_rep.reason
+    assert rf_rep.eligible is True
+    assert by_ticker(plan)["CDB"].amount == 100.0
+
+
+def test_rebalance_buy_decorrelates_selo_e_motivo() -> None:
+    """Marca decorrelates=True e adiciona motivo quando avg_portfolio_corr < 0.15."""
+    classes = [ClassInput("Ações", 100.0, 5.0)]
+    assets = [
+        AssetInput("SHLD3", "Ações", 100.0, 20.0, avg_portfolio_corr=0.08),
+        AssetInput("CORR3", "Ações", 100.0, 20.0, avg_portfolio_corr=0.42),
+    ]
+    plan = plan_contribution(100.0, classes, assets)
+    buys = by_ticker(plan)
+    assert buys["SHLD3"].decorrelates is True
+    assert "Descorrelaciona a carteira" in buys["SHLD3"].reasons
+    assert buys["CORR3"].decorrelates is False
+    assert "Descorrelaciona a carteira" not in buys["CORR3"].reasons
+
+
+def test_alembic_0010_upgrade_and_downgrade(tmp_path: object) -> None:
+    """Valida upgrade e downgrade da migração 0010_add_asymmetric_bands em SQLite."""
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+
+    assert isinstance(tmp_path, Path)
+    db_file = tmp_path / "test_0010.db"
+    db_url = f"sqlite:///{db_file}"
+    cfg = Config(str(Path(__file__).resolve().parent.parent / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", db_url)
+
+    with patch("app.core.config.DATABASE_URL", db_url):
+        command.upgrade(cfg, "head")
+        eng = create_engine(db_url)
+        cols_up = {c["name"] for c in inspect(eng).get_columns("assetclass")}
+        assert {"band_down_pp", "band_up_pp"}.issubset(cols_up)
+
+        command.downgrade(cfg, "0009_add_rf_fields")
+        cols_down = {c["name"] for c in inspect(eng).get_columns("assetclass")}
+        assert "band_down_pp" not in cols_down
+        assert "band_up_pp" not in cols_down
+
+        command.upgrade(cfg, "head")
+        cols_reup = {c["name"] for c in inspect(eng).get_columns("assetclass")}
+        assert {"band_down_pp", "band_up_pp"}.issubset(cols_reup)
+        eng.dispose()
+
+
+def test_metas_post_bandas_assimetricas_e_retrocompat_v1() -> None:
+    """POST /metas aceita down/up e legado band, rejeita negativos e expõe API v1."""
+    from fastapi.testclient import TestClient
+    from sqlmodel import Session, select
+
+    from app.database.models import Asset, AssetClass
+    from app.database.session import engine
+    from app.main import app
+
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=50.0, band_pp=5.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        cid = cls.id
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cid,
+                quantity=10,
+                avg_price=20.0,
+                current_price=25.0,
+            )
+        )
+        session.commit()
+
+    with TestClient(app) as client:
+        # Envio assimétrico down/up
+        resp = client.post(
+            "/metas",
+            data={
+                f"target_{cid}": "50",
+                f"down_{cid}": "4",
+                f"up_{cid}": "12",
+                f"mode_{cid}": "pp",
+            },
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+
+        snap = client.get("/api/v1/portfolio/snapshot")
+        assert snap.status_code == 200
+        cls_json = snap.json()["classes"][0]
+        assert cls_json["band_pp"] == 4.0
+        assert cls_json["band_down_pp"] == 4.0
+        assert cls_json["band_up_pp"] == 12.0
+        assert cls_json["band_low"] == 46.0
+        assert cls_json["band_high"] == 62.0
+
+        sim = client.post("/api/v1/contributions/simulate", json={"amount": 100.0})
+        assert sim.status_code == 200
+        sim_cls = sim.json()["plan"]["classes"][0]
+        assert sim_cls["band_down_pp"] == 4.0
+        assert sim_cls["band_up_pp"] == 12.0
+
+        # Envio negativo -> HTTP 422
+        bad = client.post(
+            "/metas",
+            data={f"target_{cid}": "50", f"down_{cid}": "-2", f"up_{cid}": "5"},
+        )
+        assert bad.status_code == 422
+
+        # Envio legado apenas com band_{id} -> retrocompatível
+        legacy = client.post(
+            "/metas",
+            data={f"target_{cid}": "50", f"band_{cid}": "6", f"mode_{cid}": "pp"},
+            follow_redirects=False,
+        )
+        assert legacy.status_code == 303
+
+    with Session(engine) as session:
+        updated = session.exec(select(AssetClass).where(AssetClass.id == cid)).first()
+        assert updated is not None
+        assert updated.band_pp == 6.0
+        assert updated.band_down_pp == 6.0
+        assert updated.band_up_pp == 6.0

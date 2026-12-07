@@ -50,6 +50,8 @@ class AssetClass(SQLModel, table=True):
     name: str = Field(index=True, unique=True)
     target_pct: float = 0.0
     band_pp: float = 5.0
+    band_down_pp: float | None = None
+    band_up_pp: float | None = None
     band_mode: BandMode = Field(
         default=BandMode.PP,
         sa_column=Column(
