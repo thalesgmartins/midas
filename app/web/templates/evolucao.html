@@ -91,7 +91,7 @@
       </div>
 
       <div class="pc-frame p-5">
-        <div class="pc-kicker">TIR / XIRR Real (Anual)</div>
+        <div class="pc-kicker"><span class="pc-tip" tabindex="0" data-tip="TIR/XIRR mede o retorno ponderado pelo dinheiro (efeito das datas e valores dos aportes); TWR (cota) mede a performance pura da estratégia sem efeito dos aportes." data-tip-pos="bottom">TIR / XIRR Real (Anual)</span></div>
         <div class="num text-2xl font-medium mt-2 {{ 'text-sage' if (xirr.value is not none and xirr.value >= 0) else 'text-rose-400' }}">
           {% if xirr.value is not none %}
             {{ '%+.2f%%'|format(xirr.value)|replace('.', ',') }} <span class="text-xs font-normal text-muted">a.a.</span>

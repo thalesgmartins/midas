@@ -39,7 +39,7 @@
         <div class="pc-kicker">Patrimônio &amp; Equilíbrio</div>
         <div class="num text-2xl font-medium text-offwhite mt-1.5" data-sensitive>{{ s.total|brl }}</div>
         <div class="text-xs text-muted mt-1">
-          Aderência <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }}">{{ s.adherence_pct|pct(1) }}</span>
+          <span class="pc-tip" tabindex="0" data-tip="Aderência = max(0, 100% - Σ|peso_i - meta_i| / 2). Mede o quão próxima a carteira atual está das metas por classe." data-tip-pos="bottom">Aderência</span> <span class="num {{ 'text-sage' if s.adherence_pct >= 80 else 'text-offwhite' }}">{{ s.adherence_pct|pct(1) }}</span>
           {% if s.review_count %} · {{ s.review_count }} em revisão{% endif %}
         </div>
       </div>

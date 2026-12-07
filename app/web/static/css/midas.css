@@ -788,3 +788,82 @@ html.pc-privacy [data-sensitive]:not([data-privacy-ready]) {
     min-height: 100%;
   }
 }
+
+/* --------------------------------------------------------------------------
+   12. Precision Hover & Keyboard Tooltips (.pc-tip[data-tip])
+   -------------------------------------------------------------------------- */
+.pc-tip[data-tip] {
+  position: relative;
+  cursor: help;
+}
+
+.pc-tip[data-tip]:focus-visible {
+  outline: 1px solid var(--pc-border-active);
+  outline-offset: 2px;
+}
+
+.pc-tip[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(2px);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background-color: #16161a;
+  border: 1px solid #45454d;
+  border-radius: 2px;
+  color: var(--pc-text-primary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: normal;
+  text-align: left;
+  padding: 0.4rem 0.55rem;
+  width: max-content;
+  max-width: 240px;
+  z-index: 40;
+  transition: opacity 140ms var(--pc-ease) 0ms, transform 140ms var(--pc-ease) 0ms,
+    visibility 0ms linear 0ms;
+}
+
+.pc-tip[data-tip][data-tip-pos="bottom"]::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-2px);
+}
+
+.pc-tip[data-tip][data-tip-pos="left"]::after {
+  bottom: auto;
+  top: 50%;
+  left: auto;
+  right: calc(100% + 6px);
+  transform: translateY(-50%) translateX(2px);
+}
+
+.pc-tip[data-tip][data-tip-pos="right"]::after {
+  bottom: auto;
+  top: 50%;
+  left: calc(100% + 6px);
+  transform: translateY(-50%) translateX(-2px);
+}
+
+.pc-tip[data-tip]:not(.pc-tip-dismissed):hover::after,
+.pc-tip[data-tip]:not(.pc-tip-dismissed):focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+  transition-delay: 200ms;
+}
+
+.pc-tip[data-tip][data-tip-pos="left"]:not(.pc-tip-dismissed):hover::after,
+.pc-tip[data-tip][data-tip-pos="left"]:not(.pc-tip-dismissed):focus-visible::after,
+.pc-tip[data-tip][data-tip-pos="right"]:not(.pc-tip-dismissed):hover::after,
+.pc-tip[data-tip][data-tip-pos="right"]:not(.pc-tip-dismissed):focus-visible::after {
+  transform: translateY(-50%) translateX(0);
+}

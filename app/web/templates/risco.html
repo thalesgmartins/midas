@@ -54,13 +54,13 @@
       </div>
 
       <div class="pc-frame p-5">
-        <div class="pc-kicker">Drawdown Máximo (2 anos)</div>
+        <div class="pc-kicker"><span class="pc-tip" tabindex="0" data-tip="Drawdown Máximo: pior queda percentual acumulada do topo ao fundo nos últimos 2 anos." data-tip-pos="bottom">Drawdown Máximo (2 anos)</span></div>
         <div class="num text-2xl font-semibold text-rose-400 mt-2">{{ r.portfolio_max_drawdown_pct|pct(1) }}</div>
         <div class="text-xs text-muted mt-1.5">Pior queda topo-a-fundo combinada</div>
       </div>
 
       <div class="pc-frame p-5">
-        <div class="pc-kicker">VaR 30 dias (95% de confiança)</div>
+        <div class="pc-kicker"><span class="pc-tip" tabindex="0" data-tip="VaR 30d (95%): perda máxima esperada em 30 pregões com 95% de confiança via bootstrap histórico." data-tip-pos="bottom">VaR 30 dias (95% de confiança)</span></div>
         <div class="num text-2xl font-semibold text-amber-400 mt-2" data-sensitive>-{{ r.var_95_30d_brl|brl }}</div>
         <div class="text-xs text-muted mt-1.5">
           (<span class="num">{{ r.var_95_30d_pct|pct(1) }}</span>) limite em 95% dos meses
@@ -145,7 +145,7 @@
         </div>
         <div class="flex flex-wrap items-center gap-2 text-xs">
           {% if r.effective_bets is not none %}
-          <span class="pc-tag px-2.5 py-1 bg-surface border border-white/[0.12] text-offwhite num">
+          <span class="pc-tag pc-tip px-2.5 py-1 bg-surface border border-white/[0.12] text-offwhite num" tabindex="0" data-tip="N_eff (Ray Dalio): número efetivo de apostas independentes considerando pesos e correlação média da carteira." data-tip-pos="bottom">
             N_eff: {{ '%.1f'|format(r.effective_bets)|replace('.', ',') }} apostas independentes
           </span>
           {% endif %}
@@ -236,17 +236,22 @@
             <tr>
               <td class="p-1.5 font-semibold text-offwhite">{{ r.corr_tickers[row_idx] }}</td>
               {% for val in row %}
+              {% set tk_a = r.corr_tickers[row_idx] %}
+              {% set tk_b = r.corr_tickers[loop.index0] %}
+              {% set corr_txt = '%.2f'|format(val)|replace('.', ',') %}
+              {% set corr_desc = 'auto-correlação' if loop.index0 == row_idx else ('crítico · risco duplicado' if val >= 0.60 else ('atenção · cluster moderado' if val >= 0.40 else ('proteção · descorrelacionado' if val <= 0.10 else 'neutro'))) %}
+              {% set tip_txt = 'ρ(' ~ tk_a ~ ',' ~ tk_b ~ ') = ' ~ corr_txt ~ ' em ' ~ r.days_analyzed ~ ' dias · ' ~ corr_desc %}
               <td class="p-1 text-center">
                 {% if loop.index0 == row_idx %}
-                  <span class="block rounded py-1 bg-white/[0.06] text-muted">1,00</span>
+                  <span class="block rounded py-1 bg-white/[0.06] text-muted pc-tip" tabindex="0" data-tip="{{ tip_txt }}">1,00</span>
                 {% elif val >= 0.60 %}
-                  <span class="block rounded py-1 bg-rose-500/25 text-rose-300 font-medium">{{ '%.2f'|format(val)|replace('.', ',') }}</span>
+                  <span class="block rounded py-1 bg-rose-500/25 text-rose-300 font-medium pc-tip" tabindex="0" data-tip="{{ tip_txt }}">{{ corr_txt }}</span>
                 {% elif val >= 0.40 %}
-                  <span class="block rounded py-1 bg-amber-400/20 text-amber-300">{{ '%.2f'|format(val)|replace('.', ',') }}</span>
+                  <span class="block rounded py-1 bg-amber-400/20 text-amber-300 pc-tip" tabindex="0" data-tip="{{ tip_txt }}">{{ corr_txt }}</span>
                 {% elif val <= 0.10 %}
-                  <span class="block rounded py-1 bg-sage/20 text-sage">{{ '%.2f'|format(val)|replace('.', ',') }}</span>
+                  <span class="block rounded py-1 bg-sage/20 text-sage pc-tip" tabindex="0" data-tip="{{ tip_txt }}">{{ corr_txt }}</span>
                 {% else %}
-                  <span class="block rounded py-1 bg-deep text-muted">{{ '%.2f'|format(val)|replace('.', ',') }}</span>
+                  <span class="block rounded py-1 bg-deep text-muted pc-tip" tabindex="0" data-tip="{{ tip_txt }}">{{ corr_txt }}</span>
                 {% endif %}
               </td>
               {% endfor %}

@@ -96,8 +96,8 @@
           <th class="py-2.5 text-right font-medium">Graham</th>
           <th class="py-2.5 text-right font-medium">Bazin</th>
           <th class="py-2.5 text-right font-medium">Lynch</th>
-          <th class="py-2.5 text-right font-medium">PEG</th>
-          <th class="py-2.5 text-right font-medium">Consenso</th>
+          <th class="py-2.5 text-right font-medium"><span class="pc-tip" tabindex="0" data-tip="PEGY / PEG: P/L dividido pelo crescimento sustentável (ROE × (1 - Payout)) somado ao DY. Valores ≤ 1 indicam crescimento barato." data-tip-pos="bottom">PEG</span></th>
+          <th class="py-2.5 text-right font-medium"><span class="pc-tip" tabindex="0" data-tip="Preço Teto Consenso: mediana dos métodos aplicáveis (Graham, Bazin e Lynch). Alimenta o motor de aporte quando não há teto manual." data-tip-pos="bottom">Consenso</span></th>
           <th class="py-2.5 text-right font-medium">Margem</th>
           <th class="py-2.5 text-right font-medium">DY / YoC</th>
           <th class="py-2.5 text-right font-medium">Renda/mês</th>
@@ -113,9 +113,9 @@
               <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-marine/20 text-marine font-normal">manual</span>
             {% endif %}
             {% if r.risk_flags|length == 1 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">1 alerta</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">1 alerta</span>
             {% elif r.risk_flags|length >= 2 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">{{ r.risk_flags|length }} alertas · trap</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">{{ r.risk_flags|length }} alertas · trap</span>
             {% endif %}
           </td>
           <td class="py-3 text-right num text-offwhite">{{ r.current_price|brl }}</td>
@@ -187,7 +187,7 @@
           <th class="py-2.5 text-right font-medium">P/VP</th>
           <th class="py-2.5 text-right font-medium">Patrimonial</th>
           <th class="py-2.5 text-right font-medium">Teto Yield</th>
-          <th class="py-2.5 text-right font-medium">Consenso</th>
+          <th class="py-2.5 text-right font-medium"><span class="pc-tip" tabindex="0" data-tip="Preço Teto Consenso (FII): mediana entre Valor Patrimonial (P/VP = 1) e Teto por Yield Alvo (Tijolo 10% · Papel 12,5%)." data-tip-pos="bottom">Consenso</span></th>
           <th class="py-2.5 text-right font-medium">Margem</th>
           <th class="py-2.5 text-right font-medium">DY / YoC</th>
           <th class="py-2.5 text-right font-medium">Renda/mês</th>
@@ -203,9 +203,9 @@
               <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-marine/20 text-marine font-normal">manual</span>
             {% endif %}
             {% if r.risk_flags|length == 1 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">1 alerta</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">1 alerta</span>
             {% elif r.risk_flags|length >= 2 %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" title="{{ r.risk_flags|join(' · ') }}">{{ r.risk_flags|length }} alertas · trap</span>
+              <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-rose-500/15 text-rose-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">{{ r.risk_flags|length }} alertas · trap</span>
             {% endif %}
           </td>
           <td class="py-3 text-right num text-offwhite">{{ r.current_price|brl }}</td>

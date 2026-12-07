@@ -51,7 +51,7 @@
   <div class="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs">
     <div class="flex flex-wrap items-center gap-4 num">
       <span class="text-muted">
-        Sharpe:
+        <span class="pc-tip" tabindex="0" data-tip="Índice de Sharpe: retorno excedente sobre a taxa livre de risco (CDI) dividido pela volatilidade anualizada. Acima de 1,0 indica boa relação risco-retorno.">Sharpe</span>:
         <strong class="text-offwhite">{{ '%.2f'|format(sh.value)|replace('.', ',') if sh.value is not none else '—' }}</strong>
       </span>
       <span class="text-muted">

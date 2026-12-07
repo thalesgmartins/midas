@@ -600,6 +600,18 @@
   }
 
   document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      var active = document.activeElement;
+      if (active && active.classList && active.classList.contains("pc-tip")) {
+        active.classList.add("pc-tip-dismissed");
+        active.blur();
+      }
+      var hoveredTips = document.querySelectorAll(".pc-tip:hover");
+      for (var t = 0; t < hoveredTips.length; t++) {
+        hoveredTips[t].classList.add("pc-tip-dismissed");
+      }
+      return;
+    }
     if (isEditableTarget(ev.target)) return;
     if (
       ev.shiftKey &&
@@ -691,4 +703,26 @@
     var detail = ev.detail || {};
     showToast(detail.message || "", detail.variant || "success");
   });
+
+  document.addEventListener(
+    "mouseleave",
+    function (ev) {
+      var el = ev.target;
+      if (el && el.classList && el.classList.contains("pc-tip-dismissed")) {
+        el.classList.remove("pc-tip-dismissed");
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    "blur",
+    function (ev) {
+      var el = ev.target;
+      if (el && el.classList && el.classList.contains("pc-tip-dismissed")) {
+        el.classList.remove("pc-tip-dismissed");
+      }
+    },
+    true
+  );
 })();
