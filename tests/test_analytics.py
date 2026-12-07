@@ -552,7 +552,7 @@ def test_concentration_guardrails_etf_exempt_and_severity_order() -> None:
     assert ("ativo", "IVVB11", "aviso") not in names
     assert ("ativo", "CDB_LIQ", "critico") not in names
 
-    # Ordenado por excess_pp desc: PETR4 (+7.0), Petróleo (+3.0), BBAS3 (+2.0), PRIO3 (+1.0)
+    # Ordem por excess_pp desc: PETR4 (+7), Petróleo (+3), BBAS3 (+2), PRIO3 (+1)
     assert [a.name for a in alerts] == ["PETR4", "Petróleo", "BBAS3", "PRIO3"]
     assert alerts[0].severity == "critico"
     assert alerts[1].scope == "segmento"
@@ -619,7 +619,10 @@ def test_build_risk_report_class_rc_includes_rf_zero_and_dashboard_badge() -> No
         assert by_cls["Ações"].risk_contribution_pct == pytest.approx(100.0, abs=0.2)
         assert by_cls["Renda Fixa"].risk_contribution_pct == 0.0
         assert by_cls["Renda Fixa"].weight_pct == pytest.approx(30.0, abs=0.2)
-        assert any(a.name == "CONC3" and a.severity == "critico" for a in rep.concentration_alerts)
+        assert any(
+            a.name == "CONC3" and a.severity == "critico"
+            for a in rep.concentration_alerts
+        )
 
     with TestClient(app) as client:
         dash = client.get("/")

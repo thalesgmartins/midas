@@ -648,6 +648,8 @@
     initDropdowns(document);
     initSidebarBackdrop();
     initPrivacyControls();
+    initQuickFilters();
+    initHtmxProgress();
   });
 
   document.addEventListener("htmx:afterSwap", function (ev) {
@@ -725,4 +727,94 @@
     },
     true
   );
+
+  /* ------------------------------------------------------------------------
+     Quick Client-Side Table Filters (/estatisticas & /valuation)
+     ------------------------------------------------------------------------ */
+  function initQuickFilters() {
+    var bars = document.querySelectorAll("[data-quick-bar]");
+    for (var i = 0; i < bars.length; i++) {
+      (function (bar) {
+        var scope = bar.getAttribute("data-quick-bar");
+        if (!scope || bar.dataset.quickBound) return;
+        bar.dataset.quickBound = "1";
+        var textEl = bar.querySelector('[data-quick-text="' + scope + '"]');
+        var classEl = bar.querySelector('[data-quick-class="' + scope + '"]');
+        var statusEl = bar.querySelector('[data-quick-status="' + scope + '"]');
+        var countEl = bar.querySelector('[data-quick-count="' + scope + '"]');
+
+        function apply() {
+          var q = textEl ? textEl.value.trim().toLowerCase() : "";
+          var cls = classEl ? classEl.value : "";
+          var st = statusEl ? statusEl.value : "";
+          var rows = document.querySelectorAll('[data-filter-row="' + scope + '"]');
+          var visible = 0;
+          for (var r = 0; r < rows.length; r++) {
+            var row = rows[r];
+            var hay = (row.getAttribute("data-search") || "").toLowerCase();
+            var rCls = row.getAttribute("data-class") || "";
+            var rSt = row.getAttribute("data-status") || "";
+            var ok =
+              (!q || hay.indexOf(q) !== -1) &&
+              (!cls || rCls === cls) &&
+              (!st || rSt === st);
+            row.classList.toggle("hidden", !ok);
+            if (ok) visible += 1;
+          }
+          var groups = document.querySelectorAll('[data-quick-group="' + scope + '"]');
+          for (var g = 0; g < groups.length; g++) {
+            var grp = groups[g];
+            var anyVis = grp.querySelector(
+              '[data-filter-row="' + scope + '"]:not(.hidden)'
+            );
+            grp.classList.toggle("hidden", !anyVis);
+          }
+          if (countEl) {
+            countEl.textContent = visible + " / " + rows.length + " visíveis";
+          }
+        }
+
+        if (textEl) textEl.addEventListener("input", apply);
+        if (classEl) classEl.addEventListener("change", apply);
+        if (statusEl) statusEl.addEventListener("change", apply);
+        apply();
+      })(bars[i]);
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     Linear 2px Top HTMX Progress Indicator
+     ------------------------------------------------------------------------ */
+  function initHtmxProgress() {
+    var bar = document.getElementById("htmx-progress");
+    if (!bar) return;
+    var inflight = 0;
+    var resetTimer = null;
+
+    function start() {
+      inflight += 1;
+      if (resetTimer !== null) {
+        window.clearTimeout(resetTimer);
+        resetTimer = null;
+      }
+      bar.classList.remove("is-done");
+      bar.classList.add("is-loading");
+    }
+
+    function finish() {
+      inflight = Math.max(0, inflight - 1);
+      if (inflight > 0) return;
+      bar.classList.remove("is-loading");
+      bar.classList.add("is-done");
+      resetTimer = window.setTimeout(function () {
+        bar.classList.remove("is-done");
+        resetTimer = null;
+      }, 340);
+    }
+
+    document.addEventListener("htmx:beforeRequest", start);
+    document.addEventListener("htmx:afterRequest", finish);
+    document.addEventListener("htmx:responseError", finish);
+    document.addEventListener("htmx:sendError", finish);
+  }
 })();

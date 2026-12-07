@@ -673,27 +673,29 @@ def evaluate_concentration_guardrails(
 
     for item in valid:
         w_pct = item.value / total * 100.0
-        if not is_diversified_vehicle(
-            item.ticker, item.class_name, item.segment, item.divisible
+        if (
+            not is_diversified_vehicle(
+                item.ticker, item.class_name, item.segment, item.divisible
+            )
+            and w_pct > max_asset_pct
         ):
-            if w_pct > max_asset_pct:
-                excess = round(w_pct - max_asset_pct, 1)
-                severity = "critico" if w_pct > max_asset_pct * 1.2 else "aviso"
-                alerts.append(
-                    ConcentrationAlert(
-                        scope="ativo",
-                        name=item.ticker,
-                        weight_pct=round(w_pct, 1),
-                        limit_pct=max_asset_pct,
-                        excess_pp=excess,
-                        severity=severity,
-                        message=(
-                            f"{item.ticker} representa {_fmt_pt(w_pct, 1)}% "
-                            f"(teto {_fmt_pt(max_asset_pct, 0)}%, "
-                            f"+{_fmt_pt(excess, 1)} p.p.)."
-                        ),
-                    )
+            excess = round(w_pct - max_asset_pct, 1)
+            severity = "critico" if w_pct > max_asset_pct * 1.2 else "aviso"
+            alerts.append(
+                ConcentrationAlert(
+                    scope="ativo",
+                    name=item.ticker,
+                    weight_pct=round(w_pct, 1),
+                    limit_pct=max_asset_pct,
+                    excess_pp=excess,
+                    severity=severity,
+                    message=(
+                        f"{item.ticker} representa {_fmt_pt(w_pct, 1)}% "
+                        f"(teto {_fmt_pt(max_asset_pct, 0)}%, "
+                        f"+{_fmt_pt(excess, 1)} p.p.)."
+                    ),
                 )
+            )
 
         seg_key = item.segment.strip()
         if seg_key and not item.divisible:
@@ -734,9 +736,7 @@ def compute_concentration_alerts(session: Session) -> list[ConcentrationAlert]:
         Lista de alertas ordenada por excesso decrescente.
     """
     class_map = {
-        c.id: c.name
-        for c in session.exec(select(AssetClass)).all()
-        if c.id is not None
+        c.id: c.name for c in session.exec(select(AssetClass)).all() if c.id is not None
     }
     assets = list(session.exec(select(Asset)).all())
     inputs = [
@@ -760,9 +760,7 @@ def _compute_risk_report(
     goals: list[GoalProjection],
 ) -> RiskReport:
     class_map = {
-        c.id: c.name
-        for c in session.exec(select(AssetClass)).all()
-        if c.id is not None
+        c.id: c.name for c in session.exec(select(AssetClass)).all() if c.id is not None
     }
     conc_inputs = [
         ConcentrationInput(
@@ -944,8 +942,7 @@ def _compute_risk_report(
         w_pct = (asset.value / total_value * 100.0) if total_value > 0 else 0.0
         class_weights[cname] = class_weights.get(cname, 0.0) + w_pct
         class_rc.setdefault(cname, 0.0)
-    for idx, tk in enumerate(avail_tickers):
-        asset_obj = available[idx]
+    for idx, asset_obj in enumerate(available):
         cname = class_map.get(asset_obj.asset_class_id, "Sem classe")
         class_rc[cname] = class_rc.get(cname, 0.0) + float(rc_share_arr[idx])
 
@@ -959,7 +956,11 @@ def _compute_risk_report(
             )
             for cname, w_pct in class_weights.items()
         ),
-        key=lambda item: (-item.risk_contribution_pct, -item.weight_pct, item.class_name),
+        key=lambda item: (
+            -item.risk_contribution_pct,
+            -item.weight_pct,
+            item.class_name,
+        ),
     )
 
     port_std = float(np.std(port_arr, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR)

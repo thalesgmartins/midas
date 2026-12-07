@@ -144,9 +144,7 @@ def render_bands_bullet_chart(
     if not valid:
         return None
 
-    max_val = max(
-        max(it.current_pct, it.target_pct, it.band_high) for it in valid
-    )
+    max_val = max(max(it.current_pct, it.target_pct, it.band_high) for it in valid)
     axis_max = max(25.0, min(100.0, math.ceil(max_val / 10.0) * 10.0 + 5.0))
 
     label_w = 132
@@ -232,7 +230,7 @@ def render_bands_bullet_chart(
             f'<text x="{plot_x + plot_w + 10}" y="{cy + 4:.1f}" text-anchor="start" '
             f'fill="{TEXT_SECONDARY}" font-family="IBM Plex Mono, monospace" '
             f'font-size="10.5">{_fmt_num(it.current_pct)}% / '
-            f'{_fmt_num(it.target_pct, 0)}%</text>'
+            f"{_fmt_num(it.target_pct, 0)}%</text>"
         )
         body.append("</g>")
 
@@ -280,7 +278,12 @@ def render_valuation_lollipop_chart(
     span = LOLLIPOP_MAX_PCT - LOLLIPOP_MIN_PCT
 
     def sx(pct: float) -> float:
-        return plot_x + (_clamp(pct, LOLLIPOP_MIN_PCT, LOLLIPOP_MAX_PCT) - LOLLIPOP_MIN_PCT) / span * plot_w
+        return (
+            plot_x
+            + (_clamp(pct, LOLLIPOP_MIN_PCT, LOLLIPOP_MAX_PCT) - LOLLIPOP_MIN_PCT)
+            / span
+            * plot_w
+        )
 
     zero_x = sx(0.0)
     body: list[str] = []
@@ -330,8 +333,7 @@ def render_valuation_lollipop_chart(
 
         tip = html.escape(
             f"{it.ticker}: margem {_fmt_num(it.margin_pct, 1, signed=True)}% · "
-            f"status {it.status}"
-            + (" · alerta value trap" if is_trap else "")
+            f"status {it.status}" + (" · alerta value trap" if is_trap else "")
         )
         body.append(f"<g><title>{tip}</title>")
         body.append(
@@ -351,9 +353,7 @@ def render_valuation_lollipop_chart(
                 f'fill="{RECESSED}" stroke="{DANGER}" stroke-width="1.5"/>'
             )
         else:
-            body.append(
-                f'<circle cx="{px:.1f}" cy="{cy:.1f}" r="4" fill="{color}"/>'
-            )
+            body.append(f'<circle cx="{px:.1f}" cy="{cy:.1f}" r="4" fill="{color}"/>')
         body.append(
             f'<text x="{plot_x + plot_w + 8}" y="{cy + 3.5:.1f}" text-anchor="start" '
             f'fill="{color}" font-family="IBM Plex Mono, monospace" '
@@ -444,10 +444,13 @@ def render_scenario_fan_chart(
         f"{x:.1f},{y:.1f}" for x, y in (p90_pts + list(reversed(p10_pts)))
     )
     body.append(
-        f'<polygon points="{poly_coords}" fill="rgba(245, 245, 247, 0.08)" stroke="none"/>'
+        f'<polygon points="{poly_coords}" '
+        f'fill="rgba(245, 245, 247, 0.08)" stroke="none"/>'
     )
 
-    def polyline(pts: list[tuple[float, float]], color: str, sw: str, dash: str = "") -> str:
+    def polyline(
+        pts: list[tuple[float, float]], color: str, sw: str, dash: str = ""
+    ) -> str:
         coords = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
         d_attr = f' stroke-dasharray="{dash}"' if dash else ""
         return (
@@ -519,7 +522,11 @@ def render_risk_scatter_chart(
     max_rc = max(
         1.0,
         max(
-            (pt.risk_contribution_pct if pt.risk_contribution_pct > 0 else pt.weight_pct)
+            (
+                pt.risk_contribution_pct
+                if pt.risk_contribution_pct > 0
+                else pt.weight_pct
+            )
             for pt in valid
         ),
     )
@@ -574,12 +581,17 @@ def render_risk_scatter_chart(
     for pt in sorted(valid, key=lambda p: -p.risk_contribution_pct):
         cx = sx(pt.weight_pct)
         cy = sy(pt.annual_vol_pct)
-        metric = pt.risk_contribution_pct if pt.risk_contribution_pct > 0 else pt.weight_pct
+        metric = (
+            pt.risk_contribution_pct if pt.risk_contribution_pct > 0 else pt.weight_pct
+        )
         radius = 5.0 + 13.0 * math.sqrt(_clamp(metric / max_rc, 0.0, 1.0))
 
         if pt.risk_contribution_pct > pt.weight_pct + 5.0:
             color = DANGER
-        elif pt.risk_contribution_pct < pt.weight_pct - 2.0 and pt.risk_contribution_pct > 0:
+        elif (
+            pt.risk_contribution_pct < pt.weight_pct - 2.0
+            and pt.risk_contribution_pct > 0
+        ):
             color = ACCENT
         else:
             color = TEXT_PRIMARY
@@ -640,9 +652,7 @@ def render_base100_comparison_chart(
         ``ChartSvg`` pronto ou ``None`` se a carteira tiver menos de 2 pontos.
     """
     clean_port = sorted(
-        (d, float(v))
-        for d, v in portfolio_points
-        if math.isfinite(v) and v > 0
+        (d, float(v)) for d, v in portfolio_points if math.isfinite(v) and v > 0
     )
     if len(clean_port) < 2:
         return None
@@ -653,11 +663,7 @@ def render_base100_comparison_chart(
     active_bms: list[tuple[BenchmarkSeries, dict[date, float]]] = []
     common_dates: set[date] = set(port_dates)
     for bm in benchmarks:
-        bm_map = {
-            d: float(v)
-            for d, v in bm.points
-            if math.isfinite(v) and v > 0
-        }
+        bm_map = {d: float(v) for d, v in bm.points if math.isfinite(v) and v > 0}
         overlap = common_dates.intersection(bm_map)
         if len(overlap) >= 2:
             active_bms.append((bm, bm_map))

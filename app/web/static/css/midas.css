@@ -867,3 +867,33 @@ html.pc-privacy [data-sensitive]:not([data-privacy-ready]) {
 .pc-tip[data-tip][data-tip-pos="right"]:not(.pc-tip-dismissed):focus-visible::after {
   transform: translateY(-50%) translateX(0);
 }
+
+/* --------------------------------------------------------------------------
+   13. Linear Top HTMX Progress Indicator (2px)
+   -------------------------------------------------------------------------- */
+.pc-htmx-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 60;
+  pointer-events: none;
+  background-color: var(--pc-text-primary);
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform 180ms var(--pc-ease), opacity 160ms var(--pc-ease);
+}
+
+.pc-htmx-bar.is-loading {
+  opacity: 1;
+  transform: scaleX(0.78);
+  transition: transform 600ms var(--pc-ease), opacity 100ms var(--pc-ease);
+}
+
+.pc-htmx-bar.is-done {
+  opacity: 0;
+  transform: scaleX(1);
+  transition: transform 160ms var(--pc-ease), opacity 220ms var(--pc-ease) 100ms;
+}

@@ -608,6 +608,9 @@ def atualizar_fundamentos(request: Request) -> HTMLResponse:
     )
 
 
+SCREENER_PAGE_SIZE = 25
+
+
 @router.get("/screener", response_class=HTMLResponse)
 def screener_page(
     request: Request,
@@ -616,7 +619,7 @@ def screener_page(
     escopo: str = "todos",
     segmento: str = "",
 ) -> HTMLResponse:
-    """Screener de oportunidades fora da carteira e Watchlist.
+    """Screener de oportunidades fora da carteira e Watchlist (paginado 25/pág).
 
     Args:
         request: Requisição HTTP recebida.
@@ -628,11 +631,41 @@ def screener_page(
         Resultado da operação.
     """
     ensure_classes(session)
+    try:
+        safe_page = max(1, int(request.query_params.get("page", "1")))
+    except ValueError:
+        safe_page = 1
     report = screener.screener_report(
         session, class_filter=classe, scope=escopo, segment_filter=segmento
     )
+    total_items = len(report.items)
+    start_idx = (safe_page - 1) * SCREENER_PAGE_SIZE
+    end_idx = start_idx + SCREENER_PAGE_SIZE
+    page_items = report.items[start_idx:end_idx]
+    shown_count = min(end_idx, total_items)
+    remaining_count = max(0, total_items - shown_count)
+    is_htmx_more = request.headers.get("HX-Target") == "screener-more"
+
+    page_ctx: dict[str, object] = {
+        "sc": report,
+        "classe": classe,
+        "escopo": escopo,
+        "segmento": segmento,
+        "page": safe_page,
+        "page_items": page_items,
+        "total_items": total_items,
+        "shown_count": shown_count,
+        "remaining_count": remaining_count,
+        "has_more": remaining_count > 0,
+        "is_htmx_more": is_htmx_more,
+    }
+    if is_htmx_more:
+        return templates.TemplateResponse(
+            request, "partials/screener_rows.html", page_ctx
+        )
+
     ctx = _base_context(request, session, "screener")
-    ctx.update({"sc": report, "classe": classe, "escopo": escopo, "segmento": segmento})
+    ctx.update(page_ctx)
     return templates.TemplateResponse(request, "screener.html", ctx)
 
 

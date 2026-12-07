@@ -546,3 +546,64 @@ def test_login_chiaroscuro_s4() -> None:
         assert "Acesse sua carteira com sua conta Google autorizada." not in html
         assert "Acesso restrito" not in html
         assert "Cookie assinado HttpOnly" not in html
+
+
+def test_screener_pagination_htmx_quick_filters_and_progress_bar() -> None:
+    """Valida paginação 25/pág em /screener, filtros rápidos e barra HTMX 2px."""
+    from sqlmodel import Session
+
+    from app.database.models import WatchlistAsset
+    from app.database.session import engine
+
+    with Session(engine) as session:
+        for idx in range(30):
+            session.add(
+                WatchlistAsset(
+                    ticker=f"SCR{idx:02d}3",
+                    class_name="Ações",
+                    segment="Energia",
+                    current_price=20.0,
+                    lpa=2.5,
+                    vpa=18.0,
+                    div_12m=1.6,
+                    pl=8.0,
+                    roe=0.18,
+                    payout=0.5,
+                    in_watchlist=True,
+                )
+            )
+        session.commit()
+
+    with TestClient(app) as client:
+        # Página 1 do screener: 25 itens + botão Carregar mais (5 restantes)
+        p1 = client.get("/screener")
+        assert p1.status_code == 200
+        assert 'id="htmx-progress"' in p1.text
+        assert 'id="screener-more"' in p1.text
+        assert 'Carregar mais (<span class="num">5</span> restantes)' in p1.text
+        assert p1.text.count("/watchlist") == 25
+
+        # Página 2 via HTMX partial
+        p2 = client.get("/screener?page=2", headers={"HX-Target": "screener-more"})
+        assert p2.status_code == 200
+        assert p2.text.count("/watchlist") == 5
+        assert "Carregar mais" not in p2.text
+        assert 'hx-swap-oob="true"' in p2.text
+        assert 'id="screener-counter"' in p2.text
+
+        # Filtros rápidos em /estatisticas e /valuation
+        with SAMPLE_CSV.open("rb") as fh:
+            assert (
+                client.post(
+                    "/importar", files={"arquivo": ("carteira.csv", fh, "text/csv")}
+                ).status_code
+                == 200
+            )
+        est = client.get("/estatisticas")
+        assert est.status_code == 200
+        assert 'data-quick-bar="estatisticas"' in est.text
+        assert 'class="block w-full h-auto pc-svg-chart"' in est.text
+
+        val = client.get("/valuation")
+        assert val.status_code == 200
+        assert 'data-quick-bar="valuation"' in val.text

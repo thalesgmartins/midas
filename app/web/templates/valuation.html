@@ -98,9 +98,42 @@
   </section>
   {% endif %}
 
+  <!-- Filtro rápido client-side -->
+  {% if v.stocks or v.fiis %}
+  <section class="pc-frame p-4 mb-5 flex flex-wrap items-end gap-3" data-quick-bar="valuation">
+    <label class="block">
+      <span class="pc-kicker block mb-1">Buscar ticker</span>
+      <input type="search" data-quick-text="valuation" placeholder="Ex: BBAS3, HGLG11..."
+             class="w-48 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Classe</span>
+      <select data-quick-class="valuation"
+              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+        <option value="">Todas</option>
+        <option value="Ações">Ações</option>
+        <option value="FIIs">FIIs</option>
+      </select>
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Sinal</span>
+      <select data-quick-status="valuation"
+              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+        <option value="">Todos</option>
+        <option value="barato">Barato</option>
+        <option value="justo">Justo</option>
+        <option value="alerta">Alerta (trap)</option>
+        <option value="caro">Acima do teto</option>
+        <option value="sem_dados">Sem dados</option>
+      </select>
+    </label>
+    <span data-quick-count="valuation" class="pc-kicker ml-auto"></span>
+  </section>
+  {% endif %}
+
   <!-- Tabela de Ações: Graham, Bazin, Lynch/PEG -->
   {% if v.stocks %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto">
+  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto" data-quick-group="valuation" data-group-class="Ações">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-domain text-marine"></i>
@@ -126,7 +159,7 @@
       </thead>
       <tbody class="divide-y divide-white/[0.06]">
         {% for r in v.stocks %}
-        <tr class="hover:bg-white/[0.03] transition-colors">
+        <tr data-filter-row="valuation" data-search="{{ r.ticker|lower }}" data-class="Ações" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
@@ -192,7 +225,7 @@
 
   <!-- Tabela de FIIs: P/VP + Yield Alvo -->
   {% if v.fiis %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto">
+  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto" data-quick-group="valuation" data-group-class="FIIs">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-office-building-outline text-sage"></i>
@@ -216,7 +249,7 @@
       </thead>
       <tbody class="divide-y divide-white/[0.06]">
         {% for r in v.fiis %}
-        <tr class="hover:bg-white/[0.03] transition-colors">
+        <tr data-filter-row="valuation" data-search="{{ r.ticker|lower }}" data-class="FIIs" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
