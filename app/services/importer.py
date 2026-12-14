@@ -19,6 +19,7 @@ from sqlmodel import Session, select
 from app.database.models import (
     Asset,
     AssetClass,
+    AssetType,
     IncomeEvent,
     IncomeType,
     PortfolioSnapshot,
@@ -26,7 +27,7 @@ from app.database.models import (
     TransactionType,
 )
 from app.services import ledger
-from app.services.valuation import classify_asset_class
+from app.services.valuation import classify_asset_class, infer_asset_type
 
 DEFAULT_CLASSES: list[tuple[str, float, float, int]] = [
     ("Ações", 25.0, 5.0, 1),
@@ -262,6 +263,9 @@ def import_portfolio_csv(session: Session, content: str) -> int:
                 asset = session.exec(stmt).first()
             if asset is None:
                 asset = Asset(ticker=ticker, asset_class_id=asset_class_id)
+                asset_is_new = True
+            else:
+                asset_is_new = False
             seen_assets[ticker] = asset
 
             try:
@@ -287,6 +291,10 @@ def import_portfolio_csv(session: Session, content: str) -> int:
 
             asset.asset_class_id = asset_class_id
             asset.divisible = divisible
+            if asset_is_new:
+                asset.asset_type = AssetType(
+                    infer_asset_type(ticker, divisible=divisible, class_name=class_name)
+                )
             if asset.divisible:
                 asset.balance = balance
                 asset.quantity = 0.0
@@ -513,6 +521,13 @@ def import_b3_position_xlsx(session: Session, raw_bytes: bytes) -> int:
                 ticker=item.ticker,
                 asset_class_id=asset_class_id,
                 weight=1.0,
+                asset_type=AssetType(
+                    infer_asset_type(
+                        item.ticker,
+                        divisible=item.divisible,
+                        class_name=item.class_name,
+                    )
+                ),
             )
 
         asset.asset_class_id = asset_class_id
@@ -1267,6 +1282,7 @@ def import_b3_ledger_file(
     tx_added = 0
     inc_added = 0
     skipped = 0
+    added_txs: list[Transaction] = []
 
     for cols, rows in tables:
         for row in rows:
@@ -1305,22 +1321,22 @@ def import_b3_ledger_file(
                 ):
                     skipped += 1
                     continue
-                session.add(
-                    Transaction(
-                        external_id=ext_id,
-                        ticker=parsed.ticker,
-                        asset_class=parsed.asset_class,
-                        tx_type=parsed.tx_type,
-                        trade_date=parsed.ref_date,
-                        quantity=parsed.quantity,
-                        unit_price=parsed.unit_price,
-                        total_amount=parsed.amount,
-                        fees=parsed.fees,
-                        source="b3_extrato",
-                        notes=parsed.notes,
-                        created_at=now,
-                    )
+                new_tx = Transaction(
+                    external_id=ext_id,
+                    ticker=parsed.ticker,
+                    asset_class=parsed.asset_class,
+                    tx_type=parsed.tx_type,
+                    trade_date=parsed.ref_date,
+                    quantity=parsed.quantity,
+                    unit_price=parsed.unit_price,
+                    total_amount=parsed.amount,
+                    fees=parsed.fees,
+                    source="b3_extrato",
+                    notes=parsed.notes,
+                    created_at=now,
                 )
+                session.add(new_tx)
+                added_txs.append(new_tx)
                 existing_tx_ids.add(ext_id)
                 tx_added += 1
             elif not parsed.is_tx and parsed.income_type is not None:
@@ -1345,6 +1361,10 @@ def import_b3_ledger_file(
                 inc_added += 1
 
     if tx_added or inc_added:
+        if added_txs:
+            session.flush()
+            for tx_obj in added_txs:
+                ledger.record_decision_snapshot(session, tx_obj, "b3")
         session.commit()
         from app.services import analytics, performance
 

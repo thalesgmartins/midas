@@ -1,0 +1,36 @@
+<div class="pc-frame p-6">
+  <div class="flex items-center justify-between gap-2 mb-4">
+    <div>
+      <div class="pc-kicker">Screener B3 · Fora da Carteira</div>
+      <h3 class="text-sm font-semibold text-offwhite mt-0.5">Lacunas de Oportunidade no Radar</h3>
+    </div>
+    <a href="/screener?escopo=fora" class="text-xs text-offwhite underline">Abrir Screener →</a>
+  </div>
+  {% if gaps %}
+  <div class="space-y-2.5">
+    {% for item in gaps %}
+    {% set rec = item.record %}{% set val = item.valuation %}
+    <div class="p-3 bg-deep border border-white/[0.08] flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="font-semibold text-offwhite">{{ rec.ticker }}</span>
+          <span class="pc-tag px-1.5 py-0.5 bg-surface border border-white/[0.08] text-muted">{{ rec.class_name }}</span>
+          {% if rec.is_perennial %}
+          <span class="pc-tag px-1.5 py-0.5 bg-marine/20 text-marine">BESST</span>
+          {% endif %}
+        </div>
+        <div class="text-[11px] text-muted mt-0.5">{{ rec.segment or '—' }} · Score <span class="num text-offwhite">{{ item.score }}/100</span></div>
+      </div>
+      <div class="text-right num">
+        <div class="text-offwhite font-medium">{{ rec.current_price|brl if rec.current_price else '—' }}</div>
+        <div class="text-[11px] {{ 'text-sage' if val.margin_of_safety_pct and val.margin_of_safety_pct >= 0 else 'text-muted' }}">
+          Margem {{ ('%+.1f%%'|format(val.margin_of_safety_pct)|replace('.', ',')) if val.margin_of_safety_pct is not none else '—' }}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-xs text-muted">Nenhum candidato fora da carteira encontrado. Sincronize o Screener para popular lacunas.</p>
+  {% endif %}
+</div>

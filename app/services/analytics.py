@@ -14,8 +14,17 @@ import polars as pl
 from sqlalchemy import func
 from sqlmodel import Session, col, delete, select
 
-from app.database.models import Asset, AssetClass, PortfolioSnapshot, PricePoint
-from app.services import b3_catalog, benchmarks
+from app.database.models import (
+    Asset,
+    AssetClass,
+    AssetFundamentals,
+    AssetStatus,
+    AssetType,
+    PortfolioSnapshot,
+    PricePoint,
+    WatchlistAsset,
+)
+from app.services import b3_catalog, benchmarks, valuation
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +44,10 @@ _BENCHMARK_INTERNAL_TICKERS = frozenset(
 MAX_ABS_DAILY_RETURN = 0.45
 MAX_ASSET_WEIGHT_PCT = 15.0
 MAX_SEGMENT_WEIGHT_PCT = 35.0
+MIN_TAIL_WEIGHT_PCT = 1.5
+ACAO_WINDOW_MIN = 8
+ACAO_WINDOW_MAX = 15
+SHARPE_REG_DELTA = 0.05
 RISK_PARITY_SHRINKAGE_LAMBDA = 0.1
 _DIVERSIFIED_KEYWORDS = ("etf", "índice", "indice", "fundo", "internacional")
 DEFAULT_MILESTONES: tuple[float, ...] = (
@@ -103,6 +116,61 @@ class ConcentrationAlert:
     message: str
 
 
+@dataclass(frozen=True)
+class PulverizationInput:
+    """Entrada pura para avaliação de guardrails anti-pulverização."""
+
+    ticker: str
+    class_name: str
+    asset_type: str
+    value: float
+    divisible: bool = False
+    is_active: bool = True
+
+
+@dataclass(frozen=True)
+class PulverizationAlert:
+    """Alerta não-bloqueante de cauda (<1,5%) ou janela de ações (8–15)."""
+
+    scope: str  # "cauda" | "contagem_acoes"
+    ticker: str | None
+    weight_pct: float | None
+    count: int | None
+    limit_label: str
+    message: str
+
+
+@dataclass(frozen=True)
+class SharpeAttributionItem:
+    """Decomposição individual de excesso de retorno, risco e papel no Sharpe."""
+
+    ticker: str
+    class_name: str
+    weight_pct: float
+    excess_return_12m_pct: float
+    annual_vol_pct: float
+    sharpe_i: float | None
+    rc_pct: float
+    corr_with_portfolio: float
+    role: str  # "detrator" | "amortecedor" | "neutro"
+
+
+@dataclass(frozen=True)
+class SharpeRegularizationScenario:
+    """Simulação determinística de aporte (+5 p.p.) para regularização do Sharpe."""
+
+    target: str
+    target_type: str  # "asset" | "rf_cdi" | "exterior"
+    delta_sharpe: float
+    delta_vol_pp: float
+    delta_dy_pp: float
+    margin_of_safety_pct: float | None
+    markowitz_improves: bool
+    pros: list[str]
+    cons: list[str]
+    hindsight_warning: str | None = None
+
+
 @dataclass
 class CorrelationPair:
     """Par de ativos com sua correlação histórica de retornos diários."""
@@ -167,6 +235,11 @@ class RiskReport:
     asset_avg_corr: dict[str, float] = field(default_factory=dict)
     class_risk_contributions: list[ClassRiskContribution] = field(default_factory=list)
     concentration_alerts: list[ConcentrationAlert] = field(default_factory=list)
+    pulverization_alerts: list[PulverizationAlert] = field(default_factory=list)
+    sharpe_attribution: list[SharpeAttributionItem] = field(default_factory=list)
+    sharpe_regularization_scenarios: list[SharpeRegularizationScenario] = field(
+        default_factory=list
+    )
     rf_source: str = "default_fallback_10.5pct"
     window_start: str | None = None
     window_end: str | None = None
@@ -498,6 +571,8 @@ def _risk_cache_key(
                 round(a.current_price, 4),
                 round(a.balance, 2),
                 a.rf_indexer,
+                a.asset_type.value,
+                a.status.value,
             )
             for a in assets
         )
@@ -505,12 +580,20 @@ def _risk_cache_key(
     pp_stats = session.exec(
         select(func.count(col(PricePoint.id)), func.max(col(PricePoint.ref_date)))
     ).one()
+    fund_stats = session.exec(
+        select(
+            func.count(col(AssetFundamentals.id)),
+            func.max(col(AssetFundamentals.updated_at)),
+        )
+    ).one()
     pp_count = int(pp_stats[0] or 0)
     pp_max_date = pp_stats[1]
     return (
         assets_sig,
         pp_count,
         pp_max_date,
+        int(fund_stats[0] or 0),
+        fund_stats[1],
         round(monthly_contribution, 2),
         round(annual_rate_pct, 4),
     )
@@ -737,6 +820,74 @@ def evaluate_concentration_guardrails(
     return alerts
 
 
+def evaluate_pulverization_guardrails(
+    items: list[PulverizationInput],
+    min_tail_pct: float = MIN_TAIL_WEIGHT_PCT,
+    acao_min: int = ACAO_WINDOW_MIN,
+    acao_max: int = ACAO_WINDOW_MAX,
+) -> list[PulverizationAlert]:
+    """Avalia guardrails não-bloqueantes de cauda (<1,5%) e janela de ações (8–15).
+
+    Args:
+        items: Posições da carteira com valor, tipo de ativo e status.
+        min_tail_pct: Limite mínimo (%) na carteira para posições RV individuais.
+        acao_min: Quantidade mínima recomendada de posições do tipo ``acao``.
+        acao_max: Quantidade máxima recomendada de posições do tipo ``acao``.
+
+    Returns:
+        Lista de ``PulverizationAlert`` em ordem determinística.
+    """
+    valid = [it for it in items if math.isfinite(it.value) and it.value > 0]
+    total = sum(it.value for it in valid)
+    if total <= 0:
+        return []
+
+    alerts: list[PulverizationAlert] = []
+    acao_count = 0
+
+    for it in sorted(valid, key=lambda x: (x.value, x.ticker)):
+        if (
+            it.is_active
+            and not it.divisible
+            and it.asset_type.strip().lower() == AssetType.ACAO.value
+        ):
+            acao_count += 1
+        if it.divisible or not it.is_active:
+            continue
+        w_pct = round(it.value / total * 100.0, 2)
+        if 0.0 < w_pct < min_tail_pct:
+            alerts.append(
+                PulverizationAlert(
+                    scope="cauda",
+                    ticker=it.ticker,
+                    weight_pct=w_pct,
+                    count=None,
+                    limit_label=f">= {_fmt_pt(min_tail_pct, 1)}%",
+                    message=(
+                        f"{it.ticker} representa {_fmt_pt(w_pct, 2)}% da carteira "
+                        f"(< {_fmt_pt(min_tail_pct, 1)}%; posição de cauda)."
+                    ),
+                )
+            )
+
+    if acao_count > 0 and (acao_count < acao_min or acao_count > acao_max):
+        cond = f"< {acao_min}" if acao_count < acao_min else f"> {acao_max}"
+        alerts.append(
+            PulverizationAlert(
+                scope="contagem_acoes",
+                ticker=None,
+                weight_pct=None,
+                count=acao_count,
+                limit_label=f"{acao_min}–{acao_max} ações",
+                message=(
+                    f"Carteira possui {acao_count} ação(ões) ativa(s) "
+                    f"({cond}; janela sugerida {acao_min}–{acao_max})."
+                ),
+            )
+        )
+    return alerts
+
+
 def compute_concentration_alerts(session: Session) -> list[ConcentrationAlert]:
     """Calcula alertas de concentração direto da composição atual do banco.
 
@@ -785,6 +936,19 @@ def _compute_risk_report(
         if a.value > 0
     ]
     concentration_alerts = evaluate_concentration_guardrails(conc_inputs)
+    pulv_inputs = [
+        PulverizationInput(
+            ticker=a.ticker,
+            class_name=class_map.get(a.asset_class_id, "Sem classe"),
+            asset_type=a.asset_type.value if a.asset_type else AssetType.ACAO.value,
+            value=a.value,
+            divisible=a.divisible,
+            is_active=a.status == AssetStatus.ATIVO,
+        )
+        for a in assets
+        if a.value > 0
+    ]
+    pulverization_alerts = evaluate_pulverization_guardrails(pulv_inputs)
 
     variable = [a for a in assets if not a.divisible and a.value > 0]
     if not variable:
@@ -794,6 +958,7 @@ def _compute_risk_report(
             days_analyzed=0,
             goals=goals,
             concentration_alerts=concentration_alerts,
+            pulverization_alerts=pulverization_alerts,
         )
 
     tickers = [a.ticker for a in variable]
@@ -853,6 +1018,7 @@ def _compute_risk_report(
             goals=goals,
             excluded_tickers=excluded_tickers,
             concentration_alerts=concentration_alerts,
+            pulverization_alerts=pulverization_alerts,
         )
 
     avail_tickers = [a.ticker for a in available]
@@ -878,6 +1044,7 @@ def _compute_risk_report(
             goals=goals,
             excluded_tickers=excluded_tickers,
             concentration_alerts=concentration_alerts,
+            pulverization_alerts=pulverization_alerts,
         )
 
     avail_value = sum(a.value for a in available)
@@ -891,6 +1058,7 @@ def _compute_risk_report(
             goals=goals,
             excluded_tickers=excluded_tickers,
             concentration_alerts=concentration_alerts,
+            pulverization_alerts=pulverization_alerts,
         )
 
     weights = {a.ticker: a.value / analyzed_value for a in available}
@@ -1025,6 +1193,29 @@ def _compute_risk_report(
     all_rv_tickers = [r.ticker for r in asset_risks]
     corr_analysis = _analyze_correlations(aligned_pl, all_rv_tickers, weights)
 
+    cdi_vec = (
+        np.asarray(rf_series, dtype=float)
+        if rf_source == "bcb_sgs_12_cdi"
+        else np.full(
+            int(port_arr.size),
+            (1.105 ** (1.0 / TRADING_DAYS_YEAR)) - 1.0,
+            dtype=float,
+        )
+    )
+    sharpe_attribution, sharpe_scenarios = _compute_sharpe_diagnosis(
+        session=session,
+        available=available,
+        avail_tickers=avail_tickers,
+        class_map=class_map,
+        weights=weights,
+        rf_weight=rf_weight,
+        rv_mat=rv_mat,
+        w_vec=w_vec,
+        port_arr=port_arr,
+        cdi_vec=cdi_vec,
+        rc_share_by_ticker=rc_share_by_ticker,
+    )
+
     return RiskReport(
         has_history=True,
         total_value=total_value,
@@ -1052,6 +1243,9 @@ def _compute_risk_report(
         asset_avg_corr=corr_analysis.asset_avg_corr,
         class_risk_contributions=class_risk_contributions,
         concentration_alerts=concentration_alerts,
+        pulverization_alerts=pulverization_alerts,
+        sharpe_attribution=sharpe_attribution,
+        sharpe_regularization_scenarios=sharpe_scenarios,
         rf_source=rf_source,
         window_start=window_start,
         window_end=window_end,
@@ -1060,6 +1254,369 @@ def _compute_risk_report(
         bootstrap_simulations=1000,
         bootstrap_seed=99,
     )
+
+
+def _safe_sharpe_from_excess(excess: np.ndarray) -> float | None:
+    if excess.size < 2:
+        return None
+    std_e = float(np.std(excess, ddof=1))
+    if not math.isfinite(std_e) or std_e <= 1e-12:
+        return None
+    val = float(np.mean(excess)) / std_e * math.sqrt(TRADING_DAYS_YEAR)
+    return val if math.isfinite(val) else None
+
+
+def _safe_pair_corr(x: np.ndarray, y: np.ndarray) -> float:
+    if x.size < 2 or y.size < 2:
+        return 0.0
+    std_x = float(np.std(x, ddof=1))
+    std_y = float(np.std(y, ddof=1))
+    if std_x <= 1e-12 or std_y <= 1e-12:
+        return 1.0 if np.allclose(x, y) else 0.0
+    corr = float(np.corrcoef(x, y)[0, 1])
+    if not math.isfinite(corr):
+        return 0.0
+    return max(-1.0, min(1.0, corr))
+
+
+def _build_asset_valuation_hints(
+    session: Session,
+    available: list[Asset],
+    class_map: dict[int, str],
+) -> tuple[dict[str, float], dict[str, float | None]]:
+    asset_ids = [a.id for a in available if a.id is not None]
+    funds: dict[int, AssetFundamentals] = {}
+    if asset_ids:
+        funds = {
+            f.asset_id: f
+            for f in session.exec(
+                select(AssetFundamentals).where(
+                    AssetFundamentals.asset_id.in_(asset_ids)  # type: ignore[attr-defined]
+                )
+            ).all()
+        }
+    tickers = [a.ticker.upper() for a in available]
+    wl_map: dict[str, WatchlistAsset] = {}
+    if tickers:
+        wl_map = {
+            w.ticker.upper(): w
+            for w in session.exec(
+                select(WatchlistAsset).where(
+                    WatchlistAsset.ticker.in_(tickers)  # type: ignore[attr-defined]
+                )
+            ).all()
+        }
+
+    dy_map: dict[str, float] = {}
+    mos_map: dict[str, float | None] = {}
+    for asset in available:
+        cname = class_map.get(asset.asset_class_id, "")
+        fund = funds.get(asset.id) if asset.id is not None else None
+        wl = wl_map.get(asset.ticker.upper())
+        val_res = valuation.evaluate_asset(
+            valuation.ValuationInput(
+                ticker=asset.ticker,
+                class_name=cname,
+                current_price=asset.current_price,
+                avg_price=asset.avg_price,
+                quantity=asset.quantity,
+                manual_ceiling=asset.price_ceiling,
+                lpa=fund.lpa if fund else None,
+                vpa=fund.vpa if fund else None,
+                pl=fund.pl if fund else None,
+                pvp=fund.pvp if fund else None,
+                roe=fund.roe if fund else None,
+                payout=fund.payout if fund else None,
+                div_12m=fund.div_12m if fund else None,
+                div_avg_5y=fund.div_avg_5y if fund else None,
+                segment=asset.segment,
+                drawdown_52w=wl.drawdown_52w if wl else None,
+                debt_to_equity=wl.debt_to_equity if wl else None,
+                profit_margin=wl.profit_margin if wl else None,
+                asset_type=asset.asset_type.value if asset.asset_type else None,
+            )
+        )
+        dy_map[asset.ticker] = val_res.dy_pct if val_res.dy_pct is not None else 0.0
+        mos_map[asset.ticker] = val_res.margin_of_safety_pct
+    return dy_map, mos_map
+
+
+def _compute_sharpe_diagnosis(
+    *,
+    session: Session,
+    available: list[Asset],
+    avail_tickers: list[str],
+    class_map: dict[int, str],
+    weights: dict[str, float],
+    rf_weight: float,
+    rv_mat: np.ndarray,
+    w_vec: np.ndarray,
+    port_arr: np.ndarray,
+    cdi_vec: np.ndarray,
+    rc_share_by_ticker: dict[str, float],
+) -> tuple[list[SharpeAttributionItem], list[SharpeRegularizationScenario]]:
+    if port_arr.size < 2 or not avail_tickers:
+        return [], []
+
+    e_p = port_arr - cdi_vec
+    sharpe_p = _safe_sharpe_from_excess(e_p)
+    port_vol_full = (
+        float(np.std(port_arr, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
+    )
+    tail_len = min(TRADING_DAYS_YEAR, int(port_arr.size))
+    cdi_cum_tail = float(np.prod(1.0 + cdi_vec[-tail_len:]))
+    cdi_ann_pct = (
+        ((cdi_cum_tail ** (TRADING_DAYS_YEAR / tail_len)) - 1.0) * 100.0
+        if tail_len > 0 and cdi_cum_tail > 0
+        else 10.5
+    )
+
+    class_by_ticker = {
+        a.ticker: class_map.get(a.asset_class_id, "Sem classe") for a in available
+    }
+    dy_map, mos_map = _build_asset_valuation_hints(session, available, class_map)
+
+    attributions: list[SharpeAttributionItem] = []
+    stats_by_ticker: dict[str, tuple[float | None, float, str]] = {}
+
+    for idx, ticker in enumerate(avail_tickers):
+        r_i = rv_mat[:, idx]
+        e_i = r_i - cdi_vec
+        sharpe_i = _safe_sharpe_from_excess(e_i)
+        vol_i = round(
+            float(np.std(r_i, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR) * 100.0, 1
+        )
+        excess_12m = round(
+            (float(np.prod(1.0 + r_i[-tail_len:])) - cdi_cum_tail) * 100.0, 2
+        )
+        corr_p = round(_safe_pair_corr(r_i, port_arr), 3)
+        w_pct = round(weights[ticker] * 100.0, 1)
+        rc_pct = rc_share_by_ticker.get(ticker, 0.0)
+
+        if excess_12m < 0.0 and (rc_pct >= w_pct or rc_pct >= 10.0):
+            role = "detrator"
+        elif corr_p <= 0.10 or (
+            sharpe_p is not None
+            and sharpe_i is not None
+            and sharpe_i > max(0.0, sharpe_p)
+        ):
+            role = "amortecedor"
+        else:
+            role = "neutro"
+
+        attributions.append(
+            SharpeAttributionItem(
+                ticker=ticker,
+                class_name=class_by_ticker.get(ticker, "Sem classe"),
+                weight_pct=w_pct,
+                excess_return_12m_pct=excess_12m,
+                annual_vol_pct=vol_i,
+                sharpe_i=round(sharpe_i, 4) if sharpe_i is not None else None,
+                rc_pct=rc_pct,
+                corr_with_portfolio=corr_p,
+                role=role,
+            )
+        )
+        stats_by_ticker[ticker] = (sharpe_i, corr_p, role)
+
+    attributions.sort(
+        key=lambda item: (
+            item.excess_return_12m_pct,
+            -item.rc_pct,
+            item.ticker,
+        )
+    )
+
+    dy_before = (
+        sum(float(w_vec[i]) * dy_map.get(tk, 0.0) for i, tk in enumerate(avail_tickers))
+        + rf_weight * cdi_ann_pct
+    )
+
+    delta = SHARPE_REG_DELTA
+    inv_norm = 1.0 / (1.0 + delta)
+
+    def _simulate_mix(
+        target_name: str,
+        target_type: str,
+        alloc_vec: np.ndarray,
+        rf_add: float,
+        mos: float | None,
+        markowitz_improves: bool,
+        hindsight: str | None,
+        force_zero_sharpe: bool = False,
+    ) -> SharpeRegularizationScenario:
+        new_w = (w_vec + alloc_vec) * inv_norm
+        new_rf_w = (rf_weight + rf_add) * inv_norm
+        new_port = rv_mat @ new_w + new_rf_w * cdi_vec
+        new_vol = float(np.std(new_port, ddof=1)) * math.sqrt(TRADING_DAYS_YEAR) * 100.0
+        delta_vol_pp = round(new_vol - port_vol_full, 2)
+
+        if force_zero_sharpe:
+            delta_sharpe = 0.0
+        else:
+            new_sharpe = _safe_sharpe_from_excess(new_port - cdi_vec)
+            if new_sharpe is not None and sharpe_p is not None:
+                delta_sharpe = round(new_sharpe - sharpe_p, 4)
+            else:
+                delta_sharpe = 0.0
+
+        dy_after = (
+            sum(
+                float(new_w[k]) * dy_map.get(tk, 0.0)
+                for k, tk in enumerate(avail_tickers)
+            )
+            + new_rf_w * cdi_ann_pct
+        )
+        delta_dy_pp = round(dy_after - dy_before, 2)
+
+        pros: list[str] = []
+        cons: list[str] = []
+        if force_zero_sharpe:
+            pros.append(
+                f"Reduz volatilidade em {_fmt_pt(abs(delta_vol_pp), 2)} p.p. "
+                "e drawdown esperado em R$."
+            )
+            cons.append("Neutro no Sharpe (delta_sharpe = 0,0) por acompanhar o CDI.")
+        else:
+            if delta_sharpe > 0:
+                pros.append(
+                    f"Eleva o Sharpe estimado em +{_fmt_pt(delta_sharpe, 3)} "
+                    "via novo aporte."
+                )
+            elif delta_sharpe < 0:
+                cons.append(
+                    f"Comprime o Sharpe estimado em {_fmt_pt(delta_sharpe, 3)}."
+                )
+            if markowitz_improves:
+                pros.append("Atende a condição marginal de Markowitz (S_i > r*S_p).")
+            else:
+                cons.append("Não supera o limiar marginal de Markowitz (r*S_p).")
+            if delta_vol_pp < 0:
+                pros.append(
+                    f"Reduz a volatilidade em {_fmt_pt(abs(delta_vol_pp), 2)} p.p."
+                )
+            elif delta_vol_pp > 0:
+                cons.append(
+                    "Eleva a volatilidade da carteira em "
+                    f"+{_fmt_pt(delta_vol_pp, 2)} p.p."
+                )
+            if mos is not None and mos >= 0:
+                pros.append(f"Margem de segurança positiva (+{_fmt_pt(mos, 1)}%).")
+            elif mos is not None and mos < 0:
+                cons.append(f"Preço atual acima do teto ({_fmt_pt(mos, 1)}%).")
+
+        return SharpeRegularizationScenario(
+            target=target_name,
+            target_type=target_type,
+            delta_sharpe=delta_sharpe,
+            delta_vol_pp=delta_vol_pp,
+            delta_dy_pp=delta_dy_pp,
+            margin_of_safety_pct=mos,
+            markowitz_improves=markowitz_improves,
+            pros=pros,
+            cons=cons,
+            hindsight_warning=hindsight,
+        )
+
+    candidates: list[SharpeRegularizationScenario] = []
+    for idx, ticker in enumerate(avail_tickers):
+        sharpe_i, corr_p, role = stats_by_ticker[ticker]
+        alloc = np.zeros(len(avail_tickers), dtype=float)
+        alloc[idx] = delta
+        mos = mos_map.get(ticker)
+        markowitz_ok = bool(
+            sharpe_i is not None
+            and sharpe_p is not None
+            and sharpe_i > corr_p * sharpe_p
+        )
+        hindsight: str | None = None
+        if role == "detrator" and mos is not None and mos >= 15.0:
+            hindsight = (
+                f"{ticker} está descontado ({_fmt_pt(mos, 1)}% de margem): "
+                "evite vender ativo barato no fundo (viés de retrospectiva); "
+                "prefira diluir o peso via novos aportes."
+            )
+        candidates.append(
+            _simulate_mix(
+                target_name=ticker,
+                target_type="asset",
+                alloc_vec=alloc,
+                rf_add=0.0,
+                mos=mos,
+                markowitz_improves=markowitz_ok,
+                hindsight=hindsight,
+            )
+        )
+
+    ext_indices = [
+        idx
+        for idx, tk in enumerate(avail_tickers)
+        if any(
+            kw in class_by_ticker.get(tk, "").lower()
+            for kw in ("exterior", "internacional", "global")
+        )
+    ]
+    if ext_indices:
+        ext_w_sum = sum(float(w_vec[idx]) for idx in ext_indices)
+        ext_alloc = np.zeros(len(avail_tickers), dtype=float)
+        for idx in ext_indices:
+            share = (
+                float(w_vec[idx]) / ext_w_sum
+                if ext_w_sum > 0
+                else 1.0 / len(ext_indices)
+            )
+            ext_alloc[idx] = delta * share
+        ext_ret = rv_mat @ (ext_alloc / delta)
+        ext_sharpe = _safe_sharpe_from_excess(ext_ret - cdi_vec)
+        ext_corr = _safe_pair_corr(ext_ret, port_arr)
+        ext_mos_vals = [
+            (
+                float(ext_alloc[idx]),
+                mos_map[avail_tickers[idx]],
+            )
+            for idx in ext_indices
+            if mos_map.get(avail_tickers[idx]) is not None
+        ]
+        ext_mos: float | None = None
+        if ext_mos_vals:
+            w_m = sum(w for w, _ in ext_mos_vals)
+            ext_mos = (
+                round(sum(w * (m or 0.0) for w, m in ext_mos_vals) / w_m, 1)
+                if w_m > 0
+                else None
+            )
+        ext_markowitz = bool(
+            ext_sharpe is not None
+            and sharpe_p is not None
+            and ext_sharpe > ext_corr * sharpe_p
+        )
+        candidates.append(
+            _simulate_mix(
+                target_name="Exterior",
+                target_type="exterior",
+                alloc_vec=ext_alloc,
+                rf_add=0.0,
+                mos=ext_mos,
+                markowitz_improves=ext_markowitz,
+                hindsight=None,
+            )
+        )
+
+    candidates.sort(key=lambda sc: (-sc.delta_sharpe, sc.delta_vol_pp, sc.target))
+    selected = candidates[:5]
+    rf_scenario = _simulate_mix(
+        target_name="Renda Fixa (CDI)",
+        target_type="rf_cdi",
+        alloc_vec=np.zeros(len(avail_tickers), dtype=float),
+        rf_add=delta,
+        mos=None,
+        markowitz_improves=False,
+        hindsight=None,
+        force_zero_sharpe=True,
+    )
+    selected.append(rf_scenario)
+    selected.sort(key=lambda sc: (-sc.delta_sharpe, sc.delta_vol_pp, sc.target))
+    return attributions, selected
 
 
 def _fmt_pt(val: float, digits: int = 2) -> str:

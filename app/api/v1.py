@@ -135,7 +135,9 @@ def api_portfolio_snapshot(session: SessionDep) -> Response:
     }
     conc_alerts = analytics.compute_concentration_alerts(session)
 
-    def _build_position_payload(row: portfolio.PositionRow) -> dict[str, object]:
+    def _build_position_payload(
+        row: portfolio.PositionRow, parent_class_name: str | None
+    ) -> dict[str, object]:
         asset = row.asset
         rec_item = recon_by_ticker.get(asset.ticker, {})
         tx_count = int(str(rec_item.get("transactions_count") or 0))
@@ -190,6 +192,8 @@ def api_portfolio_snapshot(session: SessionDep) -> Response:
 
         return {
             "ticker": asset.ticker,
+            "asset_type": asset.asset_type.value if asset.asset_type else "acao",
+            "parent_class_name": parent_class_name,
             "segment": asset.segment,
             "status": asset.status.value,
             "divisible": asset.divisible,
@@ -220,10 +224,14 @@ def api_portfolio_snapshot(session: SessionDep) -> Response:
 
     classes_data: list[dict[str, object]] = []
     for grp in summary.groups:
-        positions = [_build_position_payload(row) for row in grp.rows]
+        positions = [_build_position_payload(row, grp.parent_name) for row in grp.rows]
         classes_data.append(
             {
                 "name": grp.asset_class.name,
+                "parent_class_name": grp.parent_name,
+                "effective_target_pct": round(grp.effective_target_pct, 2),
+                "hierarchy_path": grp.hierarchy_path,
+                "is_leaf": grp.is_leaf,
                 "value": round(grp.value, 2),
                 "current_pct": round(grp.pct, 2),
                 "target_pct": grp.asset_class.target_pct,
@@ -362,6 +370,7 @@ def _serialize_asset_position(
     )
     position_data: dict[str, object] = {
         "ticker": asset.ticker,
+        "asset_type": asset.asset_type.value if asset.asset_type else "acao",
         "class_name": cls_name,
         "segment": asset.segment,
         "status": asset.status.value,
@@ -414,6 +423,7 @@ def _serialize_asset_position(
                 drawdown_52w=watchlist.drawdown_52w if watchlist else None,
                 debt_to_equity=watchlist.debt_to_equity if watchlist else None,
                 profit_margin=watchlist.profit_margin if watchlist else None,
+                asset_type=asset.asset_type.value if asset.asset_type else None,
             )
         )
         valuation_data = _valuation_to_dict(val)
@@ -664,6 +674,11 @@ def api_portfolio_risk(
             "bootstrap_seed": report.bootstrap_seed,
         },
         "benchmarks": bench_report,
+        "pulverization_alerts": [asdict(a) for a in report.pulverization_alerts],
+        "sharpe_attribution": [asdict(it) for it in report.sharpe_attribution],
+        "sharpe_regularization_scenarios": [
+            asdict(sc) for sc in report.sharpe_regularization_scenarios
+        ],
         "risk_report": asdict(report),
         "ward_style_audits": {
             "sharpe": sharpe.to_dict(),

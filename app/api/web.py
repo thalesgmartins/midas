@@ -19,7 +19,9 @@ from app.core import config
 from app.core.config import BASE_DIR
 from app.database.models import (
     Asset,
+    AssetClass,
     AssetStatus,
+    AssetType,
     BandMode,
     IncomeEvent,
     IncomeType,
@@ -234,11 +236,15 @@ def _base_context(
 def _build_bands_bullet_chart(
     summary: portfolio.Summary,
 ) -> charts.ChartSvg | None:
+    has_hierarchy = any(grp.parent_name is not None for grp in summary.groups)
     items: list[charts.BandBulletItem] = []
     for grp in summary.groups:
+        if has_hierarchy and grp.parent_name is not None:
+            continue
         cls = grp.asset_class
+        target_ref = grp.effective_target_pct if has_hierarchy else cls.target_pct
         low, high = band_bounds(
-            cls.target_pct,
+            target_ref,
             cls.band_pp,
             cls.band_mode.value,
             cls.band_down_pp,
@@ -248,12 +254,63 @@ def _build_bands_bullet_chart(
             charts.BandBulletItem(
                 name=cls.name,
                 current_pct=grp.pct,
-                target_pct=cls.target_pct,
+                target_pct=target_ref,
                 band_low=low,
                 band_high=high,
             )
         )
     return charts.render_bands_bullet_chart(items)
+
+
+def _build_sub_bands_bullet_chart(
+    summary: portfolio.Summary,
+) -> charts.ChartSvg | None:
+    if not any(grp.parent_name is not None for grp in summary.groups):
+        return None
+    items: list[charts.BandBulletItem] = []
+    for grp in summary.groups:
+        if not grp.is_leaf:
+            continue
+        items.append(
+            charts.BandBulletItem(
+                name=grp.hierarchy_path,
+                current_pct=grp.pct,
+                target_pct=grp.effective_target_pct,
+                band_low=grp.band_low,
+                band_high=grp.band_high,
+            )
+        )
+    return charts.render_bands_bullet_chart(items)
+
+
+def _pulverization_for_summary(
+    summary: portfolio.Summary,
+) -> tuple[list[analytics.PulverizationAlert], set[str], int]:
+    inputs: list[analytics.PulverizationInput] = []
+    acao_count = 0
+    for grp in summary.groups:
+        cname = grp.asset_class.name
+        for row in grp.rows:
+            a = row.asset
+            if a.value <= 0:
+                continue
+            atype = a.asset_type.value if a.asset_type else AssetType.ACAO.value
+            is_active = a.status == AssetStatus.ATIVO
+            if is_active and not a.divisible and atype == AssetType.ACAO.value:
+                acao_count += 1
+            inputs.append(
+                analytics.PulverizationInput(
+                    ticker=a.ticker,
+                    class_name=cname,
+                    asset_type=atype,
+                    value=a.value,
+                    divisible=a.divisible,
+                    is_active=is_active,
+                )
+            )
+    alerts = analytics.evaluate_pulverization_guardrails(inputs)
+    tail_tickers = {al.ticker for al in alerts if al.scope == "cauda" and al.ticker}
+    return alerts, tail_tickers, acao_count
 
 
 def _build_valuation_lollipop_chart(
@@ -338,6 +395,7 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
         if summary.total > 0
         else None
     )
+    pulv_alerts, _, _ = _pulverization_for_summary(summary)
     ctx = _base_context(request, session, "dashboard", summary=summary)
     ctx.update(
         {
@@ -346,10 +404,23 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
             "plan": plan,
             "default_amount": int(DEFAULT_CONTRIBUTION),
             "concentration_alerts": bundle.concentration_alerts,
+            "pulverization_alerts": pulv_alerts,
             "bands_chart": _build_bands_bullet_chart(summary),
+            "sub_bands_chart": _build_sub_bands_bullet_chart(summary),
         }
     )
     return templates.TemplateResponse(request, "dashboard.html", ctx)
+
+
+@router.get("/aporte/lacunas", response_class=HTMLResponse)
+def aporte_lacunas(request: Request, session: SessionDep) -> HTMLResponse:
+    """Retorna lacunas fora da carteira sugeridas pelo Screener B3 para #plan."""
+    report = screener.screener_report(session, scope="fora")
+    return templates.TemplateResponse(
+        request,
+        "partials/plan_gaps.html",
+        {"gaps": report.items[:8]},
+    )
 
 
 @router.get("/estatisticas", response_class=HTMLResponse)
@@ -380,6 +451,7 @@ def estatisticas_page(
         for row in grp.rows
         if row.asset.divisible and row.asset.id is not None
     }
+    pulv_alerts, tail_tickers, acao_count = _pulverization_for_summary(summary)
     ctx = _base_context(request, session, "estatisticas", summary=summary)
     ctx.update(
         {
@@ -389,6 +461,9 @@ def estatisticas_page(
             "bands_chart": _build_bands_bullet_chart(summary),
             "recon_summary": recon_summary,
             "rf_audits": rf_audits,
+            "pulverization_alerts": pulv_alerts,
+            "tail_tickers": tail_tickers,
+            "acao_count": acao_count,
         }
     )
     return templates.TemplateResponse(request, "estatisticas.html", ctx)
@@ -816,6 +891,7 @@ def evolucao_tx_create(
         )
     session.add(tx)
     session.flush()
+    ledger.record_decision_snapshot(session, tx, "manual")
     _after_ledger_mutation(session, {tx.ticker})
     return _toast_refresh_response(f"Movimentação de {tx.ticker} registrada.")
 
@@ -1528,8 +1604,10 @@ _VALID_RF_INDEXERS = frozenset({"CDI", "IPCA", "PRE"})
 
 @dataclass
 class _AssetPatchForm:
-    """Campos editáveis inline de um ativo (RV e Renda Fixa)."""
+    """Campos editáveis inline ou via drawer de um ativo (RV e Renda Fixa)."""
 
+    asset_class_id: str | None = None
+    asset_type: str | None = None
     status: str | None = None
     weight: str | None = None
     price_ceiling: str | None = None
@@ -1538,6 +1616,7 @@ class _AssetPatchForm:
     rf_indexer: str | None = None
     rf_rate_pct: str | None = None
     rf_start_date: str | None = None
+    refresh: str | None = None
 
 
 def _form_str(form: FormData, key: str) -> str | None:
@@ -1549,6 +1628,8 @@ async def _get_asset_patch_form(request: Request) -> _AssetPatchForm:
     """Extrai campos editáveis inline do formulário de um ativo."""
     form = await request.form()
     return _AssetPatchForm(
+        asset_class_id=_form_str(form, "asset_class_id"),
+        asset_type=_form_str(form, "asset_type"),
         status=_form_str(form, "status"),
         weight=_form_str(form, "weight"),
         price_ceiling=_form_str(form, "price_ceiling"),
@@ -1557,6 +1638,7 @@ async def _get_asset_patch_form(request: Request) -> _AssetPatchForm:
         rf_indexer=_form_str(form, "rf_indexer"),
         rf_rate_pct=_form_str(form, "rf_rate_pct"),
         rf_start_date=_form_str(form, "rf_start_date"),
+        refresh=_form_str(form, "refresh"),
     )
 
 
@@ -1599,13 +1681,57 @@ def _apply_rf_patch(asset: Asset, form: _AssetPatchForm) -> None:
                 ) from exc
 
 
+@router.get("/ativos/{asset_id}/drawer", response_class=HTMLResponse)
+def asset_drawer(
+    asset_id: int,
+    request: Request,
+    session: SessionDep,
+) -> HTMLResponse:
+    """Retorna o drawer HTMX para configurar um ativo a partir de /estatisticas.
+
+    Args:
+        asset_id: Identificador único do ativo.
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Fragmento HTML do drawer lateral de edição.
+    """
+    asset = session.get(Asset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Ativo não encontrado")
+    classes = portfolio.load(session)[0]
+    rf_audit = (
+        benchmarks.audit_fixed_income_position(
+            gross_balance=asset.value,
+            principal_cost=asset.principal_cost,
+            ticker=asset.ticker,
+            segment=asset.segment,
+            start_date=asset.rf_start_date,
+        )
+        if asset.divisible
+        else None
+    )
+    return templates.TemplateResponse(
+        request,
+        "partials/asset_drawer.html",
+        {
+            "asset": asset,
+            "classes": classes,
+            "asset_types": list(AssetType),
+            "statuses": list(AssetStatus),
+            "rf_audit": rf_audit,
+        },
+    )
+
+
 @router.post("/ativos/{asset_id}")
 def update_asset(
     asset_id: int,
     session: SessionDep,
     form: Annotated[_AssetPatchForm, Depends(_get_asset_patch_form)],
 ) -> Response:
-    """Edição inline de um ativo; devolve toast HTMX sem recarregar a tela.
+    """Edição inline ou via drawer de um ativo; devolve toast HTMX.
 
     Args:
         asset_id: Identificador único do ativo.
@@ -1618,6 +1744,14 @@ def update_asset(
     if asset is None:
         raise HTTPException(status_code=404, detail="Ativo não encontrado")
     try:
+        if form.asset_class_id is not None and form.asset_class_id.strip():
+            cid = int(form.asset_class_id)
+            target_cls = session.get(AssetClass, cid)
+            if target_cls is None:
+                raise ValueError("Sub-meta / classe selecionada não existe.")
+            asset.asset_class_id = cid
+        if form.asset_type is not None and form.asset_type.strip():
+            asset.asset_type = AssetType(form.asset_type.strip().lower())
         if form.status is not None:
             asset.status = AssetStatus(form.status)
         if form.weight is not None and form.weight.strip():
@@ -1641,6 +1775,8 @@ def update_asset(
         return _html_error(str(exc))
     session.add(asset)
     session.commit()
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
     toast_payload = json.dumps(
         {
             "midas:toast": {
@@ -1650,6 +1786,11 @@ def update_asset(
         },
         ensure_ascii=True,
     )
+    if form.refresh == "1":
+        return Response(
+            status_code=200,
+            headers={"HX-Refresh": "true", "HX-Trigger": toast_payload},
+        )
     return Response(status_code=204, headers={"HX-Trigger": toast_payload})
 
 
@@ -1673,21 +1814,285 @@ def recalcular_renda_fixa(request: Request) -> HTMLResponse:
     )
 
 
+@dataclass
+class _MetaTreeNode:
+    """Nó da árvore hierárquica de metas para renderização em /metas."""
+
+    cls: AssetClass
+    depth: int
+    eff_target_pct: float
+    asset_count: int
+    child_sum_pct: float | None
+    suggested_cap_label: str
+    children: list["_MetaTreeNode"]
+
+
+def _build_metas_tree(
+    classes: list[AssetClass], assets: list[Asset]
+) -> list[_MetaTreeNode]:
+    by_id = {c.id: c for c in classes if c.id is not None}
+    children_map: dict[int, list[AssetClass]] = {}
+    roots: list[AssetClass] = []
+    for c in classes:
+        if c.parent_id is not None and c.parent_id in by_id:
+            children_map.setdefault(c.parent_id, []).append(c)
+        else:
+            roots.append(c)
+
+    counts: dict[int, int] = {}
+    for a in assets:
+        counts[a.asset_class_id] = counts.get(a.asset_class_id, 0) + 1
+
+    def _cap_hint(eff_target: float) -> str:
+        if eff_target <= 0:
+            return "Peso 0% (sem aporte)"
+        # Regra anti-pulverização: posição mínima >= ~1,5% da carteira e janela 4-15
+        min_pos = max(1, min(6, round(eff_target / 8.0)))
+        max_pos = max(min_pos, min(15, int(eff_target / 2.0) or 1))
+        per_asset = eff_target / max_pos
+        return f"Cap sugerido: {min_pos}–{max_pos} ativos (~{per_asset:.1f}%/ativo)"
+
+    def _make_node(
+        cls: AssetClass, depth: int, parent_eff: float | None
+    ) -> _MetaTreeNode:
+        eff = (
+            cls.target_pct
+            if parent_eff is None
+            else parent_eff * cls.target_pct / 100.0
+        )
+        ch_classes = children_map.get(cls.id or -1, [])
+        ch_nodes = [_make_node(ch, depth + 1, eff) for ch in ch_classes]
+        child_sum = (
+            round(sum(ch.target_pct for ch in ch_classes), 1) if ch_classes else None
+        )
+        return _MetaTreeNode(
+            cls=cls,
+            depth=depth,
+            eff_target_pct=round(eff, 2),
+            asset_count=counts.get(cls.id or -1, 0),
+            child_sum_pct=child_sum,
+            suggested_cap_label=_cap_hint(eff),
+            children=ch_nodes,
+        )
+
+    return [_make_node(r, 0, None) for r in roots]
+
+
+_METAS_PRESETS: list[dict[str, object]] = [
+    {
+        "id": "ward_macro",
+        "label": "Ward Macro por Exposição",
+        "desc": (
+            "Equilíbrio global 40% Brasil RV · 25% Exterior · 20% FIIs · 15% Liquidez."
+        ),
+        "targets": {
+            "Ações": 40.0,
+            "ETFs": 25.0,
+            "Exterior": 25.0,
+            "FIIs": 20.0,
+            "Renda Fixa": 15.0,
+        },
+    },
+    {
+        "id": "fiis_split",
+        "label": "FIIs Papel / Tijolo",
+        "desc": (
+            "Base defensiva em Renda Fixa/Ações com sub-pesos para renda imobiliária."
+        ),
+        "targets": {
+            "Ações": 35.0,
+            "FIIs": 35.0,
+            "Tijolo": 60.0,
+            "Papel": 40.0,
+            "ETFs": 15.0,
+            "Renda Fixa": 15.0,
+        },
+    },
+    {
+        "id": "besst_core",
+        "label": "Ações BESST / Core-Satellite",
+        "desc": "Núcleo concentrado em ações perenes (8–15) e colchão tático.",
+        "targets": {
+            "Ações": 50.0,
+            "FIIs": 20.0,
+            "ETFs": 15.0,
+            "Renda Fixa": 15.0,
+        },
+    },
+]
+
+
 @router.get("/metas", response_class=HTMLResponse)
-def metas_page(request: Request, session: SessionDep) -> HTMLResponse:
-    """Edição das metas e bandas por classe.
+def metas_page(
+    request: Request,
+    session: SessionDep,
+    aba: str = "metas",
+    agrupamento: str = "b3",
+) -> HTMLResponse:
+    """Edição hierárquica de metas/sub-metas ou configuração completa de ativos.
 
     Args:
         request: Requisição HTTP recebida.
         session: Sessão ativa do banco de dados.
+        aba: Aba ativa (``metas`` ou ``ativos``).
+        agrupamento: Modo de agrupamento visual (``b3`` ou ``economica``).
     Returns:
-        Resultado da operação.
+        Página ``metas.html`` com árvore de metas e painel de ativos.
     """
     ensure_classes(session)
-    classes, _ = portfolio.load(session)
+    classes, assets = portfolio.load(session)
+    active_aba = "ativos" if aba == "ativos" else "metas"
+    active_grouping = "economica" if agrupamento == "economica" else "b3"
+    class_map = {c.id: c.name for c in classes if c.id is not None}
+    rf_audits = {
+        a.id: benchmarks.audit_fixed_income_position(
+            gross_balance=a.value,
+            principal_cost=a.principal_cost,
+            ticker=a.ticker,
+            segment=a.segment,
+            start_date=a.rf_start_date,
+        )
+        for a in assets
+        if a.divisible and a.id is not None
+    }
     ctx = _base_context(request, session, "metas")
-    ctx.update({"classes": classes, "band_modes": list(BandMode)})
+    ctx.update(
+        {
+            "classes": classes,
+            "assets": sorted(assets, key=lambda item: item.ticker),
+            "class_map": class_map,
+            "tree_nodes": _build_metas_tree(classes, assets),
+            "root_sum_pct": round(
+                sum(c.target_pct for c in classes if c.parent_id is None), 1
+            ),
+            "has_hierarchy": any(c.parent_id is not None for c in classes),
+            "band_modes": list(BandMode),
+            "asset_types": list(AssetType),
+            "statuses": list(AssetStatus),
+            "rf_audits": rf_audits,
+            "metas_aba": active_aba,
+            "agrupamento": active_grouping,
+            "presets": _METAS_PRESETS,
+            "presets_json": json.dumps(_METAS_PRESETS, ensure_ascii=True),
+        }
+    )
     return templates.TemplateResponse(request, "metas.html", ctx)
+
+
+@router.post("/metas/submeta", response_model=None)
+def metas_add_submeta(
+    session: SessionDep,
+    form: Annotated[FormData, Depends(_get_raw_form)],
+) -> Response:
+    """Cria uma nova classe ou sub-meta hierárquica (até 3 níveis).
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        form: Dados do formulário com ``name``, ``parent_id`` e ``target_pct``.
+
+    Returns:
+        Redirecionamento para ``/metas`` ou erro HTML 422.
+    """
+    raw_name = (_form_str(form, "name") or "").strip()
+    raw_parent = (_form_str(form, "parent_id") or "").strip()
+    raw_target = (_form_str(form, "target_pct") or "0").strip()
+    raw_band = (_form_str(form, "band_pp") or "5").strip()
+    raw_mode = (_form_str(form, "band_mode") or "pp").strip()
+
+    if not raw_name:
+        return _html_error("Informe um nome válido para a sub-meta.")
+    existing = session.exec(
+        select(AssetClass).where(AssetClass.name == raw_name)
+    ).first()
+    if existing is not None:
+        return _html_error(f"Já existe uma classe ou sub-meta com nome '{raw_name}'.")
+
+    parent_id: int | None = None
+    if raw_parent:
+        try:
+            parent_id = int(raw_parent)
+        except ValueError:
+            return _html_error("Classe pai inválida.")
+        parent_obj = session.get(AssetClass, parent_id)
+        if parent_obj is None:
+            return _html_error("Classe pai não encontrada.")
+        depth = 1
+        cursor = parent_obj
+        while cursor.parent_id is not None and depth < 5:
+            next_p = session.get(AssetClass, cursor.parent_id)
+            if next_p is None:
+                break
+            cursor = next_p
+            depth += 1
+        if depth >= 3:
+            return _html_error("Limite máximo de 3 níveis na árvore de metas atingido.")
+
+    try:
+        target_val = _parse_number(raw_target or "0")
+        band_val = _parse_number(raw_band or "5")
+        if target_val < 0 or band_val < 0:
+            raise ValueError("Meta e banda não podem ser negativas.")
+        mode_val = BandMode(raw_mode)
+    except ValueError as exc:
+        return _html_error(str(exc))
+
+    classes_all = portfolio.load(session)[0]
+    next_order = max((c.sort_order for c in classes_all), default=0) + 1
+    sub = AssetClass(
+        name=raw_name,
+        parent_id=parent_id,
+        target_pct=target_val,
+        band_pp=band_val,
+        band_down_pp=band_val,
+        band_up_pp=band_val,
+        band_mode=mode_val,
+        sort_order=next_order,
+    )
+    session.add(sub)
+    session.commit()
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
+    return RedirectResponse("/metas?ok=1", status_code=303)
+
+
+@router.delete("/metas/submeta/{class_id}", response_model=None)
+def metas_delete_submeta(class_id: int, session: SessionDep) -> Response:
+    """Exclui uma sub-meta vazia (sem ativos nem filhos vinculados).
+
+    Args:
+        class_id: Identificador único da classe/sub-meta.
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Resposta HTMX com refresh ou erro HTML 422 caso tenha vínculos.
+    """
+    target = session.get(AssetClass, class_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Sub-meta não encontrada")
+    has_child = (
+        session.exec(
+            select(AssetClass.id).where(AssetClass.parent_id == class_id).limit(1)
+        ).first()
+        is not None
+    )
+    if has_child:
+        return _html_error("Exclua ou mova os nós filhos antes de remover este grupo.")
+    has_asset = (
+        session.exec(
+            select(Asset.id).where(Asset.asset_class_id == class_id).limit(1)
+        ).first()
+        is not None
+    )
+    if has_asset:
+        return _html_error(
+            "Realoque os ativos vinculados em 'Configurar Ativos' antes de excluir."
+        )
+    name = target.name
+    session.delete(target)
+    session.commit()
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
+    return _toast_refresh_response(f"Sub-meta '{name}' removida.")
 
 
 @router.post("/metas", response_model=None)
@@ -1695,7 +2100,7 @@ def metas_save(
     session: SessionDep,
     form: Annotated[FormData, Depends(_get_raw_form)],
 ) -> Response:
-    """Salva metas e bandas.
+    """Salva metas e bandas (planas ou em árvore hierárquica).
 
     Args:
         session: Sessão ativa do banco de dados.
@@ -1748,8 +2153,18 @@ def metas_save(
     except ValueError as exc:
         return _html_error(str(exc))
     session.commit()
-    total_target = sum(c.target_pct for c in classes)
-    if abs(total_target - 100.0) > 0.1:
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
+
+    by_parent: dict[int | None, list[AssetClass]] = {}
+    for cls in classes:
+        by_parent.setdefault(cls.parent_id, []).append(cls)
+    warn_sum = any(
+        abs(sum(item.target_pct for item in grp) - 100.0) > 0.1
+        for grp in by_parent.values()
+        if grp
+    )
+    if warn_sum:
         return RedirectResponse("/metas?ok=1&warn=soma", status_code=303)
     return RedirectResponse("/metas?ok=1", status_code=303)
 

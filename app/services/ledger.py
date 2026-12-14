@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import unicodedata
 from collections import defaultdict
@@ -10,18 +11,25 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
 
 from app.database.models import (
     Asset,
+    AssetClass,
+    AssetFundamentals,
+    DecisionSnapshot,
     IncomeEvent,
     IncomeType,
     PortfolioSnapshot,
     PricePoint,
     Transaction,
     TransactionType,
+    WatchlistAsset,
 )
 from app.services import benchmarks
+
+logger = logging.getLogger(__name__)
 
 BRT = ZoneInfo("America/Sao_Paulo")
 
@@ -1005,3 +1013,188 @@ def reconcile_asset_from_ledger(session: Session, ticker: str) -> Asset | None:
     asset.avg_price = calc.avg_price
     session.add(asset)
     return asset
+
+
+def _benchmark_close_at_or_before(
+    session: Session, ticker: str, ref_date: date
+) -> float | None:
+    val = session.exec(
+        select(PricePoint.close)
+        .where(
+            PricePoint.ticker == ticker,
+            PricePoint.ref_date <= ref_date,
+        )
+        .order_by(col(PricePoint.ref_date).desc())
+        .limit(1)
+    ).first()
+    if val is None or not math.isfinite(float(val)):
+        return None
+    return float(val)
+
+
+def record_decision_snapshot(
+    session: Session,
+    tx: Transaction,
+    decision_source: str,
+) -> DecisionSnapshot | None:
+    """Captura silenciosamente o contexto 1:1 no momento de uma ordem BUY/SELL.
+
+    Respeita regra estrita anti-look-ahead:
+    - Benchmarks (``^CDI``, ``^BVSP``, ``IFIX``) consultam apenas
+      ``PricePoint.ref_date <= tx.trade_date``.
+    - Estado vivo (valuation, desvio da classe, DY esperado e Sharpe da carteira)
+      só é gravado quando ``abs((today_brt - tx.trade_date).days) <= 3``;
+      operações retroativas recebem ``None`` nesses campos.
+    - Nunca aborta a transação em caso de falha (registra ``logger.warning``).
+
+    Args:
+        session: Sessão ativa do banco de dados (com ``tx.id`` já populado).
+        tx: Transação já inserida e flushed no banco.
+        decision_source: Origem da decisão (``"rebalance_engine"``, ``"manual"``,
+            ``"pluggy"`` ou ``"b3"``).
+
+    Returns:
+        ``DecisionSnapshot`` criado/existente ou ``None`` para outros tipos/falhas.
+    """
+    if tx.tx_type not in (TransactionType.BUY, TransactionType.SELL):
+        return None
+    if tx.id is None:
+        return None
+
+    existing = session.exec(
+        select(DecisionSnapshot).where(DecisionSnapshot.transaction_id == tx.id)
+    ).first()
+    if existing is not None:
+        return existing
+
+    try:
+        exec_price = (
+            round(float(tx.unit_price), 4)
+            if tx.unit_price > 0
+            else (
+                round(float(tx.total_amount) / float(tx.quantity), 4)
+                if tx.quantity > 0
+                else 0.0
+            )
+        )
+        cdi_idx = _benchmark_close_at_or_before(
+            session, benchmarks.CDI_TICKER, tx.trade_date
+        )
+        ibov_close = _benchmark_close_at_or_before(session, "^BVSP", tx.trade_date)
+        ifix_close = _benchmark_close_at_or_before(
+            session, benchmarks.IFIX_TICKER, tx.trade_date
+        )
+
+        valuation_status: str | None = None
+        consensus_ceiling: float | None = None
+        margin_of_safety_pct: float | None = None
+        expected_dy_pct: float | None = None
+        class_diff_pp: float | None = None
+        portfolio_sharpe_at_trade: float | None = None
+
+        today_brt = datetime.now(BRT).date()
+        if abs((today_brt - tx.trade_date).days) <= 3:
+            from app.services import analytics, metrics, portfolio, valuation
+
+            clean_ticker = tx.ticker.strip().upper()
+            asset = session.exec(
+                select(Asset).where(Asset.ticker == clean_ticker)
+            ).first()
+            if asset is None and tx.ticker.strip() != clean_ticker:
+                asset = session.exec(
+                    select(Asset).where(Asset.ticker == tx.ticker.strip())
+                ).first()
+
+            if asset is not None and not asset.divisible and asset.id is not None:
+                cls_obj = session.get(AssetClass, asset.asset_class_id)
+                cls_name = cls_obj.name if cls_obj is not None else tx.asset_class
+                fund = session.exec(
+                    select(AssetFundamentals).where(
+                        AssetFundamentals.asset_id == asset.id
+                    )
+                ).first()
+                wl = session.exec(
+                    select(WatchlistAsset).where(WatchlistAsset.ticker == clean_ticker)
+                ).first()
+                val_res = valuation.evaluate_asset(
+                    valuation.ValuationInput(
+                        ticker=asset.ticker,
+                        class_name=cls_name,
+                        current_price=asset.current_price,
+                        avg_price=asset.avg_price,
+                        quantity=asset.quantity,
+                        manual_ceiling=asset.price_ceiling,
+                        lpa=fund.lpa if fund else None,
+                        vpa=fund.vpa if fund else None,
+                        pl=fund.pl if fund else None,
+                        pvp=fund.pvp if fund else None,
+                        roe=fund.roe if fund else None,
+                        payout=fund.payout if fund else None,
+                        div_12m=fund.div_12m if fund else None,
+                        div_avg_5y=fund.div_avg_5y if fund else None,
+                        segment=asset.segment,
+                        drawdown_52w=wl.drawdown_52w if wl else None,
+                        debt_to_equity=wl.debt_to_equity if wl else None,
+                        profit_margin=wl.profit_margin if wl else None,
+                        asset_type=(
+                            asset.asset_type.value if asset.asset_type else None
+                        ),
+                    )
+                )
+                valuation_status = val_res.status
+                consensus_ceiling = val_res.consensus_ceiling
+                margin_of_safety_pct = val_res.margin_of_safety_pct
+                expected_dy_pct = val_res.dy_pct
+
+            summary = portfolio.summary(session)
+            for grp in summary.groups:
+                if (
+                    asset is not None and grp.asset_class.id == asset.asset_class_id
+                ) or (
+                    tx.asset_class
+                    and grp.asset_class.name.lower() == tx.asset_class.strip().lower()
+                ):
+                    class_diff_pp = round(grp.diff, 2)
+                    break
+
+            port_returns, rf_series = analytics.compute_portfolio_daily_series(session)
+            if len(port_returns) >= 2:
+                use_cdi = len(rf_series) == len(port_returns)
+                sharpe_audit = metrics.calculate_sharpe_ratio(
+                    port_returns,
+                    rf_daily_series=rf_series if use_cdi else None,
+                )
+                if sharpe_audit.value is not None and math.isfinite(sharpe_audit.value):
+                    portfolio_sharpe_at_trade = round(float(sharpe_audit.value), 4)
+
+        snap = DecisionSnapshot(
+            transaction_id=tx.id,
+            decision_source=decision_source,
+            exec_price=exec_price,
+            valuation_status=valuation_status,
+            consensus_ceiling=consensus_ceiling,
+            margin_of_safety_pct=margin_of_safety_pct,
+            class_diff_pp=class_diff_pp,
+            bench_cdi_idx=cdi_idx,
+            bench_ibov_close=ibov_close,
+            bench_ifix_close=ifix_close,
+            portfolio_sharpe_at_trade=portfolio_sharpe_at_trade,
+            expected_dy_pct=expected_dy_pct,
+            created_at=datetime.now(UTC),
+        )
+        session.add(snap)
+        return snap
+    except (
+        SQLAlchemyError,
+        ValueError,
+        RuntimeError,
+        LookupError,
+        ArithmeticError,
+        OSError,
+    ) as exc:
+        logger.warning(
+            "Falha ao registrar DecisionSnapshot para tx_id=%s: %s",
+            tx.id,
+            exc,
+        )
+        return None

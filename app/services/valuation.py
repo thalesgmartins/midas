@@ -40,16 +40,72 @@ def _normalize_class_text(class_name: str) -> str:
     return folded.lower().strip()
 
 
-def classify_asset_class(class_name: str) -> AssetKind:
-    """Classifica o nome de classe de ativo em ``stock``, ``fii`` ou ``other``.
+def infer_asset_type(
+    ticker: str,
+    divisible: bool = False,
+    class_name: str = "",
+) -> str:
+    """Infere o tipo fiscal/valuation do ativo a partir de ticker, classe e liquidez.
+
+    Garante que ETFs terminados em ``11`` (ex.: ``LFTB11`` em Renda Fixa ou
+    ``WRLD11`` em Exterior) sejam classificados como ``"etf"`` e não como FII.
 
     Args:
-        class_name: Nome da classe cadastrada (ex.: ``"Ações"``, ``"Fundo
-            Imobiliário"``, ``"ETFs"``).
+        ticker: Código de negociação ou identificador do ativo.
+        divisible: ``True`` para títulos divisíveis de Renda Fixa.
+        class_name: Nome opcional da classe patrimonial associada.
+
+    Returns:
+        Valor string compatível com ``AssetType`` (``"acao"``, ``"fii"``,
+        ``"etf"``, ``"bdr"``, ``"rf_titulo"``, ``"fundo"`` ou ``"cripto"``).
+    """
+    from app.services import b3_catalog
+
+    if divisible:
+        return "rf_titulo"
+    clean_ticker = ticker.strip().upper()
+    norm_cls = _normalize_class_text(class_name)
+    if clean_ticker in b3_catalog.KNOWN_ETF_TICKERS or "etf" in norm_cls:
+        return "etf"
+    if clean_ticker.endswith(("34", "35")) or "bdr" in norm_cls:
+        return "bdr"
+    if clean_ticker.endswith("11") or any(
+        tok in norm_cls for tok in ("fii", "fundo imob", "fundos imob", "fiagro")
+    ):
+        return "fii"
+    if "cripto" in norm_cls or "crypto" in norm_cls:
+        return "cripto"
+    if "renda fixa" in norm_cls:
+        return "rf_titulo"
+    if "fundo" in norm_cls:
+        return "fundo"
+    return "acao"
+
+
+def classify_asset_class(class_name: str, asset_type: str | None = None) -> AssetKind:
+    """Classifica o ativo em ``stock``, ``fii`` ou ``other``.
+
+    Quando ``asset_type`` (``acao``, ``fii``, ``etf``, ``bdr``, ``rf_titulo``,
+    ``fundo``, ``cripto``) é informado, ele governa o motor de valuation
+    independentemente do nome da classe/sub-meta (ex.: ``LFTB11`` em
+    Renda Fixa ou ``WRLD11`` em Exterior sempre retornam ``"other"``).
+
+    Args:
+        class_name: Nome da classe cadastrada (fallback legado).
+        asset_type: Veículo explícito ``AssetType`` opcional do ativo.
 
     Returns:
         Categoria normalizada: ``"stock"``, ``"fii"`` ou ``"other"``.
     """
+    if asset_type:
+        norm_type = asset_type.strip().lower()
+        if norm_type in ("acao", "bdr"):
+            return "stock"
+        if norm_type == "fii":
+            return "fii"
+        if norm_type in ("etf", "rf_titulo", "fundo", "cripto"):
+            return "other"
+
     norm = _normalize_class_text(class_name)
     if not norm:
         return "other"
@@ -112,6 +168,7 @@ class ValuationInput:
     drawdown_52w: float | None = None
     debt_to_equity: float | None = None
     profit_margin: float | None = None
+    asset_type: str | None = None
 
 
 @dataclass
@@ -427,7 +484,7 @@ def evaluate_asset(
         else None
     )
 
-    kind = classify_asset_class(data.class_name)
+    kind = classify_asset_class(data.class_name, asset_type=data.asset_type)
     graham: float | None = None
     bazin: float | None = None
     lynch: float | None = None

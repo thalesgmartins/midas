@@ -441,3 +441,51 @@ def test_metas_post_bandas_assimetricas_e_retrocompat_v1() -> None:
         assert updated.band_pp == 6.0
         assert updated.band_down_pp == 6.0
         assert updated.band_up_pp == 6.0
+
+
+def test_hierarchical_rebalance_3_levels_effective_targets_and_path() -> None:
+    """Árvore de 3 níveis calcula meta global efetiva, cascata e hierarchy_path."""
+    classes = [
+        ClassInput("FIIs", 100.0, 5.0),
+        ClassInput("Tijolo", 100.0, 5.0, parent_name="FIIs"),
+        ClassInput("Logística", 60.0, 5.0, parent_name="Tijolo"),
+        ClassInput("Shoppings", 40.0, 5.0, parent_name="Tijolo"),
+    ]
+    assets = [
+        AssetInput("HGLG11", "Logística", 100.0, 100.0),  # 25% global vs meta 60%
+        AssetInput("XPML11", "Shoppings", 300.0, 100.0),  # 75% global vs meta 40%
+    ]
+    plan = plan_contribution(200.0, classes, assets)
+    buys = by_ticker(plan)
+    assert "HGLG11" in buys
+    assert "XPML11" not in buys
+    assert buys["HGLG11"].units == 2
+    assert buys["HGLG11"].hierarchy_path == "FIIs › Tijolo › Logística"
+
+    by_cls = {c.name: c for c in plan.classes}
+    assert pytest.approx(by_cls["Logística"].target_pct) == 60.0
+    assert pytest.approx(by_cls["Shoppings"].target_pct) == 40.0
+
+
+def test_hierarchical_rebalance_sibling_redistribution_before_parent() -> None:
+    """Folha sem ativo elegível redistribui primeiro ao irmão na subárvore."""
+    classes = [
+        ClassInput("Ações", 50.0, 5.0),
+        ClassInput("FIIs", 50.0, 5.0),
+        ClassInput("Tijolo", 50.0, 5.0, parent_name="FIIs"),
+        ClassInput("Papel", 50.0, 5.0, parent_name="FIIs"),
+    ]
+    # Total inicial: 1000. Meta após +400 -> Total 1400 (Ações 700, FIIs 700).
+    # Ações já tem 700; FIIs tem apenas 300 (deficit 400).
+    # Tijolo tem ativo congelado (sem elegível); irmão Papel absorve os 400 de FIIs!
+    assets = [
+        AssetInput("ITUB4", "Ações", 700.0, 35.0),
+        AssetInput("HGLG11", "Tijolo", 200.0, 100.0, frozen=True),
+        AssetInput("MXRF11", "Papel", 100.0, 10.0),
+    ]
+    plan = plan_contribution(400.0, classes, assets)
+    buys = by_ticker(plan)
+    assert "ITUB4" not in buys
+    assert "HGLG11" not in buys
+    assert buys["MXRF11"].amount == pytest.approx(400.0)
+    assert buys["MXRF11"].hierarchy_path == "FIIs › Papel"

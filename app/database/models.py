@@ -16,6 +16,18 @@ class AssetStatus(StrEnum):
     EM_REVISAO = "em_revisao"  # tese congelada: sem aporte e sem sugestão de venda
 
 
+class AssetType(StrEnum):
+    """Veículo fiscal e de valuation de um ativo (independente da sub-meta)."""
+
+    ACAO = "acao"
+    FII = "fii"
+    ETF = "etf"
+    BDR = "bdr"
+    RF_TITULO = "rf_titulo"
+    FUNDO = "fundo"
+    CRIPTO = "cripto"
+
+
 class BandMode(StrEnum):
     """Regra de banda de desbalanceamento de uma classe."""
 
@@ -65,6 +77,7 @@ class AssetClass(SQLModel, table=True):
         ),
     )
     sort_order: int = 0
+    parent_id: int | None = Field(default=None, foreign_key="assetclass.id", index=True)
 
     assets: list["Asset"] = Relationship(back_populates="asset_class")
 
@@ -90,6 +103,17 @@ class Asset(SQLModel, table=True):
 
     weight: float = 1.0
     status: AssetStatus = AssetStatus.ATIVO
+    asset_type: AssetType = Field(
+        default=AssetType.ACAO,
+        sa_column=Column(
+            SAEnum(
+                AssetType,
+                values_callable=lambda enum: [member.value for member in enum],
+            ),
+            nullable=False,
+            server_default=AssetType.ACAO.value,
+        ),
+    )
     price_ceiling: float | None = None
     notes: str = ""
 
@@ -275,4 +299,23 @@ class PortfolioSnapshot(SQLModel, table=True):
     net_flow: float = 0.0
     quota_value: float = 100.0
     income_received: float = 0.0
+    created_at: datetime
+
+
+class DecisionSnapshot(SQLModel, table=True):
+    """Diário silencioso 1:1 de contexto no momento de uma ordem BUY/SELL."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    transaction_id: int = Field(foreign_key="transaction.id", unique=True, index=True)
+    decision_source: str = Field(index=True)
+    exec_price: float = 0.0
+    valuation_status: str | None = None
+    consensus_ceiling: float | None = None
+    margin_of_safety_pct: float | None = None
+    class_diff_pp: float | None = None
+    bench_cdi_idx: float | None = None
+    bench_ibov_close: float | None = None
+    bench_ifix_close: float | None = None
+    portfolio_sharpe_at_trade: float | None = None
+    expected_dy_pct: float | None = None
     created_at: datetime

@@ -1,0 +1,25 @@
+{% set grp = 'carteira' if active_nav in ('carteira', 'estatisticas', 'evolucao', 'risco') else ('mercado' if active_nav in ('mercado', 'valuation', 'screener', 'eventos') else ('estrategia' if active_nav in ('estrategia', 'metas') else '')) %}
+{% if grp == 'carteira' %}
+<nav aria-label="Sub-abas de Carteira" class="pc-subnav mb-5">
+  <a href="/estatisticas" class="pc-subnav-link pc-tap-target {{ 'is-active' if active_nav == 'estatisticas' else '' }}">Posições</a>
+  <a href="/evolucao" class="pc-subnav-link pc-tap-target {{ 'is-active' if active_nav == 'evolucao' else '' }}">Evolução &amp; Proventos</a>
+  <a href="/risco" class="pc-subnav-link pc-tap-target {{ 'is-active' if active_nav == 'risco' else '' }}">Risco &amp; Cenários</a>
+</nav>
+{% elif grp == 'mercado' %}
+<nav aria-label="Sub-abas de Mercado" class="pc-subnav mb-5">
+  <a href="/valuation" class="pc-subnav-link pc-tap-target {{ 'is-active' if active_nav == 'valuation' else '' }}">Valuation &amp; Teto</a>
+  <a href="/screener" class="pc-subnav-link pc-tap-target {{ 'is-active' if active_nav == 'screener' else '' }}">Screener B3</a>
+  <a href="/eventos" class="pc-subnav-link pc-tap-target {{ 'is-active' if active_nav == 'eventos' else '' }}">
+    <span>Eventos CVM</span>
+    {% if unread_events|default(0) > 0 %}
+    <span class="num text-[10px] px-1.5 py-0.5 bg-deep border border-white/[0.12] text-offwhite ml-1">{{ unread_events }}</span>
+    {% endif %}
+  </a>
+</nav>
+{% elif grp == 'estrategia' %}
+{% set strat_tab = metas_aba|default('metas') %}
+<nav aria-label="Sub-abas de Estratégia" class="pc-subnav mb-5">
+  <a href="/metas" class="pc-subnav-link pc-tap-target {{ 'is-active' if strat_tab == 'metas' else '' }}">Metas &amp; Sub-metas</a>
+  <a href="/metas?aba=ativos" class="pc-subnav-link pc-tap-target {{ 'is-active' if strat_tab == 'ativos' else '' }}">Configurar Ativos</a>
+</nav>
+{% endif %}

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class ClassInput:
-    """Meta de uma classe de ativo."""
+    """Meta de uma classe ou sub-meta hierárquica de ativo."""
 
     name: str
     target_pct: float
@@ -31,6 +31,7 @@ class ClassInput:
     band_mode: str = "pp"
     band_down_pp: float | None = None
     band_up_pp: float | None = None
+    parent_name: str | None = None
 
     @property
     def resolved_band_down_pp(self) -> float:
@@ -85,6 +86,8 @@ class ClassReport:
     reason: str = ""
     band_down_pp: float | None = None
     band_up_pp: float | None = None
+    parent_name: str | None = None
+    hierarchy_path: str = ""
 
     @property
     def resolved_band_down_pp(self) -> float:
@@ -120,6 +123,7 @@ class Buy:
     share_pct: float = 0.0
     is_leftover: bool = False
     decorrelates: bool = False
+    hierarchy_path: str = ""
 
     @property
     def progress_after_pct(self) -> float:
@@ -384,6 +388,297 @@ def _best_purchase(
     return best
 
 
+def _build_hierarchy_maps(
+    classes: list[ClassInput],
+) -> tuple[
+    dict[str, ClassInput],
+    dict[str, list[str]],
+    list[str],
+    dict[str, float],
+    dict[str, str],
+]:
+    """Constrói mapas de árvore hierárquica, metas globais efetivas e caminhos."""
+    by_name: dict[str, ClassInput] = {c.name: c for c in classes}
+    children: dict[str, list[str]] = defaultdict(list)
+    roots: list[str] = []
+    for c in classes:
+        if c.parent_name is None:
+            roots.append(c.name)
+        else:
+            if c.parent_name not in by_name:
+                raise ValueError(f"Classe pai desconhecida: {c.parent_name}")
+            children[c.parent_name].append(c.name)
+
+    global_target: dict[str, float] = {}
+    path_by_name: dict[str, str] = {}
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def _walk(name: str, parent_eff: float | None, trail: list[str]) -> None:
+        if name in visiting:
+            raise ValueError(f"Ciclo detectado na hierarquia de classes em '{name}'.")
+        visiting.add(name)
+        cls = by_name[name]
+        eff = (
+            cls.target_pct
+            if parent_eff is None
+            else parent_eff * cls.target_pct / 100.0
+        )
+        global_target[name] = eff
+        cur_trail = [*trail, name]
+        path_by_name[name] = " › ".join(cur_trail)
+        for ch in children.get(name, ()):
+            _walk(ch, eff, cur_trail)
+        visiting.remove(name)
+        visited.add(name)
+
+    for r_name in roots:
+        _walk(r_name, None, [])
+
+    if len(visited) != len(classes):
+        missing = next(c.name for c in classes if c.name not in visited)
+        raise ValueError(
+            f"Ciclo ou raiz ausente na hierarquia de classes: '{missing}'."
+        )
+
+    return by_name, children, roots, global_target, path_by_name
+
+
+def _hierarchical_class_reports(
+    classes: list[ClassInput],
+    assets: list[AssetInput],
+    candidates: list[AssetInput],
+    amount: float,
+) -> tuple[
+    dict[str, ClassReport],
+    dict[str, str],
+    dict[str, float],
+    set[str],
+]:
+    """Calcula relatórios, alvos globais em árvore e caps por folha com cascata."""
+    by_name, children, roots, global_target, path_by_name = _build_hierarchy_maps(
+        classes
+    )
+    total = sum(a.value for a in assets)
+    total_after = total + amount
+
+    direct_val: dict[str, float] = defaultdict(float)
+    for a in assets:
+        direct_val[a.class_name] += a.value
+
+    subtree_val: dict[str, float] = {}
+
+    def _calc_val(name: str) -> float:
+        val = direct_val[name] + sum(_calc_val(ch) for ch in children.get(name, ()))
+        subtree_val[name] = val
+        return val
+
+    for r_name in roots:
+        _calc_val(r_name)
+
+    direct_buyable: dict[str, list[AssetInput]] = defaultdict(list)
+    for c_asset in candidates:
+        direct_buyable[c_asset.class_name].append(c_asset)
+
+    has_buyable: dict[str, bool] = {}
+
+    def _calc_buyable(name: str) -> bool:
+        own = bool(direct_buyable.get(name))
+        ch_any = any(_calc_buyable(ch) for ch in children.get(name, ()))
+        has_buyable[name] = own or ch_any
+        return has_buyable[name]
+
+    for r_name in roots:
+        _calc_buyable(r_name)
+
+    cand_val_by_cls: dict[str, float] = defaultdict(float)
+    for c_asset in candidates:
+        cand_val_by_cls[c_asset.class_name] += c_asset.value
+
+    cand_subtree_val: dict[str, float] = {}
+
+    def _calc_cand_val(name: str) -> float:
+        val = cand_val_by_cls[name] + sum(
+            _calc_cand_val(ch) for ch in children.get(name, ())
+        )
+        cand_subtree_val[name] = val
+        return val
+
+    for r_name in roots:
+        _calc_cand_val(r_name)
+
+    reports: dict[str, ClassReport] = {}
+    rel_pct_map: dict[str, float] = {}
+    rel_bounds: dict[str, tuple[float, float]] = {}
+
+    for c in classes:
+        eff_target = global_target[c.name]
+        parent_val = (
+            total if c.parent_name is None else subtree_val.get(c.parent_name, 0.0)
+        )
+        rel_pct = subtree_val[c.name] / parent_val * 100.0 if parent_val > 0 else 0.0
+        rel_pct_map[c.name] = rel_pct
+        low, high = band_bounds(
+            c.target_pct,
+            c.band_pp,
+            c.band_mode,
+            c.band_down_pp,
+            c.band_up_pp,
+        )
+        rel_bounds[c.name] = (low, high)
+        eff_low, eff_high = band_bounds(
+            eff_target,
+            c.band_pp,
+            c.band_mode,
+            c.band_down_pp,
+            c.band_up_pp,
+        )
+        target_after = total_after * eff_target / 100.0
+        reports[c.name] = ClassReport(
+            name=c.name,
+            value=subtree_val[c.name],
+            current_pct=subtree_val[c.name] / total * 100.0 if total > 0 else 0.0,
+            target_pct=eff_target,
+            band_pp=c.band_pp,
+            band_mode=c.band_mode,
+            band_low=eff_low if c.parent_name is not None else low,
+            band_high=eff_high if c.parent_name is not None else high,
+            target_value_after=target_after,
+            deficit_after=target_after - subtree_val[c.name],
+            band_down_pp=c.band_down_pp,
+            band_up_pp=c.band_up_pp,
+            parent_name=c.parent_name,
+            hierarchy_path=path_by_name[c.name],
+        )
+
+    out_roots = {r for r in roots if rel_pct_map[r] < rel_bounds[r][0]}
+    if out_roots:
+        eligible_roots = out_roots
+        root_rule = "abaixo da banda"
+    else:
+        eligible_roots = {r for r in roots if reports[r].deficit_after > 0}
+        root_rule = "abaixo da meta (nenhuma classe fora da banda)"
+
+    if eligible_roots and not any(has_buyable[r] for r in eligible_roots):
+        fallback_roots = {
+            r
+            for r in roots
+            if has_buyable[r] and rel_pct_map[r] <= rel_bounds[r][1] + 1e-9
+        }
+        if fallback_roots:
+            eligible_roots = fallback_roots
+
+    leaf_caps: dict[str, float] = {}
+    eligible_set: set[str] = set()
+
+    def _allocate_subtree(
+        node: str,
+        node_target_after: float,
+        node_cap: float,
+        rule_text: str,
+    ) -> None:
+        if node_cap <= 1e-9:
+            return
+        ch_list = children.get(node, [])
+        if not ch_list:
+            if has_buyable[node]:
+                eligible_set.add(node)
+                reports[node].eligible = True
+                reports[node].reason = (
+                    f"{format_pct(reports[node].current_pct)}% "
+                    f"vs meta {reports[node].target_pct:.1f}% -> {rule_text}"
+                )
+                leaf_caps[node] = node_cap
+            return
+
+        out_ch = {ch for ch in ch_list if rel_pct_map[ch] < rel_bounds[ch][0]}
+        if out_ch:
+            sel = out_ch
+            ch_rule = "abaixo da banda do grupo"
+        else:
+            sel = {ch for ch in ch_list if reports[ch].deficit_after > 0}
+            if not sel:
+                sel = set(ch_list)
+            ch_rule = rule_text
+
+        active_sel = [ch for ch in sel if has_buyable[ch]]
+        if not active_sel:
+            active_sel = [
+                ch
+                for ch in ch_list
+                if has_buyable[ch] and rel_pct_map[ch] <= rel_bounds[ch][1] + 1e-9
+            ]
+        if not active_sel:
+            active_sel = [ch for ch in ch_list if has_buyable[ch]]
+
+        eligible_set.add(node)
+        reports[node].eligible = True
+        reports[node].reason = (
+            f"{format_pct(reports[node].current_pct)}% "
+            f"vs meta {reports[node].target_pct:.1f}% -> {rule_text}"
+        )
+
+        if not active_sel:
+            if direct_buyable.get(node):
+                leaf_caps[node] = node_cap
+            return
+
+        active_weight_sum = sum(max(0.0, by_name[ch].target_pct) for ch in active_sel)
+        if active_weight_sum <= 0:
+            active_weight_sum = float(len(active_sel))
+            rel_weights = {ch: 1.0 / active_weight_sum for ch in active_sel}
+        else:
+            rel_weights = {
+                ch: max(0.0, by_name[ch].target_pct) / active_weight_sum
+                for ch in active_sel
+            }
+
+        dead_val = sum(subtree_val[ch] for ch in ch_list if ch not in active_sel) + (
+            direct_val[node] - cand_val_by_cls[node]
+        )
+        distributable_target = max(0.0, node_target_after - dead_val)
+
+        raw_ch_caps: dict[str, float] = {}
+        for ch in active_sel:
+            ch_target = distributable_target * rel_weights[ch]
+            raw_ch_caps[ch] = max(0.0, ch_target - subtree_val[ch])
+        pos_sum = sum(raw_ch_caps.values())
+        scale = node_cap / pos_sum if pos_sum > 1e-9 else 0.0
+        for ch in active_sel:
+            ch_cap = (
+                raw_ch_caps[ch] * scale
+                if pos_sum > 1e-9
+                else node_cap * rel_weights[ch]
+            )
+            ch_target = subtree_val[ch] + ch_cap
+            reports[ch].target_value_after = ch_target
+            reports[ch].deficit_after = ch_cap
+            _allocate_subtree(ch, ch_target, ch_cap, ch_rule)
+
+    for r_name in roots:
+        if r_name in eligible_roots and has_buyable[r_name]:
+            rep = reports[r_name]
+            _allocate_subtree(
+                r_name,
+                rep.target_value_after,
+                max(0.0, rep.deficit_after),
+                root_rule,
+            )
+
+    for rep in reports.values():
+        if rep.eligible:
+            continue
+        prefix = f"{format_pct(rep.current_pct)}% vs meta {rep.target_pct:.1f}% -> "
+        if rep.current_pct > rep.band_high:
+            rep.reason = prefix + "acima da banda (sobrealocada)"
+        elif rep.current_pct > rep.target_pct:
+            rep.reason = prefix + "acima da meta"
+        else:
+            rep.reason = prefix + f"dentro da {_band_label(rep)}"
+
+    return reports, path_by_name, leaf_caps, eligible_set
+
+
 def plan_contribution(
     amount: float,
     classes: list[ClassInput],
@@ -391,23 +686,25 @@ def plan_contribution(
 ) -> Plan:
     """Calcula como distribuir um aporte entre os ativos.
 
+    Suporta árvore plana (1 nível) ou hierárquica (2–3 níveis via ``parent_name``).
+
     Args:
         amount: Valor do aporte em reais (não negativo e finito).
-        classes: Metas por classe.
+        classes: Metas por classe (ou nós hierárquicos).
         assets: Estado atual de cada ativo.
 
     Returns:
         Plano com compras, justificativas e ativos excluídos.
 
     Raises:
-        ValueError: Se ``amount`` for negativo ou não finito.
+        ValueError: Se ``amount`` for negativo/não finito ou hierarquia inválida.
     """
     if not math.isfinite(amount) or amount < 0:
         msg = "O valor do aporte deve ser um número finito não negativo."
         raise ValueError(msg)
 
-    reports = _class_reports(classes, assets, amount)
-    eligible = {name for name, r in reports.items() if r.eligible}
+    is_hierarchical = any(c.parent_name is not None for c in classes)
+    class_names_set = {c.name for c in classes}
 
     excluded: list[Excluded] = []
     candidates: list[AssetInput] = []
@@ -415,10 +712,20 @@ def plan_contribution(
         reason = _exclusion_reason(asset)
         if reason:
             excluded.append(Excluded(asset.ticker, reason))
-        elif asset.class_name not in reports:
+        elif asset.class_name not in class_names_set:
             excluded.append(Excluded(asset.ticker, "Classe sem meta cadastrada"))
         else:
             candidates.append(asset)
+
+    if is_hierarchical:
+        reports, path_by_name, class_deficit, eligible = _hierarchical_class_reports(
+            classes, assets, candidates, amount
+        )
+    else:
+        reports = _class_reports(classes, assets, amount)
+        path_by_name = {c.name: c.name for c in classes}
+        eligible = {name for name, r in reports.items() if r.eligible}
+        class_deficit = {name: max(0.0, r.deficit_after) for name, r in reports.items()}
 
     weight_sum: dict[str, float] = defaultdict(float)
     cls_total: dict[str, float] = defaultdict(float)
@@ -439,7 +746,7 @@ def plan_contribution(
     for class_name, class_cands in by_class.items():
         excluded_val = cls_total[class_name] - cls_cand[class_name]
         avail_target = max(0.0, reports[class_name].target_value_after - excluded_val)
-        class_cap = max(0.0, reports[class_name].deficit_after)
+        class_cap = max(0.0, class_deficit.get(class_name, 0.0))
         raw_defs: dict[str, float] = {}
         for asset in class_cands:
             raw_target = (
@@ -455,7 +762,6 @@ def plan_contribution(
             deficit[asset.ticker] = capped_def
             target_by_ticker[asset.ticker] = asset.value + capped_def
 
-    class_deficit = {name: max(0.0, r.deficit_after) for name, r in reports.items()}
     buyable = [a for a in candidates if a.class_name in eligible]
     buys: dict[str, Buy] = {}
     cash = amount
@@ -474,6 +780,7 @@ def plan_contribution(
                 amount=0.0,
                 value_before=value_by_ticker[asset.ticker],
                 target_value=target_by_ticker[asset.ticker],
+                hierarchy_path=path_by_name.get(asset.class_name, asset.class_name),
             ),
         )
         buy.units += spend if asset.divisible else 1
@@ -539,6 +846,9 @@ def plan_contribution(
                     value_before=value_by_ticker[reserve.ticker],
                     target_value=reserve_target,
                     is_leftover=is_only_leftover,
+                    hierarchy_path=path_by_name.get(
+                        reserve.class_name, reserve.class_name
+                    ),
                 ),
             )
             buy.units += leftover

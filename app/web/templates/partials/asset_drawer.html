@@ -1,0 +1,125 @@
+<div class="pc-drawer-backdrop" onclick="if(window.midasCloseAssetDrawer)window.midasCloseAssetDrawer();"></div>
+<aside class="pc-drawer p-6 space-y-5" role="dialog" aria-modal="true" aria-label="Configurar {{ asset.ticker }}">
+  <div class="flex items-start justify-between gap-3 pb-4 border-b border-white/[0.08]">
+    <div>
+      <div class="pc-kicker">Editar Ativo</div>
+      <h2 class="text-2xl font-bold text-offwhite leading-none mt-1">{{ asset.ticker }}</h2>
+    </div>
+    <button type="button"
+            onclick="if(window.midasCloseAssetDrawer)window.midasCloseAssetDrawer();"
+            aria-label="Fechar painel"
+            class="pc-tap-target inline-flex items-center justify-center bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite">
+      <i class="mdi mdi-close text-base leading-none"></i>
+    </button>
+  </div>
+
+  <form hx-post="/ativos/{{ asset.id }}" hx-swap="innerHTML" class="space-y-4">
+    <input type="hidden" name="refresh" value="1">
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Classe / Sub-meta</span>
+      <select name="asset_class_id"
+              class="w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+        {% for cls in classes %}
+        <option value="{{ cls.id }}" {{ 'selected' if asset.asset_class_id == cls.id else '' }}>{{ cls.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Veículo (Asset Type)</span>
+      <select name="asset_type"
+              class="w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+        {% for at in asset_types %}
+        <option value="{{ at.value }}" {{ 'selected' if asset.asset_type == at else '' }}>{{ at.value|upper }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Segmento</span>
+      <input name="segment" value="{{ asset.segment }}"
+             class="w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+    </label>
+
+    <div class="grid grid-cols-2 gap-3">
+      <label class="block">
+        <span class="pc-kicker block mb-1">Peso relativo</span>
+        <input name="weight" value="{{ '%g'|format(asset.weight) }}"
+               class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+      </label>
+
+      <label class="block">
+        <span class="pc-kicker block mb-1">Status</span>
+        <select name="status"
+                class="w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+          {% for st in statuses %}
+          <option value="{{ st.value }}" {{ 'selected' if asset.status == st else '' }}>{{ 'Ativo' if st.value == 'ativo' else 'Em revisão' }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+
+    {% if not asset.divisible %}
+    <label class="block">
+      <span class="pc-kicker block mb-1">Preço teto manual (R$)</span>
+      <input name="price_ceiling"
+             value="{{ '%.2f'|format(asset.price_ceiling) if asset.price_ceiling else '' }}"
+             placeholder="Vazio = usa teto consenso"
+             class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+    </label>
+    {% else %}
+    <div class="pt-3 border-t border-white/[0.08] space-y-3">
+      <div class="pc-kicker">Parâmetros de Renda Fixa</div>
+      <label class="block">
+        <span class="pc-kicker block mb-1">Custo aplicado (R$)</span>
+        <input name="principal_cost"
+               value="{{ '%.2f'|format(asset.principal_cost) if asset.principal_cost is not none else '' }}"
+               placeholder="ex: 1000,00"
+               class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+      </label>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block">
+          <span class="pc-kicker block mb-1">Indexador</span>
+          <select name="rf_indexer"
+                  class="w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+            <option value="" {{ 'selected' if not asset.rf_indexer else '' }}>—</option>
+            {% for idx_opt in ('CDI', 'IPCA', 'PRE') %}
+            <option value="{{ idx_opt }}" {{ 'selected' if asset.rf_indexer == idx_opt else '' }}>{{ idx_opt }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block">
+          <span class="pc-kicker block mb-1">Taxa (% indexador)</span>
+          <input name="rf_rate_pct"
+                 value="{{ '%g'|format(asset.rf_rate_pct) if asset.rf_rate_pct is not none else '' }}"
+                 placeholder="ex: 100"
+                 class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+        </label>
+      </div>
+      <label class="block">
+        <span class="pc-kicker block mb-1">Data inicial</span>
+        <input type="date" name="rf_start_date"
+               value="{{ asset.rf_start_date.isoformat() if asset.rf_start_date else '' }}"
+               class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-3 py-2 text-xs text-offwhite">
+      </label>
+      {% if rf_audit %}
+      <div class="p-3 bg-deep border border-white/[0.08] text-[11px] font-mono text-muted space-y-1">
+        <div>Bruto: <strong class="text-offwhite" data-sensitive>{{ rf_audit.gross_balance_brl|brl }}</strong> · Líquido est.: <strong class="text-sage" data-sensitive>{{ rf_audit.net_balance_brl|brl }}</strong></div>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="pt-4 border-t border-white/[0.08] flex items-center justify-end gap-2">
+      <button type="button"
+              onclick="if(window.midasCloseAssetDrawer)window.midasCloseAssetDrawer();"
+              class="pc-tap-target px-4 py-2 bg-deep hover:bg-hero border border-white/[0.10] text-xs text-muted hover:text-offwhite">
+        Cancelar
+      </button>
+      <button type="submit" class="pc-btn-primary pc-tap-target px-5 py-2 text-xs font-medium">
+        Salvar alterações
+      </button>
+    </div>
+  </form>
+</aside>

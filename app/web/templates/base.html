@@ -11,9 +11,9 @@
   <link rel="stylesheet" href="/static/css/tailwind.min.css?v=2">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
   <script>try{if(localStorage.getItem("midas_privacy")==="1")document.documentElement.classList.add("pc-privacy");}catch(e){}</script>
-  <link rel="stylesheet" href="/static/css/midas.css?v=8">
+  <link rel="stylesheet" href="/static/css/midas.css?v=9">
   <script src="/static/js/htmx.min.js"></script>
-  <script src="/static/js/midas.js?v=6" defer></script>
+  <script src="/static/js/midas.js?v=7" defer></script>
 </head>
 <body class="bg-ink text-offwhite font-sans antialiased min-h-screen flex">
   <div id="htmx-progress" class="pc-htmx-bar" aria-hidden="true"></div>
@@ -32,21 +32,16 @@
     </div>
 
     <nav class="flex-1 px-3 py-5 space-y-6 text-sm overflow-y-auto">
+      {% set nav_group = 'carteira' if active_nav in ('carteira', 'estatisticas', 'evolucao', 'risco') else ('mercado' if active_nav in ('mercado', 'valuation', 'screener', 'eventos') else ('estrategia' if active_nav in ('estrategia', 'metas') else ('dados' if active_nav == 'importar' else active_nav))) %}
       {% set sections = [
-        ('Decisão', [
-          ('dashboard', '/', 'Central de Aporte', 'mdi-compass-outline', None),
-          ('eventos', '/eventos', 'Eventos CVM & FIIs', 'mdi-newspaper-variant-outline', unread_events|default(0)),
+        ('Operar', [
+          ('dashboard', '/', 'Aportar', 'mdi-compass-outline', None),
+          ('carteira', '/estatisticas', 'Carteira', 'mdi-briefcase-outline', None),
+          ('mercado', '/valuation', 'Mercado', 'mdi-radar', unread_events|default(0)),
         ]),
-        ('Análise', [
-          ('estatisticas', '/estatisticas', 'Minha Carteira', 'mdi-briefcase-outline', None),
-          ('evolucao', '/evolucao', 'Evolução & Proventos', 'mdi-chart-areaspline', None),
-          ('valuation', '/valuation', 'Valuation & Renda', 'mdi-scale-balance', None),
-          ('risco', '/risco', 'Risco & Cenários', 'mdi-shield-check-outline', None),
-          ('screener', '/screener', 'Screener B3', 'mdi-radar', None),
-        ]),
-        ('Configuração', [
-          ('metas', '/metas', 'Metas & Bandas', 'mdi-target', None),
-          ('importar', '/importar', 'Importar & Sync', 'mdi-file-upload-outline', None),
+        ('Configurar', [
+          ('estrategia', '/metas', 'Estratégia', 'mdi-target', None),
+          ('dados', '/importar', 'Dados', 'mdi-file-upload-outline', None),
         ]),
       ] %}
 
@@ -58,9 +53,9 @@
         <div class="space-y-1">
           {% for key, href, label, icon, badge in items %}
           <a href="{{ href }}"
-             class="flex items-center justify-between gap-2 px-3 h-9 py-0 text-[13px] transition-colors border-l-2 {{ 'bg-hero text-offwhite border-white font-medium' if active_nav == key else 'border-transparent text-muted hover:text-offwhite hover:bg-white/[0.04]' }}">
+             class="flex items-center justify-between gap-2 px-3 h-9 py-0 text-[13px] transition-colors border-l-2 {{ 'bg-hero text-offwhite border-white font-medium' if nav_group == key else 'border-transparent text-muted hover:text-offwhite hover:bg-white/[0.04]' }}">
             <span class="flex items-center gap-2.5 min-w-0">
-              <i class="mdi {{ icon }} text-base leading-none shrink-0 {{ 'text-offwhite' if active_nav == key else 'text-muted' }}"></i>
+              <i class="mdi {{ icon }} text-base leading-none shrink-0 {{ 'text-offwhite' if nav_group == key else 'text-muted' }}"></i>
               <span class="truncate">{{ label }}</span>
             </span>
             {% if badge and badge > 0 %}
@@ -159,6 +154,7 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+  <div id="asset-edit-drawer"></div>
   <div id="midas-toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
 </body>
 </html>

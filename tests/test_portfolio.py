@@ -268,3 +268,68 @@ def test_apply_contribution_plan_atualiza_pm_e_saldo() -> None:
         assert tx_by_ticker["CDB"].quantity == 0.0
         assert tx_by_ticker["CDB"].total_amount == 100.0
         assert tx_by_ticker["CDB"].source == "aporte"
+
+
+def test_asset_type_governs_valuation_for_etf_in_rf_or_exterior_class() -> None:
+    """AssetType garante que LFTB11 em RF e WRLD11 em Exterior não virem FIIs."""
+    from app.database.models import AssetType
+
+    with Session(engine) as session:
+        c_rf = AssetClass(name="Renda Fixa", target_pct=40.0)
+        c_ext = AssetClass(name="Exterior", target_pct=30.0)
+        c_div = AssetClass(name="Dividendos", target_pct=30.0)
+        session.add_all([c_rf, c_ext, c_div])
+        session.commit()
+        for cls in (c_rf, c_ext, c_div):
+            session.refresh(cls)
+            assert cls.id is not None
+
+        lftb = Asset(
+            ticker="LFTB11",
+            asset_class_id=c_rf.id,  # type: ignore[arg-type]
+            asset_type=AssetType.ETF,
+            quantity=10.0,
+            avg_price=100.0,
+            current_price=105.0,
+        )
+        wrld = Asset(
+            ticker="WRLD11",
+            asset_class_id=c_ext.id,  # type: ignore[arg-type]
+            asset_type=AssetType.ETF,
+            quantity=5.0,
+            avg_price=110.0,
+            current_price=120.0,
+        )
+        petr = Asset(
+            ticker="PETR4",
+            asset_class_id=c_div.id,  # type: ignore[arg-type]
+            asset_type=AssetType.ACAO,
+            quantity=20.0,
+            avg_price=30.0,
+            current_price=32.0,
+        )
+        session.add_all([lftb, wrld, petr])
+        session.commit()
+        session.refresh(petr)
+        assert petr.id is not None
+        session.add(
+            AssetFundamentals(
+                asset_id=petr.id,
+                lpa=8.0,
+                vpa=30.0,
+                pl=4.0,
+                roe=0.25,
+                payout=0.5,
+                div_12m=4.5,
+                div_avg_5y=4.2,
+            )
+        )
+        session.commit()
+
+        rep = portfolio.valuation_report(session)
+        assert {r.ticker for r in rep.fiis} == set()
+        assert {r.ticker for r in rep.others} == {"LFTB11", "WRLD11"}
+        assert {r.ticker for r in rep.stocks} == {"PETR4"}
+        petr_val = rep.stocks[0]
+        assert petr_val.bazin is not None
+        assert petr_val.graham is not None
