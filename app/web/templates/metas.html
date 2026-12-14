@@ -1,47 +1,78 @@
 {% extends "base.html" %}
-{% block title %}Metas &amp; Bandas — Midas{% endblock %}
+{% block title %}Estratégia &amp; Metas — Midas{% endblock %}
 {% block content %}
-<div class="mb-6">
-  <div class="pc-kicker mb-1.5">Configuração · Rebalanceamento</div>
-  <h1 class="font-bold text-3xl text-offwhite leading-none">
-    Metas &amp; Bandas Assimétricas
-  </h1>
-  <p class="text-xs text-muted mt-1.5">
-    Defina metas percentuais e bandas separadas de tolerância (<span class="num">Baixo - p.p.</span> / <span class="num">Alto + p.p.</span>) ou regra relativa <span class="text-offwhite">Metade / Dobro</span>.
-  </p>
-</div>
+{% include "partials/section_tabs.html" %}
 
-<div class="pc-frame p-6 max-w-5xl">
-  {% if request.query_params.get('ok') %}
-    <div class="mb-4 px-3.5 py-2.5 bg-sage/15 border border-sage/30 text-sage text-xs font-medium">
-      Metas e bandas salvas com sucesso.
+{% macro render_tree_node(node) %}
+  {% set c = node.cls %}
+  {% set eff_down = c.band_down_pp if c.band_down_pp is not none else c.band_pp %}
+  {% set eff_up = c.band_up_pp if c.band_up_pp is not none else c.band_pp %}
+  {% set is_hd = c.band_mode.value == 'half_double' %}
+  {% set low_init = (c.target_pct / 2) if is_hd else ([0.0, c.target_pct - eff_down]|max) %}
+  {% set high_init = ([100.0, c.target_pct * 2]|min) if is_hd else ([100.0, c.target_pct + eff_up]|min) %}
+  {% set has_children = node.children|length > 0 %}
+  {% set child_sum_ok = (node.child_sum_pct is none) or ((node.child_sum_pct - 100.0)|abs <= 0.1) %}
+
+  {% if has_children or node.depth == 0 %}
+  <details open class="bg-deep/50 border border-white/[0.08] p-3.5 space-y-3" data-tree-parent="{{ c.id }}">
+    <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
+      <div class="flex items-center gap-2 min-w-0">
+        <i class="mdi mdi-chevron-down text-muted text-sm leading-none"></i>
+        <span class="font-semibold text-sm text-offwhite">{{ c.name }}</span>
+        <span class="pc-tag px-1.5 py-0.5 bg-surface border border-white/[0.08] text-muted num">{{ node.asset_count }} {{ 'ativo' if node.asset_count == 1 else 'ativos' }}</span>
+        <span class="text-[11px] num text-muted">Global efetiva: <strong class="text-offwhite">{{ '%g'|format(node.eff_target_pct)|replace('.', ',') }}%</strong></span>
+      </div>
+      <div class="flex items-center gap-2 text-[11px]">
+        <span class="text-muted hidden sm:inline">{{ node.suggested_cap_label }}</span>
+        {% if has_children %}
+          <span data-child-sum-for="{{ c.id }}"
+                class="pc-tag num px-2 py-0.5 {{ 'bg-sage/15 text-sage' if child_sum_ok else 'bg-amber-400/15 text-amber-400' }}">
+            Soma {{ '%g'|format(node.child_sum_pct)|replace('.', ',') }}%
+          </span>
+        {% endif %}
+        {% if node.depth > 0 and not has_children and node.asset_count == 0 %}
+          <button type="button"
+                  hx-delete="/metas/submeta/{{ c.id }}"
+                  hx-confirm="Excluir sub-meta '{{ c.name }}'?"
+                  hx-swap="none"
+                  title="Excluir sub-meta"
+                  class="px-2 py-0.5 bg-surface border border-white/[0.10] text-rose-400 hover:bg-rose-500/20">
+            Excluir
+          </button>
+        {% endif %}
+      </div>
+    </summary>
+  {% else %}
+  <div class="bg-deep/40 border border-white/[0.06] p-3 space-y-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      <div class="flex items-center gap-2">
+        <span class="font-medium text-sm text-offwhite">{{ c.name }}</span>
+        <span class="pc-tag px-1.5 py-0.5 bg-surface border border-white/[0.08] text-muted num">{{ node.asset_count }} {{ 'ativo' if node.asset_count == 1 else 'ativos' }}</span>
+        <span class="num text-muted">Global efetiva: <strong class="text-offwhite">{{ '%g'|format(node.eff_target_pct)|replace('.', ',') }}%</strong></span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-muted hidden sm:inline">{{ node.suggested_cap_label }}</span>
+        {% if node.asset_count == 0 %}
+          <button type="button"
+                  hx-delete="/metas/submeta/{{ c.id }}"
+                  hx-confirm="Excluir sub-meta '{{ c.name }}'?"
+                  hx-swap="none"
+                  class="px-2 py-0.5 bg-surface border border-white/[0.10] text-rose-400 hover:bg-rose-500/20">
+            Excluir
+          </button>
+        {% endif %}
+      </div>
     </div>
   {% endif %}
-  {% if request.query_params.get('warn') == 'soma' %}
-    <div class="mb-4 px-3.5 py-2.5 bg-amber-400/10 border border-amber-400/30 text-amber-300 text-xs font-medium">
-      Atenção: a soma das metas está diferente de 100%.
-    </div>
-  {% endif %}
 
-  <form id="metas-form" method="post" class="space-y-3">
-    <div class="pc-metas-header pc-kicker pb-2 border-b border-white/[0.08]">
-      <span>Classe</span>
-      <span>Meta (%)</span>
-      <span>Regra</span>
-      <span>Baixo (- p.p.)</span>
-      <span>Alto (+ p.p.)</span>
-      <span class="text-right">Faixa</span>
-    </div>
-
-    {% for c in classes %}
-    {% set eff_down = c.band_down_pp if c.band_down_pp is not none else c.band_pp %}
-    {% set eff_up = c.band_up_pp if c.band_up_pp is not none else c.band_pp %}
-    {% set is_hd = c.band_mode.value == 'half_double' %}
-    {% set low_init = (c.target_pct / 2) if is_hd else ([0.0, c.target_pct - eff_down]|max) %}
-    {% set high_init = ([100.0, c.target_pct * 2]|min) if is_hd else ([100.0, c.target_pct + eff_up]|min) %}
-    <div class="meta-row pc-metas-grid py-2.5 border-b border-white/[0.06] last:border-0">
-      <div class="pc-metas-class text-sm font-medium text-offwhite">
-        {{ c.name }}
+    <div class="meta-row pc-metas-grid py-1.5"
+         data-parent-id="{{ c.parent_id if c.parent_id is not none else '' }}"
+         data-class-name="{{ c.name }}">
+      <div class="pc-metas-class">
+        <div class="text-xs font-medium text-offwhite">{{ c.name }}</div>
+        <div class="w-full h-1.5 bg-deep mt-1.5 overflow-hidden">
+          <div class="h-full" style="width: {{ [c.target_pct, 100]|min }}%; background-color: #22c55e;"></div>
+        </div>
       </div>
 
       <label class="block">
@@ -87,16 +118,405 @@
         </span>
       </div>
     </div>
+
+    {% if has_children %}
+    <div class="pc-tree-branch space-y-2.5 mt-2">
+      {% for child in node.children %}
+        {{ render_tree_node(child) }}
+      {% endfor %}
+    </div>
+    {% endif %}
+
+  {% if has_children or node.depth == 0 %}
+  </details>
+  {% else %}
+  </div>
+  {% endif %}
+{% endmacro %}
+
+{% if metas_aba == 'ativos' %}
+<div class="flex flex-wrap items-end justify-between gap-4 mb-6 pb-5 border-b border-white/[0.08]">
+  <div>
+    <div class="pc-kicker mb-1.5">Estratégia · Gestão de Posições</div>
+    <h1 class="font-bold text-3xl text-offwhite leading-none">
+      Configurar Ativos
+    </h1>
+    <p class="text-xs text-muted mt-1.5">
+      Edite classe/sub-meta, veículo (<span class="num text-offwhite">asset_type</span>), segmento, peso relativo, preço teto, status e parâmetros de Renda Fixa.
+    </p>
+  </div>
+  <a href="/estatisticas" class="pc-tap-target inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.12] text-offwhite px-4 py-2 text-xs font-medium transition-colors">
+    <i class="mdi mdi-eye-outline text-sm leading-none"></i>
+    <span>Ver Cartão de Leitura</span>
+  </a>
+</div>
+
+<section class="pc-frame p-4 mb-5 flex flex-wrap items-end gap-3" data-quick-bar="ativos-config">
+  <label class="block w-full sm:w-auto">
+    <span class="pc-kicker block mb-1">Buscar ativo / segmento</span>
+    <input type="search" data-quick-text="ativos-config" placeholder="Ex: PETR4, LFTB11..."
+           class="w-full sm:w-48 pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+  </label>
+  <label class="block flex-1 sm:flex-none">
+    <span class="pc-kicker block mb-1">Classe / Sub-meta</span>
+    <select data-quick-class="ativos-config"
+            class="w-full sm:w-auto pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+      <option value="">Todas</option>
+      {% for cls in classes %}
+      <option value="{{ cls.name }}">{{ cls.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="block flex-1 sm:flex-none">
+    <span class="pc-kicker block mb-1">Status</span>
+    <select data-quick-status="ativos-config"
+            class="w-full sm:w-auto pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+      <option value="">Todos</option>
+      <option value="ativo">Ativo</option>
+      <option value="em_revisao">Em revisão</option>
+    </select>
+  </label>
+  <span data-quick-count="ativos-config" class="pc-kicker ml-auto"></span>
+</section>
+
+<section class="pc-frame p-4 sm:p-6 mb-6 min-w-0">
+  <div class="pc-desktop-only w-full overflow-x-auto">
+    <table class="w-full min-w-[980px] text-xs">
+      <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
+        <tr>
+          <th class="py-2.5 text-left font-medium">Ativo</th>
+          <th class="py-2.5 text-left font-medium">Classe / Sub-meta</th>
+          <th class="py-2.5 text-left font-medium">Veículo</th>
+          <th class="py-2.5 text-left font-medium">Segmento</th>
+          <th class="py-2.5 text-right font-medium">Peso</th>
+          <th class="py-2.5 text-right font-medium">Preço Teto (R$)</th>
+          <th class="py-2.5 pl-3 text-left font-medium">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-white/[0.06]">
+        {% for a in assets %}{% set cname = class_map.get(a.asset_class_id, '') %}
+        <tr data-filter-row="ativos-config"
+            data-filter-key="{{ a.ticker }}"
+            data-search="{{ (a.ticker ~ ' ' ~ a.segment ~ ' ' ~ cname)|lower }}"
+            data-class="{{ cname }}"
+            data-status="{{ a.status.value }}"
+            class="hover:bg-white/[0.02]">
+          <td class="py-2.5 pr-3 font-semibold text-offwhite whitespace-nowrap">
+            {{ a.ticker }}
+            {% if a.divisible %}<span class="pc-tag ml-1 px-1.5 py-0.5 bg-deep border border-white/[0.08] text-muted">RF</span>{% endif %}
+          </td>
+          <td class="py-2 pr-2">
+            <select name="asset_class_id" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                    class="w-full bg-deep border border-white/[0.10] focus:border-marine px-2 py-1.5 text-xs text-offwhite">
+              {% for cls in classes %}
+              <option value="{{ cls.id }}" {{ 'selected' if a.asset_class_id == cls.id else '' }}>{{ cls.name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td class="py-2 pr-2">
+            <select name="asset_type" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                    class="bg-deep border border-white/[0.10] focus:border-marine px-2 py-1.5 text-xs text-offwhite">
+              {% for at in asset_types %}
+              <option value="{{ at.value }}" {{ 'selected' if a.asset_type == at else '' }}>{{ at.value|upper }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          <td class="py-2 pr-2">
+            <input name="segment" value="{{ a.segment }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                   class="w-full bg-deep border border-white/[0.10] focus:border-marine px-2 py-1.5 text-xs text-offwhite">
+          </td>
+          <td class="py-2 pl-2 text-right">
+            <input name="weight" value="{{ '%g'|format(a.weight) }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                   class="num w-16 text-right bg-deep border border-white/[0.10] focus:border-marine px-2 py-1.5 text-xs text-offwhite">
+          </td>
+          <td class="py-2 pl-2 text-right">
+            {% if not a.divisible %}
+            <input name="price_ceiling" value="{{ '%.2f'|format(a.price_ceiling) if a.price_ceiling else '' }}" placeholder="—"
+                   hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                   class="num w-24 text-right bg-deep border border-white/[0.10] focus:border-marine px-2 py-1.5 text-xs text-offwhite">
+            {% else %}
+            <span class="text-muted">—</span>
+            {% endif %}
+          </td>
+          <td class="py-2 pl-3">
+            <select name="status" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                    class="bg-deep border border-white/[0.10] focus:border-marine px-2 py-1.5 text-xs text-offwhite">
+              {% for st in statuses %}
+              <option value="{{ st.value }}" {{ 'selected' if a.status == st else '' }}>{{ 'Ativo' if st.value == 'ativo' else 'Em revisão' }}</option>
+              {% endfor %}
+            </select>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="py-8 text-center text-muted">Nenhum ativo cadastrado.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pc-mobile-only space-y-3">
+    {% for a in assets %}{% set cname = class_map.get(a.asset_class_id, '') %}
+    <article data-filter-row="ativos-config"
+             data-filter-key="{{ a.ticker }}"
+             data-search="{{ (a.ticker ~ ' ' ~ a.segment ~ ' ' ~ cname)|lower }}"
+             data-class="{{ cname }}"
+             data-status="{{ a.status.value }}"
+             class="bg-deep border border-white/[0.08] p-3.5 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-semibold text-sm text-offwhite">{{ a.ticker }}</span>
+        <span class="pc-tag px-1.5 py-0.5 bg-surface border border-white/[0.08] text-muted">{{ (a.asset_type.value if a.asset_type else 'acao')|upper }}</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+        <label class="block">
+          <span class="pc-kicker block mb-1">Classe / Sub-meta</span>
+          <select name="asset_class_id" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                  class="w-full pc-tap-target bg-surface border border-white/[0.10] px-2 py-1.5 text-xs text-offwhite">
+            {% for cls in classes %}
+            <option value="{{ cls.id }}" {{ 'selected' if a.asset_class_id == cls.id else '' }}>{{ cls.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block">
+          <span class="pc-kicker block mb-1">Veículo</span>
+          <select name="asset_type" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                  class="w-full pc-tap-target bg-surface border border-white/[0.10] px-2 py-1.5 text-xs text-offwhite">
+            {% for at in asset_types %}
+            <option value="{{ at.value }}" {{ 'selected' if a.asset_type == at else '' }}>{{ at.value|upper }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block">
+          <span class="pc-kicker block mb-1">Segmento</span>
+          <input name="segment" value="{{ a.segment }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                 class="w-full pc-tap-target bg-surface border border-white/[0.10] px-2 py-1.5 text-xs text-offwhite">
+        </label>
+        <label class="block">
+          <span class="pc-kicker block mb-1">Status</span>
+          <select name="status" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                  class="w-full pc-tap-target bg-surface border border-white/[0.10] px-2 py-1.5 text-xs text-offwhite">
+            {% for st in statuses %}
+            <option value="{{ st.value }}" {{ 'selected' if a.status == st else '' }}>{{ 'Ativo' if st.value == 'ativo' else 'Em revisão' }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="block">
+          <span class="pc-kicker block mb-1">Peso</span>
+          <input name="weight" value="{{ '%g'|format(a.weight) }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                 class="num w-full pc-tap-target bg-surface border border-white/[0.10] px-2 py-1.5 text-xs text-offwhite">
+        </label>
+        {% if not a.divisible %}
+        <label class="block">
+          <span class="pc-kicker block mb-1">Preço Teto (R$)</span>
+          <input name="price_ceiling" value="{{ '%.2f'|format(a.price_ceiling) if a.price_ceiling else '' }}" placeholder="—"
+                 hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                 class="num w-full pc-tap-target bg-surface border border-white/[0.10] px-2 py-1.5 text-xs text-offwhite">
+        </label>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+{% set rf_assets = assets | selectattr('divisible') | list %}
+{% if rf_assets %}
+<section class="pc-frame p-4 sm:p-6">
+  <div class="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-white/[0.08]">
+    <div>
+      <div class="pc-kicker">Renda Fixa &amp; CETIP</div>
+      <h2 class="text-sm font-semibold text-offwhite mt-0.5">Parâmetros de Renda Fixa (custo aplicado, indexador e CDI)</h2>
+    </div>
+    <div class="flex items-center gap-2">
+      <div id="rf-recalc-msg">
+        {% if recent_jobs and recent_jobs.get('rf_cdi') %}
+          {% with job = recent_jobs.get('rf_cdi') %}{% include "partials/job_status.html" %}{% endwith %}
+        {% endif %}
+      </div>
+      <button type="button" hx-post="/renda-fixa/recalcular" hx-target="#rf-recalc-msg"
+              class="pc-tap-target inline-flex items-center gap-1.5 bg-surface hover:bg-hero border border-white/[0.12] text-offwhite px-3 py-1.5 text-xs transition-colors">
+        <i class="mdi mdi-refresh text-sage text-xs leading-none"></i>
+        <span>Recalcular RF via CDI</span>
+      </button>
+    </div>
+  </div>
+  <div class="space-y-4">
+    {% for a in rf_assets %}{% set rf_aud = (rf_audits or {}).get(a.id) %}
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      <div class="min-w-0">
+        <div class="pc-kicker">Ativo RF</div>
+        <div class="text-xs font-medium text-offwhite truncate mt-1" title="{{ a.ticker }}">{{ a.ticker }}</div>
+      </div>
+      <label class="block">
+        <span class="pc-kicker block mb-1">Custo aplicado (R$)</span>
+        <input name="principal_cost"
+               value="{{ '%.2f'|format(a.principal_cost) if a.principal_cost is not none else '' }}"
+               placeholder="ex: 753,17"
+               hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+               class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
+      </label>
+      <label class="block">
+        <span class="pc-kicker block mb-1">Indexador</span>
+        <select name="rf_indexer"
+                hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+                class="w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
+          <option value="" {{ 'selected' if not a.rf_indexer else '' }}>—</option>
+          {% for idx_opt in ('CDI', 'IPCA', 'PRE') %}
+          <option value="{{ idx_opt }}" {{ 'selected' if a.rf_indexer == idx_opt else '' }}>{{ idx_opt }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="block">
+        <span class="pc-kicker block mb-1">Taxa (% indexador)</span>
+        <input name="rf_rate_pct"
+               value="{{ '%g'|format(a.rf_rate_pct) if a.rf_rate_pct is not none else '' }}"
+               placeholder="ex: 100"
+               hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+               class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
+      </label>
+      <label class="block">
+        <span class="pc-kicker block mb-1">Data inicial</span>
+        <input type="date" name="rf_start_date"
+               value="{{ a.rf_start_date.isoformat() if a.rf_start_date else '' }}"
+               hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
+               class="num w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
+      </label>
+    </div>
+    {% if rf_aud %}
+    <div class="text-[11px] font-mono text-muted pb-2 border-b border-white/[0.06] flex flex-wrap gap-x-4 gap-y-1">
+      <span>Bruto: <strong class="text-offwhite" data-sensitive>{{ rf_aud.gross_balance_brl|brl }}</strong></span>
+      <span>Líquido est.: <strong class="text-sage" data-sensitive>{{ rf_aud.net_balance_brl|brl }}</strong></span>
+      <span>
+        {% if rf_aud.is_tax_exempt %}
+          <strong class="text-sage">Isento (LCI/LCA/CRI/CRA)</strong>
+        {% elif rf_aud.days_elapsed is not none %}
+          IOF {{ '%.0f%%'|format(rf_aud.iof_rate_pct) }} · IR {{ '%.1f%%'|format(rf_aud.ir_rate_pct)|replace('.', ',') }} (<span data-sensitive>{{ (rf_aud.iof_brl + rf_aud.ir_brl)|brl }}</span> · {{ rf_aud.days_elapsed }}d)
+        {% else %}
+          Informe data inicial para IOF/IR
+        {% endif %}
+      </span>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% else %}
+<div class="flex flex-wrap items-end justify-between gap-4 mb-6">
+  <div>
+    <div class="pc-kicker mb-1.5">Configuração · Rebalanceamento Hierárquico</div>
+    <h1 class="font-bold text-3xl text-offwhite leading-none">
+      Metas &amp; Bandas Assimétricas
+    </h1>
+    <p class="text-xs text-muted mt-1.5">
+      Monte sub-metas em até 3 níveis (<span class="num text-offwhite">irmãos somam 100%</span>), defina tolerâncias (<span class="num">Baixo - p.p.</span> / <span class="num">Alto + p.p.</span>) ou aplique presets editáveis.
+    </p>
+  </div>
+  <div class="flex items-center gap-1 bg-deep border border-white/[0.10] p-1 text-xs">
+    <a href="/metas?agrupamento=b3"
+       class="px-3 py-1.5 transition-colors {{ 'bg-hero text-offwhite font-medium' if agrupamento == 'b3' else 'text-muted hover:text-offwhite' }}">
+      Classe B3
+    </a>
+    <a href="/metas?agrupamento=economica"
+       class="px-3 py-1.5 transition-colors {{ 'bg-hero text-offwhite font-medium' if agrupamento == 'economica' else 'text-muted hover:text-offwhite' }}">
+      Categoria Econômica
+    </a>
+  </div>
+</div>
+
+<!-- Faixa de Presets Editáveis (sem auto-save) -->
+<section class="pc-frame p-4 sm:p-5 mb-5">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+    <div>
+      <div class="pc-kicker">Presets Editáveis (preenchem sem salvar)</div>
+      <p class="text-xs text-muted mt-0.5">Teste alocações macro ou setoriais nos campos abaixo e só clique em <strong>Salvar metas</strong> se desejar persistir.</p>
+    </div>
+    <span id="metas-draft-tag" class="hidden pc-tag px-2.5 py-1 bg-amber-400/15 text-amber-300">Rascunho não salvo</span>
+  </div>
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+    {% for p in presets %}
+    <button type="button"
+            data-metas-preset="{{ p.id }}"
+            class="text-left p-3 bg-deep hover:bg-hero border border-white/[0.08] hover:border-white/[0.16] transition-colors">
+      <div class="text-xs font-semibold text-offwhite">{{ p.label }}</div>
+      <div class="text-[11px] text-muted mt-1 leading-relaxed">{{ p.desc }}</div>
+    </button>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Criar Nova Sub-meta -->
+<details class="pc-frame p-4 mb-5">
+  <summary class="cursor-pointer list-none flex items-center justify-between text-xs font-medium text-offwhite">
+    <span class="flex items-center gap-2">
+      <i class="mdi mdi-plus-circle-outline text-sage text-base"></i>
+      <span>+ Sub-meta (adicionar nó raiz ou subgrupo até 3 níveis)</span>
+    </span>
+    <i class="mdi mdi-chevron-down text-muted"></i>
+  </summary>
+  <form method="post" action="/metas/submeta" class="mt-3 pt-3 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+    <label class="block">
+      <span class="pc-kicker block mb-1">Nome da sub-meta</span>
+      <input name="name" required placeholder="Ex: Tijolo, Logística..."
+             class="w-full pc-tap-target bg-deep border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Pai na árvore</span>
+      <select name="parent_id"
+              class="w-full pc-tap-target bg-deep border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+        <option value="">Raiz (nível 1)</option>
+        {% for cls in classes %}
+        <option value="{{ cls.id }}">{{ cls.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Meta relativa (%)</span>
+      <input name="target_pct" value="0"
+             class="num w-full pc-tap-target bg-deep border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+    <label class="block">
+      <span class="pc-kicker block mb-1">Banda (± p.p.)</span>
+      <input name="band_pp" value="5"
+             class="num w-full pc-tap-target bg-deep border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+    <button type="submit" class="pc-btn-primary pc-tap-target px-4 py-2 text-xs">Adicionar sub-meta</button>
+  </form>
+</details>
+
+<div class="pc-frame p-4 sm:p-6 max-w-5xl">
+  {% if request.query_params.get('ok') %}
+    <div class="mb-4 px-3.5 py-2.5 bg-sage/15 border border-sage/30 text-sage text-xs font-medium">
+      Metas e bandas salvas com sucesso.
+    </div>
+  {% endif %}
+  {% if request.query_params.get('warn') == 'soma' %}
+    <div class="mb-4 px-3.5 py-2.5 bg-amber-400/10 border border-amber-400/30 text-amber-300 text-xs font-medium">
+      Atenção: há grupos na árvore cuja soma está diferente de 100%.
+    </div>
+  {% endif %}
+
+  <form id="metas-form" method="post" class="space-y-3">
+    <div class="pc-metas-header pc-kicker pb-2 border-b border-white/[0.08]">
+      <span>Classe / Sub-meta</span>
+      <span>Meta (%)</span>
+      <span>Regra</span>
+      <span>Baixo (- p.p.)</span>
+      <span>Alto (+ p.p.)</span>
+      <span class="text-right">Faixa</span>
+    </div>
+
+    {% for node in tree_nodes %}
+      {{ render_tree_node(node) }}
     {% endfor %}
 
-    {% set init_sum = classes|sum(attribute='target_pct') %}
-    {% set sum_ok = (init_sum - 100.0)|abs <= 0.1 %}
+    {% set sum_ok = (root_sum_pct - 100.0)|abs <= 0.1 %}
     <div class="pt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08]">
       <div class="flex items-center gap-2 text-xs text-muted">
-        <span>Soma das metas:</span>
+        <span>Soma da raiz:</span>
         <span id="metas-sum-badge"
               class="pc-tag num px-2.5 py-1 {{ 'bg-sage/15 text-sage' if sum_ok else 'bg-amber-400/15 text-amber-400' }}">
-          {{ '%g'|format(init_sum|round(1))|replace('.', ',') }}%
+          {{ '%g'|format(root_sum_pct)|replace('.', ',') }}%
         </span>
       </div>
       <button type="submit" class="pc-btn-primary pc-tap-target w-full sm:w-auto px-5 py-2.5 text-sm">
@@ -110,6 +530,8 @@
   (function () {
     var form = document.getElementById("metas-form");
     if (!form) return;
+    var presets = {{ presets_json|safe }};
+    var draftTag = document.getElementById("metas-draft-tag");
 
     function parseNum(raw) {
       var cleaned = String(raw || "").trim().replace(",", ".");
@@ -124,7 +546,8 @@
 
     function updateAll() {
       var rows = form.querySelectorAll(".meta-row");
-      var sum = 0;
+      var rootSum = 0;
+      var groupSums = {};
       for (var i = 0; i < rows.length; i++) {
         var row = rows[i];
         var targetEl = row.querySelector('[data-role="target"]');
@@ -135,7 +558,13 @@
         if (!targetEl || !modeEl || !downEl || !upEl || !prevEl) continue;
 
         var target = parseNum(targetEl.value);
-        sum += target;
+        var pid = row.getAttribute("data-parent-id") || "";
+        if (!pid) {
+          rootSum += target;
+        } else {
+          groupSums[pid] = (groupSums[pid] || 0) + target;
+        }
+
         var isHd = modeEl.value === "half_double";
         downEl.disabled = isHd;
         upEl.disabled = isHd;
@@ -155,18 +584,59 @@
 
       var badge = document.getElementById("metas-sum-badge");
       if (badge) {
-        badge.textContent = fmtPct(sum);
-        var ok = Math.abs(sum - 100) <= 0.1;
+        badge.textContent = fmtPct(rootSum);
+        var ok = Math.abs(rootSum - 100) <= 0.1;
         badge.classList.toggle("bg-sage/15", ok);
         badge.classList.toggle("text-sage", ok);
         badge.classList.toggle("bg-amber-400/15", !ok);
         badge.classList.toggle("text-amber-400", !ok);
       }
+
+      var subBadges = document.querySelectorAll("[data-child-sum-for]");
+      for (var j = 0; j < subBadges.length; j++) {
+        var sb = subBadges[j];
+        var key = sb.getAttribute("data-child-sum-for");
+        var gSum = groupSums[key] || 0;
+        var gOk = Math.abs(gSum - 100) <= 0.1;
+        sb.textContent = "Soma " + fmtPct(gSum);
+        sb.classList.toggle("bg-sage/15", gOk);
+        sb.classList.toggle("text-sage", gOk);
+        sb.classList.toggle("bg-amber-400/15", !gOk);
+        sb.classList.toggle("text-amber-400", !gOk);
+      }
     }
 
-    form.addEventListener("input", updateAll);
-    form.addEventListener("change", updateAll);
+    function markDraft() {
+      if (draftTag) draftTag.classList.remove("hidden");
+    }
+
+    form.addEventListener("input", function () { markDraft(); updateAll(); });
+    form.addEventListener("change", function () { markDraft(); updateAll(); });
+
+    var presetBtns = document.querySelectorAll("[data-metas-preset]");
+    for (var p = 0; p < presetBtns.length; p++) {
+      presetBtns[p].addEventListener("click", function () {
+        var id = this.getAttribute("data-metas-preset");
+        var found = null;
+        for (var k = 0; k < presets.length; k++) {
+          if (presets[k].id === id) { found = presets[k]; break; }
+        }
+        if (!found) return;
+        var rows = form.querySelectorAll(".meta-row");
+        for (var r = 0; r < rows.length; r++) {
+          var cname = rows[r].getAttribute("data-class-name");
+          if (cname && Object.prototype.hasOwnProperty.call(found.targets, cname)) {
+            var inp = rows[r].querySelector('[data-role="target"]');
+            if (inp) inp.value = String(found.targets[cname]);
+          }
+        }
+        markDraft();
+        updateAll();
+      });
+    }
+
     updateAll();
   })();
 </script>
+{% endif %}
 {% endblock %}

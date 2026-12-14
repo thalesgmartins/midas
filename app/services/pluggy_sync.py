@@ -16,12 +16,13 @@ from sqlmodel import Session, col, select
 from app.database.models import (
     Asset,
     AssetClass,
+    AssetType,
     IncomeEvent,
     PortfolioSnapshot,
     Transaction,
     TransactionType,
 )
-from app.services import ledger, pluggy, portfolio
+from app.services import ledger, pluggy, portfolio, valuation
 from app.services.importer import DEFAULT_SEGMENTS, ensure_classes
 
 logger = logging.getLogger(__name__)
@@ -402,6 +403,7 @@ def sync_from_pluggy(
     now = datetime.now(UTC)
     tx_added = 0
     inc_added = 0
+    added_txs: list[Transaction] = []
     active_rv: dict[str, tuple[ledger.PluggyInvestmentMeta, float, float]] = {}
     active_rf: dict[str, tuple[ledger.PluggyInvestmentMeta, float]] = {}
     seen_closed_rv: set[str] = set()
@@ -430,22 +432,22 @@ def sync_from_pluggy(
                         )
                     ):
                         continue
-                    session.add(
-                        Transaction(
-                            external_id=classified.external_id,
-                            ticker=classified.ticker,
-                            asset_class=classified.asset_class,
-                            tx_type=classified.tx_type,
-                            trade_date=classified.trade_date,
-                            quantity=classified.quantity,
-                            unit_price=classified.unit_price,
-                            total_amount=classified.total_amount,
-                            fees=classified.fees,
-                            source="pluggy",
-                            notes=classified.notes,
-                            created_at=now,
-                        )
+                    new_tx = Transaction(
+                        external_id=classified.external_id,
+                        ticker=classified.ticker,
+                        asset_class=classified.asset_class,
+                        tx_type=classified.tx_type,
+                        trade_date=classified.trade_date,
+                        quantity=classified.quantity,
+                        unit_price=classified.unit_price,
+                        total_amount=classified.total_amount,
+                        fees=classified.fees,
+                        source="pluggy",
+                        notes=classified.notes,
+                        created_at=now,
                     )
+                    session.add(new_tx)
+                    added_txs.append(new_tx)
                     existing_tx_ids.add(classified.external_id)
                     tx_added += 1
                 elif isinstance(classified, ledger.PluggyNormalizedIncome):
@@ -517,6 +519,11 @@ def sync_from_pluggy(
                 segment=DEFAULT_SEGMENTS.get(ticker, ""),
                 divisible=False,
                 weight=1.0,
+                asset_type=AssetType(
+                    valuation.infer_asset_type(
+                        ticker, divisible=False, class_name=meta.class_name
+                    )
+                ),
             )
             by_ticker[ticker] = asset
             assets_created += 1
@@ -549,6 +556,7 @@ def sync_from_pluggy(
                 segment="Renda Fixa · Pós-fixado",
                 divisible=True,
                 weight=1.0,
+                asset_type=AssetType.RF_TITULO,
             )
             by_ticker[ticker] = asset
             assets_created += 1
@@ -567,6 +575,11 @@ def sync_from_pluggy(
             existing_closed_rf.balance = 0.0
             session.add(existing_closed_rf)
             assets_updated += 1
+
+    if added_txs:
+        session.flush()
+        for tx_obj in added_txs:
+            ledger.record_decision_snapshot(session, tx_obj, "pluggy")
 
     session.commit()
     snap = record_daily_snapshot(session)

@@ -407,3 +407,15 @@ def test_api_v1_snapshot_provenance_risk_audits_and_ledger_reconciliation() -> N
         ).json()
         assert tx_filt["metadata"]["count"] == 1
         assert tx_filt["transactions"][0]["tx_type"] == "sell"
+
+        assert bbas_pos["asset_type"] == "acao"
+        assert "parent_class_name" in bbas_pos
+        assert "parent_class_name" in snap["classes"][0]
+        assert "sharpe_attribution" in risk
+        assert "sharpe_regularization_scenarios" in risk
+        assert "pulverization_alerts" in risk
+        assert len(risk["sharpe_attribution"]) >= 1
+        assert any(
+            sc["target"] == "Renda Fixa (CDI)"
+            for sc in risk["sharpe_regularization_scenarios"]
+        )

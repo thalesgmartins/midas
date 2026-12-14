@@ -673,3 +673,116 @@ def test_build_risk_report_uses_real_cdi_and_exposes_provenance() -> None:
         assert rep.var_horizon_trading_days == 21
         assert rep.bootstrap_simulations == 1000
         assert rep.bootstrap_seed == 99
+
+
+def test_pulverization_guardrails_tail_and_acao_window() -> None:
+    """Detecta posição RV de cauda (<1,5%) e quantidade de ACAO fora de 8–15."""
+    from app.services.analytics import (
+        PulverizationInput,
+        evaluate_pulverization_guardrails,
+    )
+
+    items = [
+        PulverizationInput("PETR4", "Ações", "acao", 50_000.0),
+        PulverizationInput("VALE3", "Ações", "acao", 49_000.0),
+        PulverizationInput("CAUD3", "Ações", "acao", 1_000.0),  # 1,0% < 1,5%
+        PulverizationInput("WRLD11", "Exterior", "etf", 0.0),
+    ]
+    alerts = evaluate_pulverization_guardrails(items)
+    scopes = {(a.scope, a.ticker, a.count) for a in alerts}
+    assert ("cauda", "CAUD3", None) in scopes
+    assert ("contagem_acoes", None, 3) in scopes
+
+    # 8 ações com peso >= 1.5% cada -> zero alertas
+    balanced = [
+        PulverizationInput(f"AC{i:02d}3", "Ações", "acao", 12_500.0) for i in range(8)
+    ]
+    assert evaluate_pulverization_guardrails(balanced) == []
+
+
+def test_sharpe_attribution_and_regularization_scenarios() -> None:
+    """Valida papéis no Sharpe, cenários +5 p.p., Markowitz, hindsight e RF CDI."""
+    from app.database.models import AssetFundamentals, AssetType
+
+    with Session(engine) as session:
+        cls_ac = AssetClass(name="Ações", target_pct=45.0, sort_order=1)
+        cls_ext = AssetClass(name="Exterior", target_pct=35.0, sort_order=2)
+        cls_rf = AssetClass(name="Renda Fixa", target_pct=20.0, sort_order=3)
+        session.add_all([cls_ac, cls_ext, cls_rf])
+        session.commit()
+        for cls in (cls_ac, cls_ext, cls_rf):
+            session.refresh(cls)
+            assert cls.id is not None
+
+        detr = Asset(
+            ticker="DETR3",
+            asset_class_id=cls_ac.id,  # type: ignore[arg-type]
+            asset_type=AssetType.ACAO,
+            quantity=45.0,
+            avg_price=10.0,
+            current_price=10.0,
+        )
+        shield = Asset(
+            ticker="WRLD11",
+            asset_class_id=cls_ext.id,  # type: ignore[arg-type]
+            asset_type=AssetType.ETF,
+            quantity=35.0,
+            avg_price=10.0,
+            current_price=10.0,
+        )
+        rf = Asset(
+            ticker="CDB",
+            asset_class_id=cls_rf.id,  # type: ignore[arg-type]
+            asset_type=AssetType.RF_TITULO,
+            divisible=True,
+            balance=200.0,
+        )
+        session.add_all([detr, shield, rf])
+        session.commit()
+        session.refresh(detr)
+        assert detr.id is not None
+        # DETR3 muito barato (teto ~ 20 vs atual 10 -> margem +100% >= 15%)
+        session.add(
+            AssetFundamentals(
+                asset_id=detr.id,
+                lpa=2.0,
+                vpa=10.0,
+                pl=5.0,
+                roe=0.2,
+                payout=0.5,
+                div_12m=1.2,
+                div_avg_5y=1.2,
+            )
+        )
+
+        start = date(2026, 1, 2)
+        p_detr = 10.0
+        p_wrld = 10.0
+        cdi_idx = 100.0
+        for i in range(40):
+            d = start + timedelta(days=i)
+            # DETR3 cai forte com alta vol; WRLD11 sobe firme descorrelacionado
+            p_detr *= 0.985 if i % 2 == 0 else 1.005
+            p_wrld *= 1.012 if i % 2 == 0 else 1.001
+            cdi_idx *= 1.0004
+            session.add(PricePoint(ticker="DETR3", ref_date=d, close=round(p_detr, 4)))
+            session.add(PricePoint(ticker="WRLD11", ref_date=d, close=round(p_wrld, 4)))
+            session.add(PricePoint(ticker="^CDI", ref_date=d, close=round(cdi_idx, 6)))
+        session.commit()
+
+        rep = build_risk_report(session)
+        assert rep.has_history is True
+        attr_by_tk = {it.ticker: it for it in rep.sharpe_attribution}
+        assert attr_by_tk["DETR3"].role == "detrator"
+        assert attr_by_tk["WRLD11"].role == "amortecedor"
+
+        sc_by_tgt = {sc.target: sc for sc in rep.sharpe_regularization_scenarios}
+        assert "WRLD11" in sc_by_tgt
+        assert "Exterior" in sc_by_tgt
+        assert "Renda Fixa (CDI)" in sc_by_tgt
+        assert sc_by_tgt["WRLD11"].delta_sharpe > 0
+        assert sc_by_tgt["WRLD11"].markowitz_improves is True
+        assert sc_by_tgt["Renda Fixa (CDI)"].delta_sharpe == 0.0
+        assert sc_by_tgt["Renda Fixa (CDI)"].delta_vol_pp < 0.0
+        assert sc_by_tgt["DETR3"].hindsight_warning is not None
+        assert "retrospectiva" in sc_by_tgt["DETR3"].hindsight_warning.lower()

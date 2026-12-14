@@ -11,6 +11,7 @@ from app.database.models import (
     AssetClass,
     AssetFundamentals,
     AssetStatus,
+    AssetType,
     Transaction,
     TransactionType,
     WatchlistAsset,
@@ -22,6 +23,7 @@ from app.services.valuation import (
     ValuationResult,
     classify_asset_class,
     evaluate_asset,
+    infer_asset_type,
 )
 
 BRT = ZoneInfo("America/Sao_Paulo")
@@ -48,6 +50,10 @@ class ClassGroup:
     band_high: float
     state: str
     rows: list[PositionRow] = field(default_factory=list)
+    parent_name: str | None = None
+    effective_target_pct: float = 0.0
+    hierarchy_path: str = ""
+    is_leaf: bool = True
 
 
 @dataclass
@@ -116,6 +122,19 @@ def _load_watchlist_map(session: Session) -> dict[str, WatchlistAsset]:
     return {w.ticker.upper(): w for w in rows}
 
 
+def _effective_asset_type(asset: Asset, class_name: str) -> str:
+    raw = asset.asset_type.value if asset.asset_type else AssetType.ACAO.value
+    if raw != AssetType.ACAO.value:
+        return raw
+    if classify_asset_class(class_name) != "stock":
+        inferred = infer_asset_type(
+            asset.ticker, divisible=asset.divisible, class_name=class_name
+        )
+        if inferred != AssetType.ACAO.value:
+            return inferred
+    return raw
+
+
 def _evaluate_for_asset(
     asset: Asset,
     class_name: str,
@@ -142,6 +161,7 @@ def _evaluate_for_asset(
             drawdown_52w=watchlist.drawdown_52w if watchlist else None,
             debt_to_equity=watchlist.debt_to_equity if watchlist else None,
             profit_margin=watchlist.profit_margin if watchlist else None,
+            asset_type=_effective_asset_type(asset, class_name),
         )
     )
 
@@ -154,16 +174,74 @@ def _class_state(pct: float, low: float, high: float) -> str:
     return "ok"
 
 
-def _group(asset_class: AssetClass, assets: list[Asset], total: float) -> ClassGroup:
+def _compute_class_hierarchy(
+    classes: list[AssetClass],
+) -> tuple[
+    dict[int, AssetClass],
+    dict[int, list[int]],
+    dict[int, float],
+    dict[int, str],
+]:
+    by_id: dict[int, AssetClass] = {c.id: c for c in classes if c.id is not None}
+    children: dict[int, list[int]] = {}
+    for c in classes:
+        if c.id is None:
+            continue
+        children.setdefault(c.id, [])
+        if c.parent_id is not None and c.parent_id in by_id:
+            children.setdefault(c.parent_id, []).append(c.id)
+
+    eff_targets: dict[int, float] = {}
+    paths: dict[int, str] = {}
+
+    def _resolve(cid: int, seen: set[int]) -> tuple[float, str]:
+        if cid in eff_targets:
+            return eff_targets[cid], paths[cid]
+        cls = by_id[cid]
+        if (
+            cls.parent_id is not None
+            and cls.parent_id in by_id
+            and cls.parent_id not in seen
+        ):
+            p_eff, p_path = _resolve(cls.parent_id, seen | {cid})
+            eff = p_eff * cls.target_pct / 100.0
+            path = f"{p_path} › {cls.name}"
+        else:
+            eff = cls.target_pct
+            path = cls.name
+        eff_targets[cid] = eff
+        paths[cid] = path
+        return eff, path
+
+    for cid in by_id:
+        _resolve(cid, {cid})
+
+    return by_id, children, eff_targets, paths
+
+
+def _group(
+    asset_class: AssetClass,
+    assets: list[Asset],
+    total: float,
+    eff_target_pct: float | None = None,
+    subtree_value: float | None = None,
+    parent_name: str | None = None,
+    hierarchy_path: str = "",
+    is_leaf: bool = True,
+) -> ClassGroup:
     items = sorted(
         (a for a in assets if a.asset_class_id == asset_class.id),
         key=lambda a: -a.value,
     )
-    value = sum(a.value for a in items)
+    direct_value = sum(a.value for a in items)
+    value = subtree_value if subtree_value is not None else direct_value
+    target_eff = (
+        eff_target_pct if eff_target_pct is not None else asset_class.target_pct
+    )
     pct = value / total * 100 if total else 0.0
-    diff = pct - asset_class.target_pct
+    diff = pct - target_eff
     low, high = band_bounds(
-        asset_class.target_pct,
+        target_eff,
         asset_class.band_pp,
         asset_class.band_mode,
         asset_class.band_down_pp,
@@ -178,7 +256,7 @@ def _group(asset_class: AssetClass, assets: list[Asset], total: float) -> ClassG
             asset=a,
             pct=a.value / total * 100 if total else 0.0,
             ideal=(
-                asset_class.target_pct * a.weight / active_weight
+                target_eff * a.weight / active_weight
                 if active_weight and a.status == AssetStatus.ATIVO and a.weight > 0
                 else 0.0
             ),
@@ -194,6 +272,10 @@ def _group(asset_class: AssetClass, assets: list[Asset], total: float) -> ClassG
         band_high=high,
         state=_class_state(pct, low, high),
         rows=rows,
+        parent_name=parent_name,
+        effective_target_pct=target_eff,
+        hierarchy_path=hierarchy_path or asset_class.name,
+        is_leaf=is_leaf,
     )
 
 
@@ -202,7 +284,45 @@ def _summary_from_loaded(
     assets: list[Asset],
 ) -> Summary:
     total = sum(a.value for a in assets)
-    groups = [_group(c, assets, total) for c in classes]
+    by_id, children, eff_targets, paths = _compute_class_hierarchy(classes)
+    direct_vals: dict[int, float] = {}
+    for a in assets:
+        direct_vals[a.asset_class_id] = direct_vals.get(a.asset_class_id, 0.0) + a.value
+
+    subtree_vals: dict[int, float] = {}
+
+    def _sub_val(cid: int, seen: set[int]) -> float:
+        if cid in subtree_vals:
+            return subtree_vals[cid]
+        val = direct_vals.get(cid, 0.0)
+        for ch_id in children.get(cid, ()):
+            if ch_id not in seen:
+                val += _sub_val(ch_id, seen | {ch_id})
+        subtree_vals[cid] = val
+        return val
+
+    for cid in by_id:
+        _sub_val(cid, {cid})
+
+    groups = [
+        _group(
+            c,
+            assets,
+            total,
+            eff_target_pct=eff_targets.get(c.id, c.target_pct)
+            if c.id
+            else c.target_pct,
+            subtree_value=subtree_vals.get(c.id, 0.0) if c.id else None,
+            parent_name=(
+                by_id[c.parent_id].name
+                if c.parent_id is not None and c.parent_id in by_id
+                else None
+            ),
+            hierarchy_path=paths.get(c.id, c.name) if c.id else c.name,
+            is_leaf=not bool(children.get(c.id, [])) if c.id is not None else True,
+        )
+        for c in classes
+    ]
     class_names = {c.id: c.name for c in classes if c.id is not None}
 
     by_segment: dict[str, dict[str, float]] = {}
@@ -226,7 +346,10 @@ def _summary_from_loaded(
             key=lambda item: -item[1],
         )
     variable = [a for a in assets if not a.divisible]
-    total_abs_dev = sum(abs(g.pct - g.asset_class.target_pct) for g in groups)
+    leaf_groups = [g for g in groups if g.is_leaf]
+    total_abs_dev = sum(
+        abs(g.pct - g.effective_target_pct) for g in (leaf_groups or groups)
+    )
     adherence = max(0.0, 100.0 - total_abs_dev / 2.0) if total else 0.0
     timestamps = [dt for a in assets if (dt := a.price_updated_at) is not None]
     return Summary(
@@ -280,7 +403,10 @@ def _valuation_report_from_loaded(
         total_annual += res.est_annual_income
         rv_value += asset.value
         rv_cost += asset.cost
-        kind = classify_asset_class(cname)
+        kind = classify_asset_class(
+            cname,
+            asset_type=_effective_asset_type(asset, cname),
+        )
         if kind == "stock":
             stocks.append(res)
         elif kind == "fii":
@@ -368,6 +494,7 @@ def _to_engine_inputs_from_loaded(
                 avg_portfolio_corr=(None if a.divisible else avg_corrs.get(a.ticker)),
             )
         )
+    id_to_name = {c.id: c.name for c in classes if c.id is not None}
     return [
         ClassInput(
             c.name,
@@ -376,6 +503,9 @@ def _to_engine_inputs_from_loaded(
             c.band_mode,
             c.band_down_pp,
             c.band_up_pp,
+            parent_name=(
+                id_to_name.get(c.parent_id) if c.parent_id is not None else None
+            ),
         )
         for c in classes
     ], engine_assets
@@ -457,6 +587,7 @@ def apply_contribution_plan(session: Session, plan: Plan) -> int:
     now = datetime.now(UTC)
     trade_date = now.astimezone(BRT).date()
     updated = 0
+    new_buy_txs: list[Transaction] = []
     for buy in plan.buys:
         if buy.amount <= 0:
             continue
@@ -501,23 +632,29 @@ def apply_contribution_plan(session: Session, plan: Plan) -> int:
             tx_total = (
                 round(units * buy.price, 2) if buy.price > 0 else round(buy.amount, 2)
             )
-            session.add(
-                Transaction(
-                    ticker=asset.ticker,
-                    asset_class=class_name,
-                    tx_type=TransactionType.BUY,
-                    trade_date=trade_date,
-                    quantity=round(units, 6),
-                    unit_price=round(buy.price, 4),
-                    total_amount=tx_total,
-                    fees=0.0,
-                    source="aporte",
-                    notes="Aporte aplicado pelo motor de rebalanceamento",
-                    created_at=now,
-                )
+            buy_tx = Transaction(
+                ticker=asset.ticker,
+                asset_class=class_name,
+                tx_type=TransactionType.BUY,
+                trade_date=trade_date,
+                quantity=round(units, 6),
+                unit_price=round(buy.price, 4),
+                total_amount=tx_total,
+                fees=0.0,
+                source="aporte",
+                notes="Aporte aplicado pelo motor de rebalanceamento",
+                created_at=now,
             )
+            session.add(buy_tx)
+            new_buy_txs.append(buy_tx)
         session.add(asset)
         updated += 1
     if updated:
+        if new_buy_txs:
+            from app.services import ledger
+
+            session.flush()
+            for buy_tx in new_buy_txs:
+                ledger.record_decision_snapshot(session, buy_tx, "rebalance_engine")
         session.commit()
     return updated

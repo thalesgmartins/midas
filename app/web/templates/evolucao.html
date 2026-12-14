@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Evolução &amp; Proventos — Midas{% endblock %}
 {% block content %}
+{% include "partials/section_tabs.html" %}
   {% set s = perf.summary %}
   {% set audits = perf.ward_style_audits %}
   {% set xirr = audits.xirr_tir %}

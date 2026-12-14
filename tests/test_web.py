@@ -91,13 +91,15 @@ def test_ui_precision_chiaroscuro_mobile_memory_and_ctas() -> None:
         assert "Rf: Fallback 10,5% a.a." in evol.text
         assert "Memória de cálculo (Sharpe / Sortino &amp; Rf)" in evol.text
 
-        # Painel de parâmetros RF em /estatisticas
-        assert "Parâmetros de Renda Fixa" in stats.text
-        assert 'name="principal_cost"' in stats.text
-        assert 'name="rf_indexer"' in stats.text
-        assert 'name="rf_rate_pct"' in stats.text
-        assert 'name="rf_start_date"' in stats.text
-        assert "Recalcular RF via CDI" in stats.text
+        # Painel de parâmetros RF agora fica em /metas?aba=ativos
+        metas_ativos = client.get("/metas?aba=ativos")
+        assert metas_ativos.status_code == 200
+        assert "Parâmetros de Renda Fixa" in metas_ativos.text
+        assert 'name="principal_cost"' in metas_ativos.text
+        assert 'name="rf_indexer"' in metas_ativos.text
+        assert 'name="rf_rate_pct"' in metas_ativos.text
+        assert 'name="rf_start_date"' in metas_ativos.text
+        assert "Recalcular RF via CDI" in metas_ativos.text
 
 
 def test_benchmarks_com_cdi_real_renderizados_em_risco_e_evolucao() -> None:
@@ -337,7 +339,7 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert login.status_code == 200
         assert "midas-logo.svg?v=2" in login.text
         assert "favicon.svg?v=2" in login.text
-        assert "midas.css?v=8" in login.text
+        assert "midas.css?v=9" in login.text
 
         # Importa carteira de exemplo para popular / e /estatisticas
         with SAMPLE_CSV.open("rb") as fh:
@@ -352,10 +354,10 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert dash.status_code == 200
         assert "midas-logo.svg?v=2" in dash.text
         assert "favicon.svg?v=2" in dash.text
-        assert "midas.css?v=8" in dash.text
-        assert "midas.js?v=6" in dash.text
+        assert "midas.css?v=9" in dash.text
+        assert "midas.js?v=7" in dash.text
         # Script anti-FOUC aparece antes de midas.css
-        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=8")
+        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=9")
         assert 'id="privacy-toggle"' in dash.text
         assert 'aria-pressed="false"' in dash.text
         assert "mdi-eye-outline" in dash.text
@@ -964,3 +966,193 @@ def test_sprint5_provenance_mobile_layout_and_risco_single_fan_chart() -> None:
         r_met = client.get("/metas")
         assert r_met.status_code == 200
         assert "pc-tap-target" in r_met.text
+
+
+def test_sprint6_sidebar_subtabs_readonly_estatisticas_drawer_and_metas_tree() -> None:
+    """Valida sidebar (5 destinos), sub-abas, /estatisticas e árvore em /metas."""
+    from datetime import date, timedelta
+
+    from sqlmodel import Session, select
+
+    from app.database.models import (
+        Asset,
+        AssetClass,
+        AssetStatus,
+        AssetType,
+        PricePoint,
+    )
+    from app.database.session import engine
+
+    with Session(engine) as session:
+        cls_fiis = AssetClass(
+            name="FIIs", target_pct=40.0, band_down_pp=3.0, band_up_pp=3.0
+        )
+        cls_acoes = AssetClass(
+            name="Ações", target_pct=60.0, band_down_pp=3.0, band_up_pp=3.0
+        )
+        session.add(cls_fiis)
+        session.add(cls_acoes)
+        session.flush()
+        sub_tijolo = AssetClass(
+            name="Tijolo",
+            parent_id=cls_fiis.id,
+            target_pct=100.0,
+            band_down_pp=3.0,
+            band_up_pp=3.0,
+        )
+        session.add(sub_tijolo)
+        session.flush()
+        a1 = Asset(
+            ticker="HGLG11",
+            asset_class_id=sub_tijolo.id,
+            asset_type=AssetType.FII,
+            segment="Logística",
+            quantity=100.0,
+            current_price=150.0,
+            avg_price=145.0,
+            weight=3.0,
+            price_ceiling=165.0,
+            status=AssetStatus.ATIVO,
+        )
+        a2 = Asset(
+            ticker="ITUB4",
+            asset_class_id=cls_acoes.id,
+            asset_type=AssetType.ACAO,
+            segment="Bancos",
+            quantity=1000.0,
+            current_price=35.0,
+            avg_price=30.0,
+            weight=4.0,
+            price_ceiling=40.0,
+            status=AssetStatus.ATIVO,
+        )
+        session.add(a1)
+        session.add(a2)
+        d0 = date(2026, 1, 2)
+        p1, p2, ib = 148.0, 34.0, 120000.0
+        for i in range(45):
+            p1 *= 1.004 if i % 2 == 0 else 0.997
+            p2 *= 1.005 if i % 3 else 0.995
+            ib *= 1.003 if i % 2 == 0 else 0.998
+            dt = d0 + timedelta(days=i)
+            session.add(PricePoint(ticker="HGLG11", ref_date=dt, close=p1))
+            session.add(PricePoint(ticker="ITUB4", ref_date=dt, close=p2))
+            session.add(PricePoint(ticker="^BVSP", ref_date=dt, close=ib))
+        session.commit()
+        hglg_id = a1.id
+        fiis_id = cls_fiis.id
+        tijolo_id = sub_tijolo.id
+        acoes_id = cls_acoes.id
+
+    with TestClient(app) as client:
+        # 1) Sidebar 5 destinos + sub-abas por grupo
+        dash = client.get("/")
+        assert dash.status_code == 200
+        for label in ("Aportar", "Carteira", "Mercado", "Estratégia", "Dados"):
+            assert label in dash.text
+        assert "FIIs › Tijolo" in dash.text
+        assert "Macros" in dash.text and "Sub-metas" in dash.text
+
+        for url, tab_word in (
+            ("/estatisticas", "Evolução &amp; Proventos"),
+            ("/evolucao", "Risco &amp; Cenários"),
+            ("/risco", "Posições"),
+            ("/valuation", "Screener B3"),
+            ("/screener", "Eventos CVM"),
+            ("/eventos", "Valuation &amp; Teto"),
+            ("/metas", "Configurar Ativos"),
+        ):
+            r = client.get(url)
+            assert r.status_code == 200
+            assert 'class="pc-subnav' in r.text
+            assert 'aria-label="Sub-abas de ' in r.text
+            assert tab_word in r.text
+
+        # 2) /estatisticas leitura limpa + drawer HTMX /ativos/{id}/drawer + POST
+        est = client.get("/estatisticas")
+        assert est.status_code == 200
+        assert "Configurar Ativos" in est.text
+        assert 'name="weight"' not in est.text
+        assert 'name="segment"' not in est.text
+        assert f"/ativos/{hglg_id}/drawer" in est.text
+
+        drw = client.get(f"/ativos/{hglg_id}/drawer")
+        assert drw.status_code == 200
+        assert "HGLG11" in drw.text
+        assert 'name="asset_class_id"' in drw.text
+        assert 'name="asset_type"' in drw.text
+
+        upd = client.post(
+            f"/ativos/{hglg_id}",
+            data={
+                "refresh": "1",
+                "asset_class_id": str(acoes_id),
+                "asset_type": "fii",
+                "segment": "Galpões",
+                "weight": "4.5",
+                "status": "ativo",
+                "price_ceiling": "170.00",
+            },
+        )
+        assert upd.status_code == 200
+        assert upd.headers.get("HX-Refresh") == "true"
+        with Session(engine) as session:
+            reloaded = session.get(Asset, hglg_id)
+            assert reloaded is not None
+            assert reloaded.asset_class_id == acoes_id
+            assert reloaded.segment == "Galpões"
+            assert reloaded.weight == 4.5
+
+        # 3) /metas?aba=ativos e arvore de sub-metas (/metas/submeta)
+        ativos_tab = client.get("/metas?aba=ativos")
+        assert ativos_tab.status_code == 200
+        assert 'data-quick-bar="ativos-config"' in ativos_tab.text
+        assert "Configurar Ativos" in ativos_tab.text
+
+        metas_tab = client.get("/metas")
+        assert metas_tab.status_code == 200
+        assert "Presets Editáveis" in metas_tab.text
+        assert "Rascunho não salvo" in metas_tab.text
+        assert "pc-tree-branch" in metas_tab.text
+
+        # Excluir sub-meta vazia após mover HGLG11
+        del_ok = client.delete(f"/metas/submeta/{tijolo_id}")
+        assert del_ok.status_code == 200
+        with Session(engine) as session:
+            assert session.get(AssetClass, tijolo_id) is None
+
+        # Criar sub-meta e validar bloqueio de exclusao se receber ativo
+        add_sub = client.post(
+            "/metas/submeta",
+            data={"parent_id": str(fiis_id), "name": "Papel CRI", "target_pct": "50"},
+        )
+        assert add_sub.status_code == 200
+        with Session(engine) as session:
+            papel = session.exec(
+                select(AssetClass).where(AssetClass.name == "Papel CRI")
+            ).first()
+            assert papel is not None
+            papel_id = papel.id
+            asset_obj = session.get(Asset, hglg_id)
+            assert asset_obj is not None
+            asset_obj.asset_class_id = papel_id
+            session.add(asset_obj)
+            session.commit()
+
+        del_blocked = client.delete(f"/metas/submeta/{papel_id}")
+        assert del_blocked.status_code == 422
+
+        # 4) /risco #sharpe-diagnostico (sem R$ dentro da secao)
+        risco = client.get("/risco")
+        assert risco.status_code == 200
+        assert 'id="sharpe-diagnostico"' in risco.text
+        assert "Sharpe Atual" in risco.text
+        assert "Detratores" in risco.text
+        assert "Amortecedores" in risco.text
+        assert "Cenários de Regularização via Novo Aporte (+5 p.p.)" in risco.text
+        import re
+
+        start_idx = risco.text.index('id="sharpe-diagnostico"')
+        end_idx = risco.text.index("</section>", start_idx)
+        sharpe_block = risco.text[start_idx:end_idx]
+        assert not re.search(r"R\$\s*\d", sharpe_block)

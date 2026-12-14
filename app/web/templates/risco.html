@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Risco &amp; Cenários — Midas{% endblock %}
 {% block content %}
+{% include "partials/section_tabs.html" %}
   <!-- Cabeçalho + Botão de Histórico -->
   <section class="flex flex-wrap items-end justify-between gap-4 mb-4 pb-5 border-b border-white/[0.08]">
     <div>
@@ -32,6 +33,7 @@
     <a href="#matriz-corr" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Matriz</a>
     <a href="#risco-ativos" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Risco por Ativo</a>
     <a href="#guardrails" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Risk Parity &amp; Guardrails</a>
+    <a href="#sharpe-diagnostico" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Diagnóstico Sharpe</a>
     <a href="#projecao-metas" class="px-2.5 py-1 bg-surface hover:bg-hero border border-white/[0.08] text-muted hover:text-offwhite transition-colors">Projeção de Metas</a>
   </nav>
 
@@ -446,6 +448,156 @@
       <p class="text-xs text-sage">Nenhum ativo individual (&gt;15%, exceto ETFs/fundos diversificados e RF) nem segmento (&gt;35%) viola os guardrails.</p>
       {% endif %}
     </div>
+  </section>
+
+  <!-- S6-T3: Diagnóstico & Regularização de Sharpe (sem valores em R$) -->
+  {% set sh_val = rf_audit.sharpe.value if rf_audit and rf_audit.sharpe else none %}
+  <section id="sharpe-diagnostico" class="pc-frame p-4 sm:p-6 mb-6 scroll-mt-20">
+    <div class="flex flex-wrap items-start justify-between gap-3 mb-4 pb-4 border-b border-white/[0.08]">
+      <div>
+        <div class="pc-kicker mb-1">Eficiência Risco-Retorno (Excesso vs CDI)</div>
+        <h2 class="text-sm font-semibold text-offwhite">Diagnóstico &amp; Regularização de Sharpe</h2>
+        <p class="text-xs text-muted mt-0.5">
+          Decomposição individual de retorno em excesso e simulação de aporte (+5 p.p.) segundo critério marginal de Markowitz.
+        </p>
+      </div>
+      <div class="text-right">
+        <div class="pc-kicker">Sharpe Atual</div>
+        <div class="num text-2xl font-semibold mt-0.5 {{ 'text-sage' if sh_val is not none and sh_val >= 1.0 else ('text-amber-400' if sh_val is not none and sh_val >= 0.5 else 'text-rose-400') }}">
+          {{ '%.2f'|format(sh_val)|replace('.', ',') if sh_val is not none else '—' }}
+        </div>
+      </div>
+    </div>
+
+    <div class="pc-provenance mb-5 border-amber-400/30">
+      <span class="text-amber-300"><i class="mdi mdi-alert-outline mr-1"></i>Anti-viés: janela de 2 anos não garante retorno futuro; evite otimização cega ou venda de ativo barato no fundo.</span>
+    </div>
+
+    {% set detratores = r.sharpe_attribution | selectattr('role', 'equalto', 'detrator') | list %}
+    {% set amortecedores = r.sharpe_attribution | selectattr('role', 'equalto', 'amortecedor') | list %}
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+      <div class="bg-deep border border-white/[0.08] p-4">
+        <div class="flex items-center justify-between mb-3">
+          <span class="pc-kicker text-rose-400">Detratores ({{ detratores|length }})</span>
+          <span class="text-[11px] text-muted">Excesso &lt; 0 e risco relevante</span>
+        </div>
+        {% if detratores %}
+        <ul class="space-y-2 text-xs">
+          {% for it in detratores %}
+          <li class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06] last:border-0">
+            <div>
+              <span class="font-semibold text-offwhite">{{ it.ticker }}</span>
+              <span class="text-muted ml-1">{{ it.class_name }}</span>
+              <div class="num text-[11px] text-muted">Peso {{ it.weight_pct|pct(1) }} · RC {{ it.rc_pct|pct(1) }} · Vol {{ it.annual_vol_pct|pct(1) }}</div>
+            </div>
+            <div class="text-right num">
+              <div class="text-rose-400 font-medium">{{ '%+.1f%%'|format(it.excess_return_12m_pct)|replace('.', ',') }}</div>
+              <div class="text-[11px] text-muted">S={{ '%.2f'|format(it.sharpe_i)|replace('.', ',') if it.sharpe_i is not none else '—' }}</div>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-xs text-muted">Nenhum detrator relevante identificado na janela analisada.</p>
+        {% endif %}
+      </div>
+
+      <div class="bg-deep border border-white/[0.08] p-4">
+        <div class="flex items-center justify-between mb-3">
+          <span class="pc-kicker text-sage">Amortecedores ({{ amortecedores|length }})</span>
+          <span class="text-[11px] text-muted">Baixa correlação ou Sharpe superior</span>
+        </div>
+        {% if amortecedores %}
+        <ul class="space-y-2 text-xs">
+          {% for it in amortecedores %}
+          <li class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.06] last:border-0">
+            <div>
+              <span class="font-semibold text-offwhite">{{ it.ticker }}</span>
+              <span class="text-muted ml-1">{{ it.class_name }}</span>
+              <div class="num text-[11px] text-muted">Peso {{ it.weight_pct|pct(1) }} · ρ {{ '%.2f'|format(it.corr_with_portfolio)|replace('.', ',') }} · RC {{ it.rc_pct|pct(1) }}</div>
+            </div>
+            <div class="text-right num">
+              <div class="text-sage font-medium">{{ '%+.1f%%'|format(it.excess_return_12m_pct)|replace('.', ',') }}</div>
+              <div class="text-[11px] text-muted">S={{ '%.2f'|format(it.sharpe_i)|replace('.', ',') if it.sharpe_i is not none else '—' }}</div>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-xs text-muted">Nenhum amortecedor forte identificado nesta janela.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if r.sharpe_regularization_scenarios %}
+    <div>
+      <div class="pc-kicker mb-3">Cenários de Regularização via Novo Aporte (+5 p.p.)</div>
+      <div class="pc-desktop-only overflow-x-auto">
+        <table class="w-full text-xs">
+          <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
+            <tr>
+              <th class="py-2 text-left">Alvo (+5 p.p.)</th>
+              <th class="py-2 text-right">Δ Sharpe</th>
+              <th class="py-2 text-right">Δ Vol</th>
+              <th class="py-2 text-right">Δ DY</th>
+              <th class="py-2 pl-4 text-left">Prós</th>
+              <th class="py-2 pl-3 text-left">Contras / Alertas</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-white/[0.06]">
+            {% for sc in r.sharpe_regularization_scenarios %}
+            <tr class="hover:bg-white/[0.02]">
+              <td class="py-2.5 font-semibold text-offwhite whitespace-nowrap">
+                {{ sc.target }}
+                {% if sc.markowitz_improves %}
+                <span class="ml-1 pc-tag px-1.5 py-0.5 text-[10px] bg-sage/15 text-sage">Markowitz +</span>
+                {% endif %}
+              </td>
+              <td class="py-2.5 text-right num font-medium {{ 'text-sage' if sc.delta_sharpe > 0 else ('text-rose-400' if sc.delta_sharpe < 0 else 'text-muted') }}">
+                {{ '%+.3f'|format(sc.delta_sharpe)|replace('.', ',') }}
+              </td>
+              <td class="py-2.5 text-right num {{ 'text-sage' if sc.delta_vol_pp < 0 else ('text-rose-400' if sc.delta_vol_pp > 0 else 'text-muted') }}">
+                {{ '%+.2f'|format(sc.delta_vol_pp)|replace('.', ',') }} p.p.
+              </td>
+              <td class="py-2.5 text-right num {{ 'text-sage' if sc.delta_dy_pp > 0 else 'text-muted' }}">
+                {{ '%+.2f'|format(sc.delta_dy_pp)|replace('.', ',') }} p.p.
+              </td>
+              <td class="py-2.5 pl-4 text-muted">{{ sc.pros|join(' ') if sc.pros else '—' }}</td>
+              <td class="py-2.5 pl-3 text-muted">
+                <div>{{ sc.cons|join(' ') if sc.cons else '—' }}</div>
+                {% if sc.hindsight_warning %}
+                <div class="text-amber-300 mt-1"><i class="mdi mdi-alert-circle-outline mr-1"></i>{{ sc.hindsight_warning }}</div>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="pc-mobile-only space-y-2.5">
+        {% for sc in r.sharpe_regularization_scenarios %}
+        <article class="bg-deep border border-white/[0.08] p-3 space-y-2 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-offwhite">{{ sc.target }}</span>
+            {% if sc.markowitz_improves %}
+            <span class="pc-tag px-1.5 py-0.5 bg-sage/15 text-sage">Markowitz +</span>
+            {% endif %}
+          </div>
+          <div class="grid grid-cols-3 gap-2 num pt-1.5 border-t border-white/[0.06] text-[11px]">
+            <div><span class="text-muted block">Δ Sharpe</span><strong class="{{ 'text-sage' if sc.delta_sharpe > 0 else ('text-rose-400' if sc.delta_sharpe < 0 else 'text-muted') }}">{{ '%+.3f'|format(sc.delta_sharpe)|replace('.', ',') }}</strong></div>
+            <div><span class="text-muted block">Δ Vol</span><strong class="{{ 'text-sage' if sc.delta_vol_pp < 0 else 'text-rose-400' }}">{{ '%+.2f'|format(sc.delta_vol_pp)|replace('.', ',') }} p.p.</strong></div>
+            <div><span class="text-muted block">Δ DY</span><strong class="text-offwhite">{{ '%+.2f'|format(sc.delta_dy_pp)|replace('.', ',') }} p.p.</strong></div>
+          </div>
+          {% if sc.pros %}<div class="text-[11px] text-sage">+ {{ sc.pros|join(' ') }}</div>{% endif %}
+          {% if sc.cons %}<div class="text-[11px] text-muted">− {{ sc.cons|join(' ') }}</div>{% endif %}
+          {% if sc.hindsight_warning %}<div class="text-[11px] text-amber-300">! {{ sc.hindsight_warning }}</div>{% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </div>
+    {% else %}
+    <p class="text-xs text-muted">Atualize o histórico de preços (2 anos) para simular cenários de regularização do Sharpe.</p>
+    {% endif %}
   </section>
 
   <!-- Benchmarks & Taxa Livre de Risco (estilo Ward) -->

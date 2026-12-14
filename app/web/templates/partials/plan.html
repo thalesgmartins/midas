@@ -1,4 +1,29 @@
 <div class="space-y-5">
+  <nav aria-label="Sub-abas do Plano" class="pc-subnav">
+    <button type="button"
+            onclick="document.getElementById('plan-tab-comprar').classList.remove('hidden');document.getElementById('plan-tab-fora').classList.add('hidden');document.getElementById('plan-tab-lacunas').classList.add('hidden');this.classList.add('is-active');document.getElementById('plan-nav-fora').classList.remove('is-active');document.getElementById('plan-nav-lacunas').classList.remove('is-active');"
+            id="plan-nav-comprar"
+            class="pc-subnav-link pc-tap-target is-active">
+      Comprar agora ({{ plan.buys|length }})
+    </button>
+    <button type="button"
+            onclick="document.getElementById('plan-tab-comprar').classList.add('hidden');document.getElementById('plan-tab-fora').classList.remove('hidden');document.getElementById('plan-tab-lacunas').classList.add('hidden');this.classList.add('is-active');document.getElementById('plan-nav-comprar').classList.remove('is-active');document.getElementById('plan-nav-lacunas').classList.remove('is-active');"
+            id="plan-nav-fora"
+            class="pc-subnav-link pc-tap-target">
+      Fora do aporte ({{ plan.excluded|length }})
+    </button>
+    <button type="button"
+            hx-get="/aporte/lacunas"
+            hx-target="#plan-tab-lacunas"
+            hx-swap="innerHTML"
+            onclick="document.getElementById('plan-tab-comprar').classList.add('hidden');document.getElementById('plan-tab-fora').classList.add('hidden');document.getElementById('plan-tab-lacunas').classList.remove('hidden');this.classList.add('is-active');document.getElementById('plan-nav-comprar').classList.remove('is-active');document.getElementById('plan-nav-fora').classList.remove('is-active');"
+            id="plan-nav-lacunas"
+            class="pc-subnav-link pc-tap-target">
+      Lacunas no Screener
+    </button>
+  </nav>
+
+  <div id="plan-tab-comprar" class="space-y-5">
   <!-- Lista de Execução: O que comprar -->
   <div class="pc-frame p-6">
     <div class="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-white/[0.08]">
@@ -35,7 +60,7 @@
             <div class="min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-semibold text-offwhite text-base">{{ b.ticker }}</span>
-                <span class="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.06] text-muted">{{ b.class_name }}</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.06] text-muted">{{ b.hierarchy_path or b.class_name }}</span>
                 {% if b.decorrelates %}
                 <span class="pc-tag px-2 py-0.5 bg-sage/15 text-sage inline-flex items-center gap-1"><i class="mdi mdi-shield-star-outline text-xs"></i> Descorrelaciona a carteira</span>
                 {% endif %}
@@ -125,7 +150,7 @@
       {% for c in plan.classes %}
       <div class="bg-deep/70 border border-white/[0.06] rounded-xl p-4">
         <div class="flex items-center justify-between gap-2 mb-2">
-          <span class="font-medium text-offwhite text-sm">{{ c.name }}</span>
+          <span class="font-medium text-offwhite text-sm">{{ c.hierarchy_path or c.name }}</span>
           {% if c.eligible %}
             <span class="text-[11px] px-2 py-0.5 rounded-full bg-marine/20 text-marine font-medium">Recebe aporte</span>
           {% elif c.current_pct > c.target_pct %}
@@ -147,8 +172,10 @@
       {% endfor %}
     </div>
   </div>
+  </div>
 
   <!-- Fora deste Aporte (Agrupamento canônico por motivo) -->
+  <div id="plan-tab-fora" class="hidden">
   {% if plan.excluded_by_category %}
   <div class="pc-frame p-6">
     <h3 class="text-sm font-semibold text-offwhite mb-4 flex items-center gap-2">
@@ -189,7 +216,12 @@
       {% endfor %}
     </div>
   </div>
+  {% else %}
+  <div class="pc-frame p-6 text-xs text-muted">Nenhum ativo excluído neste aporte.</div>
   {% endif %}
+  </div>
+
+  <div id="plan-tab-lacunas" class="hidden"></div>
 </div>
 
 {% if oob_priorities %}

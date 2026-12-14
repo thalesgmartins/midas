@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Estatísticas — Midas{% endblock %}
 {% block content %}
+{% include "partials/section_tabs.html" %}
 {% if not s.groups or s.total == 0 %}
   <div class="bg-surface border border-white/[0.08] rounded-2xl p-8 text-center max-w-lg mx-auto mt-10">
     <h1 class="text-lg font-semibold text-offwhite mb-2">Sem dados para analisar</h1>
@@ -10,14 +11,19 @@
 {% else %}
   {% set rv_var = (s.variable_value / s.variable_cost - 1) * 100 if s.variable_cost else 0 %}
 
-  <!-- Cabeçalho Editorial -->
+  <!-- Cabeçalho Editorial (100% leitura + link Configurar Ativos) -->
   <section class="flex flex-wrap items-end justify-between gap-4 mb-4 pb-5 border-b border-white/[0.08]">
     <div>
       <h1 class="text-3xl font-bold text-offwhite leading-none">Minha Carteira</h1>
       <p class="text-xs text-muted mt-1.5">
-        Patrimônio consolidado, desvios frente às metas e edição inline de segmentos, pesos e tetos.
+        Patrimônio consolidado, desvios frente às metas e auditoria de posição (edição pontual via lápis ou em Configurar Ativos).
       </p>
     </div>
+    <a href="/metas?aba=ativos"
+       class="pc-tap-target inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.12] text-offwhite px-4 py-2 text-xs font-medium transition-colors">
+      <i class="mdi mdi-tune-variant text-sage text-sm leading-none"></i>
+      <span>Configurar Ativos</span>
+    </a>
   </section>
 
   {% set recon = recon_summary|default({}) %}
@@ -76,12 +82,22 @@
     <div class="pc-frame p-5">
       <div class="pc-kicker">Ativos na Carteira</div>
       <div class="num text-2xl font-medium text-offwhite mt-2">{{ s.asset_count }}</div>
-      <div class="text-xs text-muted mt-2">
-        {% if s.review_count %}
-          <span class="text-amber-400">{{ s.review_count }} em revisão</span> · {{ s.asset_count - s.review_count }} ativos
-        {% else %}
-          <span class="text-sage">Todos ativos</span> no motor
-        {% endif %}
+      <div class="text-xs text-muted mt-2 space-y-0.5">
+        <div>
+          {% if s.review_count %}
+            <span class="text-amber-400">{{ s.review_count }} em revisão</span> · {{ s.asset_count - s.review_count }} ativos
+          {% else %}
+            <span class="text-sage">Todos ativos</span> no motor
+          {% endif %}
+        </div>
+        {% set tail_n = (tail_tickers or [])|length %}
+        {% set ac_n = acao_count|default(0) %}
+        <div class="num text-[11px]">
+          <span class="{{ 'text-amber-400' if tail_n > 0 else 'text-muted' }}">{{ tail_n }} &lt;1,5% cauda</span>
+          {% if ac_n > 0 %}
+            · <span class="{{ 'text-amber-400' if (ac_n < 8 or ac_n > 15) else 'text-muted' }}">{{ ac_n }} ações (8–15)</span>
+          {% endif %}
+        </div>
       </div>
     </div>
   </section>
@@ -200,8 +216,8 @@
       <div class="pc-desktop-only w-full overflow-x-auto">
         <table class="w-full min-w-[980px] table-fixed text-sm">
           <colgroup>
-            <col style="width: 11%;">
-            <col style="width: 16%;">
+            <col style="width: 14%;">
+            <col style="width: 14%;">
             <col style="width: 6%;">
             <col style="width: 8%;">
             <col style="width: 8%;">
@@ -209,7 +225,7 @@
             <col style="width: 9%;">
             <col style="width: 7%;">
             <col style="width: 7%;">
-            <col style="width: 6%;">
+            <col style="width: 5%;">
             <col style="width: 7%;">
             <col style="width: 8%;">
           </colgroup>
@@ -225,48 +241,64 @@
               <th class="py-2.5 text-right font-medium">% Cart.</th>
               <th class="py-2.5 text-right font-medium">% Ideal</th>
               <th class="py-2.5 text-right font-medium">Peso</th>
-              <th class="py-2.5 text-right font-medium">Preço Teto</th>
-              <th class="py-2.5 pl-3 text-left font-medium">Status</th>
+              <th class="py-2.5 text-right font-medium">Teto</th>
+              <th class="py-2.5 pl-3 text-right font-medium">Status / Ed.</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-white/[0.06]">
-          {% for r in g.rows %}{% set a = r.asset %}
+          {% for r in g.rows %}{% set a = r.asset %}{% set is_tail = a.ticker in (tail_tickers or []) %}
             <tr data-search="{{ (a.ticker ~ ' ' ~ a.segment ~ ' ' ~ g.asset_class.name)|lower }}"
                 data-filter-row="estatisticas"
                 data-filter-key="{{ a.ticker }}"
                 data-class="{{ g.asset_class.name }}"
                 data-status="{{ a.status.value }}"
                 class="asset-row hover:bg-white/[0.03] transition-colors {{ 'bg-amber-500/[0.06]' if a.status.value == 'em_revisao' else '' }} {{ 'opacity-60' if (a.weight == 0 or a.status.value == 'em_revisao') else '' }}">
-              <td class="py-2.5 pr-3 font-semibold text-offwhite truncate" title="{{ a.ticker }}">{{ a.ticker }}</td>
-              <td class="py-2.5 pr-2">
-                <input name="segment" value="{{ a.segment }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                       class="w-full bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs text-offwhite/80 focus:text-offwhite transition-colors">
+              <td class="py-2.5 pr-2 truncate">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="font-semibold text-offwhite truncate" title="{{ a.ticker }}">{{ a.ticker }}</span>
+                  {% if is_tail %}
+                  <span class="pc-tag px-1 py-0.5 text-[10px] bg-amber-400/15 text-amber-300 shrink-0">&lt;1,5%</span>
+                  {% endif %}
+                </div>
+                <div class="text-[10px] text-muted truncate mt-0.5">
+                  {{ g.hierarchy_path or g.asset_class.name }} · {{ (a.asset_type.value if a.asset_type else 'acao')|upper }}
+                </div>
+              </td>
+              <td class="py-2.5 pr-2 text-xs text-muted truncate" title="{{ a.segment }}">
+                {{ a.segment or '—' }}
               </td>
               <td class="py-2.5 text-right num text-offwhite">{% if not a.divisible %}<span data-sensitive>{{ a.quantity|int }}</span>{% else %}—{% endif %}</td>
               <td class="py-2.5 text-right num text-muted">{% if not a.divisible %}<span data-sensitive>{{ a.avg_price|brl }}</span>{% elif a.principal_cost %}<span data-sensitive>{{ a.principal_cost|brl }}</span>{% else %}—{% endif %}</td>
               <td class="py-2.5 text-right num text-offwhite">{{ a.current_price|brl if not a.divisible else '—' }}</td>
               <td class="py-2.5 text-right num {{ 'text-rose-400' if a.variation_pct and a.variation_pct < 0 else 'text-sage' }}">{{ a.variation_pct|pct }}</td>
-              <td class="py-2.5 text-right num font-medium text-offwhite"><span data-sensitive>{{ a.value|brl }}</span></td>
-              <td class="py-2.5 text-right num text-offwhite">{{ r.pct|pct }}</td>
-              <td class="py-2.5 text-right num text-muted">{{ r.ideal|pct }}</td>
-              <td class="py-2.5 pl-2 text-right">
-                <input name="weight" value="{{ '%g'|format(a.weight) }}" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                       class="num w-14 text-right bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs text-offwhite">
-              </td>
-              <td class="py-2.5 pl-2 text-right">
-                {% if not a.divisible %}
-                <input name="price_ceiling" value="{{ '%.2f'|format(a.price_ceiling) if a.price_ceiling else '' }}" placeholder="—"
-                       hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                       class="num w-20 text-right bg-deep border {{ 'border-rose-400/70 text-rose-400' if a.price_ceiling and a.current_price > a.price_ceiling else 'border-white/[0.10] text-offwhite' }} focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs">
+              <td class="py-2.5 text-right num font-medium text-offwhite">
+                <span data-sensitive>{{ a.value|brl }}</span>
+                {% set rf_aud = (rf_audits or {}).get(a.id) %}
+                {% if rf_aud %}
+                <div class="text-[10px] text-sage font-normal">Líq. <span data-sensitive>{{ rf_aud.net_balance_brl|brl }}</span></div>
                 {% endif %}
               </td>
-              <td class="py-2.5 pl-3">
-                <select name="status" hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                        class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-lg px-2 py-1 text-xs text-offwhite">
-                  {% for st in statuses %}
-                  <option value="{{ st.value }}" {{ 'selected' if a.status == st else '' }}>{{ 'Ativo' if st.value == 'ativo' else 'Em revisão' }}</option>
-                  {% endfor %}
-                </select>
+              <td class="py-2.5 text-right num text-offwhite">{{ r.pct|pct }}</td>
+              <td class="py-2.5 text-right num text-muted">{{ r.ideal|pct }}</td>
+              <td class="py-2.5 pl-2 text-right num text-offwhite">{{ '%g'|format(a.weight) }}</td>
+              <td class="py-2.5 pl-2 text-right num {{ 'text-rose-400' if not a.divisible and a.price_ceiling and a.current_price > a.price_ceiling else 'text-offwhite' }}">
+                {{ a.price_ceiling|brl if (not a.divisible and a.price_ceiling) else '—' }}
+              </td>
+              <td class="py-2.5 pl-2 text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1.5">
+                  <span class="pc-tag px-1.5 py-0.5 text-[10px] {{ 'bg-amber-400/15 text-amber-300' if a.status.value == 'em_revisao' else 'bg-sage/15 text-sage' }}">
+                    {{ 'Revisão' if a.status.value == 'em_revisao' else 'Ativo' }}
+                  </span>
+                  <button type="button"
+                          hx-get="/ativos/{{ a.id }}/drawer"
+                          hx-target="#asset-edit-drawer"
+                          hx-swap="innerHTML"
+                          title="Editar {{ a.ticker }}"
+                          aria-label="Editar {{ a.ticker }}"
+                          class="inline-flex items-center justify-center w-7 h-7 bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite transition-colors">
+                    <i class="mdi mdi-pencil-outline text-xs leading-none"></i>
+                  </button>
+                </div>
               </td>
             </tr>
           {% endfor %}
@@ -274,7 +306,7 @@
         </table>
       </div>
       <div class="pc-mobile-only space-y-3">
-        {% for r in g.rows %}{% set a = r.asset %}
+        {% for r in g.rows %}{% set a = r.asset %}{% set is_tail = a.ticker in (tail_tickers or []) %}
         <article data-search="{{ (a.ticker ~ ' ' ~ a.segment ~ ' ' ~ g.asset_class.name)|lower }}"
                  data-filter-row="estatisticas"
                  data-filter-key="{{ a.ticker }}"
@@ -283,17 +315,33 @@
                  class="asset-row bg-deep border border-white/[0.08] p-3.5 space-y-2.5 {{ 'border-amber-400/40' if a.status.value == 'em_revisao' else '' }} {{ 'opacity-70' if (a.weight == 0 or a.status.value == 'em_revisao') else '' }}">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-semibold text-sm text-offwhite">{{ a.ticker }}</span>
+                {% if is_tail %}
+                <span class="pc-tag px-1.5 py-0.5 bg-amber-400/15 text-amber-300">&lt;1,5%</span>
+                {% endif %}
                 <span class="pc-tag px-1.5 py-0.5 {{ 'bg-amber-400/15 text-amber-300' if a.status.value == 'em_revisao' else 'bg-sage/15 text-sage' }}">
                   {{ 'Em revisão' if a.status.value == 'em_revisao' else 'Ativo' }}
                 </span>
               </div>
-              <div class="text-[11px] text-muted truncate mt-0.5">{{ a.segment or g.asset_class.name }}</div>
+              <div class="text-[11px] text-muted truncate mt-0.5">
+                {{ g.hierarchy_path or g.asset_class.name }} · {{ a.segment or (a.asset_type.value if a.asset_type else 'acao')|upper }}
+              </div>
             </div>
-            <div class="text-right shrink-0">
-              <div class="num text-sm font-semibold text-offwhite" data-sensitive>{{ a.value|brl }}</div>
-              <div class="num text-[11px] text-muted">{{ r.pct|pct }} <span class="opacity-70">/ ideal {{ r.ideal|pct }}</span></div>
+            <div class="flex items-start gap-2 shrink-0">
+              <div class="text-right">
+                <div class="num text-sm font-semibold text-offwhite" data-sensitive>{{ a.value|brl }}</div>
+                <div class="num text-[11px] text-muted">{{ r.pct|pct }} <span class="opacity-70">/ ideal {{ r.ideal|pct }}</span></div>
+              </div>
+              <button type="button"
+                      hx-get="/ativos/{{ a.id }}/drawer"
+                      hx-target="#asset-edit-drawer"
+                      hx-swap="innerHTML"
+                      title="Editar {{ a.ticker }}"
+                      aria-label="Editar {{ a.ticker }}"
+                      class="pc-tap-target inline-flex items-center justify-center bg-surface hover:bg-hero border border-white/[0.12] text-muted hover:text-offwhite">
+                <i class="mdi mdi-pencil-outline text-sm leading-none"></i>
+              </button>
             </div>
           </div>
           <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-white/[0.06] text-xs">
@@ -327,95 +375,9 @@
         </article>
         {% endfor %}
       </div>
-      {% set rf_rows = g.rows | selectattr('asset.divisible') | list %}
-      {% if rf_rows %}
-      <details class="pc-memory mt-4 pt-3 border-t border-white/[0.06]">
-        <summary>
-          <i class="mdi mdi-tune-variant"></i>
-          <span>Parâmetros de Renda Fixa (custo aplicado, indexador e CDI)</span>
-        </summary>
-        <div class="pc-memory-body space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
-            <span class="text-[11px] text-muted">
-              Defina custo aplicado, indexador (CDI/IPCA/PRE), taxa (%) e data inicial para cálculo CETIP automático.
-            </span>
-            <div class="flex items-center gap-2">
-              <div id="rf-recalc-msg">
-                {% if recent_jobs and recent_jobs.get('rf_cdi') %}
-                  {% with job = recent_jobs.get('rf_cdi') %}{% include "partials/job_status.html" %}{% endwith %}
-                {% endif %}
-              </div>
-              <button type="button" hx-post="/renda-fixa/recalcular" hx-target="#rf-recalc-msg"
-                      class="inline-flex items-center gap-1.5 bg-surface hover:bg-hero border border-white/[0.12] text-offwhite px-2.5 py-1 text-[11px] transition-colors">
-                <i class="mdi mdi-refresh text-sage text-xs leading-none"></i>
-                <span>Recalcular RF via CDI</span>
-              </button>
-            </div>
-          </div>
-          {% for r in rf_rows %}{% set a = r.asset %}{% set rf_aud = (rf_audits or {}).get(a.id) %}
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-            <div class="min-w-0">
-              <div class="pc-kicker">Ativo RF</div>
-              <div class="text-xs font-medium text-offwhite truncate mt-1" title="{{ a.ticker }}">{{ a.ticker }}</div>
-            </div>
-            <label class="block">
-              <span class="pc-kicker block mb-1">Custo aplicado (R$)</span>
-              <input name="principal_cost"
-                     value="{{ '%.2f'|format(a.principal_cost) if a.principal_cost is not none else '' }}"
-                     placeholder="ex: 753,17"
-                     hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                     class="num w-full bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
-            </label>
-            <label class="block">
-              <span class="pc-kicker block mb-1">Indexador</span>
-              <select name="rf_indexer"
-                      hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                      class="w-full bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
-                <option value="" {{ 'selected' if not a.rf_indexer else '' }}>—</option>
-                {% for idx_opt in ('CDI', 'IPCA', 'PRE') %}
-                <option value="{{ idx_opt }}" {{ 'selected' if a.rf_indexer == idx_opt else '' }}>{{ idx_opt }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <label class="block">
-              <span class="pc-kicker block mb-1">Taxa (% indexador)</span>
-              <input name="rf_rate_pct"
-                     value="{{ '%g'|format(a.rf_rate_pct) if a.rf_rate_pct is not none else '' }}"
-                     placeholder="ex: 100"
-                     hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                     class="num w-full bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
-            </label>
-            <label class="block">
-              <span class="pc-kicker block mb-1">Data inicial</span>
-              <input type="date" name="rf_start_date"
-                     value="{{ a.rf_start_date.isoformat() if a.rf_start_date else '' }}"
-                     hx-post="/ativos/{{ a.id }}" hx-trigger="change" hx-swap="none"
-                     class="num w-full bg-deep border border-white/[0.10] focus:border-marine px-2.5 py-1.5 text-xs text-offwhite">
-            </label>
-          </div>
-          {% if rf_aud %}
-          <div class="text-[11px] font-mono text-muted pb-2 border-b border-white/[0.06] flex flex-wrap gap-x-4 gap-y-1">
-            <span>Bruto: <strong class="text-offwhite" data-sensitive>{{ rf_aud.gross_balance_brl|brl }}</strong></span>
-            <span>Líquido est.: <strong class="text-sage" data-sensitive>{{ rf_aud.net_balance_brl|brl }}</strong></span>
-            <span>
-              Tributação:
-              {% if rf_aud.is_tax_exempt %}
-                <strong class="text-sage">Isento (LCI/LCA/CRI/CRA)</strong>
-              {% elif rf_aud.days_elapsed is not none %}
-                IOF {{ '%.0f%%'|format(rf_aud.iof_rate_pct) }} · IR {{ '%.1f%%'|format(rf_aud.ir_rate_pct)|replace('.', ',') }} (<span data-sensitive>{{ (rf_aud.iof_brl + rf_aud.ir_brl)|brl }}</span> · {{ rf_aud.days_elapsed }}d)
-              {% else %}
-                Informe data inicial para calcular IOF/IR
-              {% endif %}
-            </span>
-          </div>
-          {% endif %}
-          {% endfor %}
-        </div>
-      </details>
-      {% endif %}
     </div>
     {% endfor %}
-    <p class="text-xs text-muted">Peso = participação relativa dentro da classe (0 = não aportar). "Em revisão" congela o ativo: sem aporte e sem sugestão de venda.</p>
+    <p class="text-xs text-muted">Para ajustar pesos, sub-metas, veículos ou parâmetros de Renda Fixa em lote, use o lápis na linha ou <a href="/metas?aba=ativos" class="text-offwhite underline">Estratégia › Configurar Ativos</a>.</p>
   </section>
 
   <script>

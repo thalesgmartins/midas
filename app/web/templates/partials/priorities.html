@@ -4,7 +4,7 @@
     <div class="bg-deep border border-white/[0.10] p-4 flex flex-col justify-between">
       <div class="flex items-center justify-between gap-2">
         <span class="pc-kicker">#{{ loop.index }} Prioridade</span>
-        <span class="text-[11px] px-1.5 py-0.5 bg-surface text-muted border border-white/[0.08]">{{ b.class_name }}</span>
+        <span class="text-[11px] px-1.5 py-0.5 bg-surface text-muted border border-white/[0.08] truncate max-w-[65%]" title="{{ b.hierarchy_path or b.class_name }}">{{ b.hierarchy_path or b.class_name }}</span>
       </div>
       <div class="mt-3">
         <div class="pc-mono text-base font-medium text-offwhite truncate" title="{{ b.ticker }}">{{ b.ticker }}</div>

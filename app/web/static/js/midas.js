@@ -614,6 +614,10 @@
       for (var ot = 0; ot < openTips.length; ot++) {
         openTips[ot].classList.remove("is-tip-open");
       }
+      var drawer = document.getElementById("asset-edit-drawer");
+      if (drawer && drawer.innerHTML) {
+        drawer.innerHTML = "";
+      }
       return;
     }
     if (isEditableTarget(ev.target)) return;
@@ -660,6 +664,7 @@
     var target = ev.target || document;
     initDropdowns(target);
     applyPrivacyToRoot(target);
+    initQuickFilters();
   });
 
   document.addEventListener("htmx:oobAfterSwap", function (ev) {
@@ -914,4 +919,9 @@
     document.addEventListener("htmx:responseError", finish);
     document.addEventListener("htmx:sendError", finish);
   }
+
+  window.midasCloseAssetDrawer = function () {
+    var drawer = document.getElementById("asset-edit-drawer");
+    if (drawer) drawer.innerHTML = "";
+  };
 })();

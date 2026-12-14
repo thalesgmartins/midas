@@ -46,13 +46,17 @@
         </div>
         <i class="mdi mdi-briefcase-outline text-xl text-muted group-hover:text-offwhite transition-colors"></i>
       </a>
-      {% if concentration_alerts %}
+      {% if concentration_alerts or pulverization_alerts %}
       {% set has_crit = concentration_alerts|selectattr('severity', 'equalto', 'critico')|list|length > 0 %}
       <a href="/risco#guardrails"
          class="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] {{ 'text-rose-400' if has_crit else 'text-amber-400' }} hover:text-offwhite transition-colors">
         <span class="inline-flex items-center gap-1.5 num">
           <i class="mdi mdi-shield-alert-outline text-sm leading-none"></i>
-          <span>{{ concentration_alerts|length }} {{ 'alerta de concentração' if concentration_alerts|length == 1 else 'alertas de concentração' }}</span>
+          {% if concentration_alerts %}
+            <span>{{ concentration_alerts|length }} {{ 'alerta de concentração' if concentration_alerts|length == 1 else 'alertas de concentração' }}</span>
+          {% else %}
+            <span>{{ pulverization_alerts|length }} {{ 'alerta anti-pulverização' if pulverization_alerts|length == 1 else 'alertas anti-pulverização' }}</span>
+          {% endif %}
         </span>
         <span class="text-muted">Ver em Risco →</span>
       </a>
@@ -108,16 +112,33 @@
     <!-- Coluna Direita (35%): Alocação e Acesso Rápido -->
     <div class="xl:col-span-4 space-y-5">
       <div class="pc-frame p-5">
-        <div class="flex items-center justify-between mb-3 pb-3 border-b border-white/[0.08]">
+        <div class="flex items-center justify-between gap-2 mb-3 pb-3 border-b border-white/[0.08]">
           <div>
             <div class="pc-kicker">Bullet Chart · Bandas</div>
             <h2 class="text-sm font-semibold text-offwhite mt-0.5">Alocação por Classe</h2>
           </div>
-          <a href="/metas" class="text-xs text-muted hover:text-offwhite underline">Ajustar</a>
+          <div class="flex items-center gap-2">
+            {% if sub_bands_chart %}
+            <div class="inline-flex bg-deep border border-white/[0.10] p-0.5 text-[11px]">
+              <button type="button" id="btn-bullet-macro"
+                      onclick="document.getElementById('bullet-macro').classList.remove('hidden');document.getElementById('bullet-sub').classList.add('hidden');this.classList.add('bg-hero','text-offwhite');document.getElementById('btn-bullet-sub').classList.remove('bg-hero','text-offwhite');"
+                      class="px-2 py-0.5 bg-hero text-offwhite">Macros</button>
+              <button type="button" id="btn-bullet-sub"
+                      onclick="document.getElementById('bullet-macro').classList.add('hidden');document.getElementById('bullet-sub').classList.remove('hidden');this.classList.add('bg-hero','text-offwhite');document.getElementById('btn-bullet-macro').classList.remove('bg-hero','text-offwhite');"
+                      class="px-2 py-0.5 text-muted hover:text-offwhite">Sub-metas</button>
+            </div>
+            {% endif %}
+            <a href="/metas" class="text-xs text-muted hover:text-offwhite underline">Ajustar</a>
+          </div>
         </div>
         {% if bands_chart %}
-        <div class="overflow-x-auto">
+        <div id="bullet-macro" class="overflow-x-auto">
           {{ bands_chart.svg|safe }}
+        </div>
+        {% endif %}
+        {% if sub_bands_chart %}
+        <div id="bullet-sub" class="hidden overflow-x-auto">
+          {{ sub_bands_chart.svg|safe }}
         </div>
         {% endif %}
         <div class="mt-3 pt-3 border-t border-white/[0.06] flex flex-wrap items-center gap-3 text-[11px] text-muted">
