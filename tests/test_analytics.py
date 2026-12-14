@@ -634,3 +634,42 @@ def test_build_risk_report_class_rc_includes_rf_zero_and_dashboard_badge() -> No
         assert risco.status_code == 200
         assert 'id="guardrails"' in risco.text
         assert "CONC3" in risco.text
+
+
+def test_build_risk_report_uses_real_cdi_and_exposes_provenance() -> None:
+    """build_risk_report usa ^CDI real quando disponível e expõe metadados Ward."""
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cls.id,
+                quantity=10.0,
+                current_price=25.0,
+            )
+        )
+        start = date(2026, 1, 2)
+        px = 20.0
+        cdi_acc = 100.0
+        for i in range(30):
+            d = start + timedelta(days=i)
+            px *= 1.01 if i % 2 == 0 else 0.992
+            cdi_acc *= 1.0005
+            session.add(PricePoint(ticker="BBAS3", ref_date=d, close=round(px, 4)))
+            session.add(PricePoint(ticker="^CDI", ref_date=d, close=round(cdi_acc, 6)))
+        session.commit()
+
+        rep = build_risk_report(session)
+        assert rep.has_history is True
+        assert rep.rf_source == "bcb_sgs_12_cdi"
+        assert rep.window_start == (start + timedelta(days=1)).isoformat()
+        assert rep.window_end == (start + timedelta(days=29)).isoformat()
+        assert rep.excluded_tickers == []
+        assert rep.shrinkage_applied is False
+        assert rep.var_horizon_trading_days == 21
+        assert rep.bootstrap_simulations == 1000
+        assert rep.bootstrap_seed == 99

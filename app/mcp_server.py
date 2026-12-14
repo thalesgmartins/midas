@@ -214,19 +214,25 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
         return api.request_json("GET", f"/api/v1/assets/{encoded}")
 
     @mcp.tool()
-    def midas_portfolio_risk(risk_free_annual: float = 0.105) -> dict[str, object]:
+    def midas_portfolio_risk(
+        risk_free_annual: float | None = None,
+    ) -> dict[str, object]:
         """Retorna análise de risco, correlação e auditorias Sharpe/Sortino/TWR.
 
         Args:
-            risk_free_annual: Taxa livre de risco anual decimal (ex.: 0.105 = 10,5%).
+            risk_free_annual: Taxa livre de risco anual decimal opcional (ex.:
+                0.105 = 10,5%). Quando omitida, usa a série real do CDI (BCB SGS 12).
 
         Returns:
             Volatilidade, drawdown, VaR 30d, Beta, correlação e métricas auditáveis.
         """
+        params: dict[str, str | int | float | bool] | None = (
+            {"rf": risk_free_annual} if risk_free_annual is not None else None
+        )
         return api.request_json(
             "GET",
             "/api/v1/portfolio/risk",
-            params={"rf": risk_free_annual},
+            params=params,
         )
 
     @mcp.tool()
@@ -340,12 +346,18 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
     @mcp.tool()
     def midas_ledger_transactions(
         ticker: str | None = None,
+        tx_type: str | None = None,
+        source: str | None = None,
+        offset: int = 0,
         limit: int = 100,
     ) -> dict[str, object]:
         """Lista movimentações registradas no ledger (compras, vendas, aportes).
 
         Args:
             ticker: Filtro opcional por código do ativo.
+            tx_type: Filtro opcional por tipo (``buy``, ``sell``, ``deposit``, etc.).
+            source: Filtro opcional por origem (``pluggy``, ``b3_extrato``, ``aporte``).
+            offset: Deslocamento inicial para paginação.
             limit: Máximo de transações retornadas (1 a 500).
 
         Returns:
@@ -354,7 +366,23 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
         params: dict[str, str | int | float | bool] = {"limit": limit}
         if ticker and ticker.strip():
             params["ticker"] = ticker.strip()
+        if tx_type and tx_type.strip():
+            params["tx_type"] = tx_type.strip().lower()
+        if source and source.strip():
+            params["source"] = source.strip()
+        if offset > 0:
+            params["offset"] = offset
         return api.request_json("GET", "/api/v1/ledger/transactions", params=params)
+
+    @mcp.tool()
+    def midas_ledger_reconciliation() -> dict[str, object]:
+        """Compara custódia atual da carteira com posição e PM fiscal do ledger.
+
+        Returns:
+            Resumo e itens por ativo com divergências de quantidade/PM/principal
+            e lucro realizado acumulado.
+        """
+        return api.request_json("GET", "/api/v1/ledger/reconciliation")
 
     @mcp.tool()
     def midas_ledger_income(

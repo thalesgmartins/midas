@@ -49,14 +49,14 @@
         <input name="target_{{ c.id }}"
                value="{{ '%g'|format(c.target_pct) }}"
                data-role="target"
-               class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite">
+               class="w-full pc-tap-target num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite">
       </label>
 
       <label class="block">
         <span class="pc-metas-mobile-label pc-kicker block mb-1">Regra da Banda</span>
         <select name="mode_{{ c.id }}"
                 data-role="mode"
-                class="w-full bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-xs text-offwhite">
+                class="w-full pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-xs text-offwhite">
           <option value="pp" {{ 'selected' if not is_hd else '' }}>Fixa (p.p.)</option>
           <option value="half_double" {{ 'selected' if is_hd else '' }}>Metade / Dobro (½×–2×)</option>
         </select>
@@ -68,7 +68,7 @@
                value="{{ '%g'|format(eff_down) }}"
                data-role="down"
                {{ 'disabled' if is_hd else '' }}
-               class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
+               class="w-full pc-tap-target num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2.5 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
       </label>
 
       <label class="block">
@@ -77,7 +77,7 @@
                value="{{ '%g'|format(eff_up) }}"
                data-role="up"
                {{ 'disabled' if is_hd else '' }}
-               class="w-full num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
+               class="w-full pc-tap-target num bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-2 py-2 text-sm text-offwhite {{ 'opacity-60' if is_hd else '' }}">
       </label>
 
       <div class="pc-metas-range">
@@ -99,7 +99,7 @@
           {{ '%g'|format(init_sum|round(1))|replace('.', ',') }}%
         </span>
       </div>
-      <button type="submit" class="pc-btn-primary px-5 py-2.5 text-sm">
+      <button type="submit" class="pc-btn-primary pc-tap-target w-full sm:w-auto px-5 py-2.5 text-sm">
         Salvar metas
       </button>
     </div>

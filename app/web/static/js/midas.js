@@ -610,6 +610,10 @@
       for (var t = 0; t < hoveredTips.length; t++) {
         hoveredTips[t].classList.add("pc-tip-dismissed");
       }
+      var openTips = document.querySelectorAll(".pc-tip.is-tip-open");
+      for (var ot = 0; ot < openTips.length; ot++) {
+        openTips[ot].classList.remove("is-tip-open");
+      }
       return;
     }
     if (isEditableTarget(ev.target)) return;
@@ -706,6 +710,77 @@
     showToast(detail.message || "", detail.variant || "success");
   });
 
+  function clampTooltipShift(tipEl) {
+    if (!tipEl || !tipEl.getBoundingClientRect) return;
+    tipEl.style.setProperty("--pc-tip-shift", "0px");
+    var pos = tipEl.getAttribute("data-tip-pos") || "";
+    if (pos === "left" || pos === "right") return;
+    var rect = tipEl.getBoundingClientRect();
+    var vw = window.innerWidth || document.documentElement.clientWidth || 390;
+    var halfW = Math.min(240, vw - 24) / 2;
+    var center = rect.left + rect.width / 2;
+    var shift = 0;
+    if (center - halfW < 12) {
+      shift = 12 - (center - halfW);
+    } else if (center + halfW > vw - 12) {
+      shift = (vw - 12) - (center + halfW);
+    }
+    tipEl.style.setProperty("--pc-tip-shift", Math.round(shift) + "px");
+  }
+
+  function closeAllTouchTips(exceptEl) {
+    var openTips = document.querySelectorAll(".pc-tip.is-tip-open");
+    for (var i = 0; i < openTips.length; i++) {
+      if (openTips[i] !== exceptEl) {
+        openTips[i].classList.remove("is-tip-open");
+      }
+    }
+  }
+
+  document.addEventListener(
+    "mouseenter",
+    function (ev) {
+      var target = ev.target;
+      if (target && target.closest) {
+        var tipEl = target.closest(".pc-tip[data-tip]");
+        if (tipEl) clampTooltipShift(tipEl);
+      }
+    },
+    true
+  );
+
+  document.addEventListener(
+    "focusin",
+    function (ev) {
+      var target = ev.target;
+      if (target && target.closest) {
+        var tipEl = target.closest(".pc-tip[data-tip]");
+        if (tipEl) clampTooltipShift(tipEl);
+      }
+    },
+    true
+  );
+
+  document.addEventListener("click", function (ev) {
+    var tipEl = ev.target && ev.target.closest ? ev.target.closest(".pc-tip[data-tip]") : null;
+    if (!tipEl) {
+      closeAllTouchTips(null);
+      return;
+    }
+    var isTouchLike =
+      window.matchMedia &&
+      (window.matchMedia("(hover: none)").matches || window.innerWidth < 768);
+    if (!isTouchLike) return;
+    var wasOpen = tipEl.classList.contains("is-tip-open");
+    closeAllTouchTips(tipEl);
+    if (wasOpen) {
+      tipEl.classList.remove("is-tip-open");
+    } else {
+      clampTooltipShift(tipEl);
+      tipEl.classList.add("is-tip-open");
+    }
+  });
+
   document.addEventListener(
     "mouseleave",
     function (ev) {
@@ -748,9 +823,21 @@
           var cls = classEl ? classEl.value : "";
           var st = statusEl ? statusEl.value : "";
           var rows = document.querySelectorAll('[data-filter-row="' + scope + '"]');
+          var totalKeys = {};
+          var totalKeyCount = 0;
+          var visibleKeys = {};
           var visible = 0;
+          var hasKeys = false;
           for (var r = 0; r < rows.length; r++) {
             var row = rows[r];
+            var fKey = row.getAttribute("data-filter-key");
+            if (fKey) {
+              hasKeys = true;
+              if (!totalKeys[fKey]) {
+                totalKeys[fKey] = true;
+                totalKeyCount += 1;
+              }
+            }
             var hay = (row.getAttribute("data-search") || "").toLowerCase();
             var rCls = row.getAttribute("data-class") || "";
             var rSt = row.getAttribute("data-status") || "";
@@ -759,8 +846,18 @@
               (!cls || rCls === cls) &&
               (!st || rSt === st);
             row.classList.toggle("hidden", !ok);
-            if (ok) visible += 1;
+            if (ok) {
+              if (fKey) {
+                if (!visibleKeys[fKey]) {
+                  visibleKeys[fKey] = true;
+                  visible += 1;
+                }
+              } else {
+                visible += 1;
+              }
+            }
           }
+          var totalCount = hasKeys ? totalKeyCount : rows.length;
           var groups = document.querySelectorAll('[data-quick-group="' + scope + '"]');
           for (var g = 0; g < groups.length; g++) {
             var grp = groups[g];
@@ -770,7 +867,7 @@
             grp.classList.toggle("hidden", !anyVis);
           }
           if (countEl) {
-            countEl.textContent = visible + " / " + rows.length + " visíveis";
+            countEl.textContent = visible + " / " + totalCount + " visíveis";
           }
         }
 

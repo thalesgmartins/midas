@@ -1,0 +1,72 @@
+<form hx-post="{{ '/evolucao/proventos/' ~ ev.id if ev else '/evolucao/proventos' }}"
+      hx-target="#ledger-editor-slot"
+      hx-swap="innerHTML"
+      class="bg-deep border border-white/[0.12] p-4 mb-5 space-y-4">
+  <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+    <div>
+      <div class="pc-kicker">{{ 'Editar Provento' if ev else 'Novo Provento Manual' }}</div>
+      <p class="text-[11px] text-muted mt-0.5">Registra rendimento líquido e atualiza séries de renda e TWR.</p>
+    </div>
+    <button type="button"
+            onclick="var s=document.getElementById('ledger-editor-slot');if(s)s.innerHTML='';"
+            class="pc-tap-target px-2.5 py-1.5 text-xs text-muted hover:text-offwhite border border-white/[0.08] bg-surface">
+      Fechar
+    </button>
+  </div>
+
+  {% if error_msg %}
+  <div class="px-3 py-2 border border-amber-400/40 bg-amber-400/10 text-xs text-amber-300">{{ error_msg }}</div>
+  {% endif %}
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+    <label class="block">
+      <span class="pc-kicker block mb-1">Tipo de Provento</span>
+      <select name="income_type" class="pc-tap-target w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+        {% set cur_inc = ev.income_type.value if ev else 'dividendo' %}
+        {% for val, lbl in [
+          ('dividendo', 'Dividendo'),
+          ('jcp', 'JCP'),
+          ('rendimento_fii', 'Rendimento FII'),
+          ('outros', 'Outros')
+        ] %}
+        <option value="{{ val }}" {{ 'selected' if cur_inc == val else '' }}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Ativo / Ticker</span>
+      <input name="ticker" required value="{{ ev.ticker if ev else '' }}" placeholder="Ex: HGLG11"
+             class="pc-tap-target num uppercase w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Data Pagamento</span>
+      <input type="date" name="pay_date" required value="{{ ev.pay_date.isoformat() if ev else default_date }}"
+             class="pc-tap-target num w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Valor Líquido (R$)</span>
+      <input name="net_amount" required value="{{ '%.2f'|format(ev.net_amount) if ev else '' }}" placeholder="Ex: 12,50"
+             class="pc-tap-target num w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+  </div>
+
+  <label class="block text-xs">
+    <span class="pc-kicker block mb-1">Observações (opcional)</span>
+    <input name="notes" value="{{ ev.notes if ev else '' }}" placeholder="Ex: Rendimento mensal FII"
+           class="pc-tap-target w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+  </label>
+
+  <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-white/[0.06]">
+    <button type="button"
+            onclick="var s=document.getElementById('ledger-editor-slot');if(s)s.innerHTML='';"
+            class="pc-tap-target px-4 py-2 text-xs bg-surface hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite">
+      Cancelar
+    </button>
+    <button type="submit" class="pc-btn-primary pc-tap-target px-5 py-2 text-xs">
+      {{ 'Salvar alterações' if ev else 'Registrar provento' }}
+    </button>
+  </div>
+</form>

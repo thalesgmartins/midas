@@ -1,0 +1,102 @@
+<form hx-post="{{ '/evolucao/transacoes/' ~ tx.id if tx else '/evolucao/transacoes' }}"
+      hx-target="#ledger-editor-slot"
+      hx-swap="innerHTML"
+      class="bg-deep border border-white/[0.12] p-4 mb-5 space-y-4">
+  <div class="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+    <div>
+      <div class="pc-kicker">{{ 'Editar Movimentação' if tx else 'Nova Movimentação Manual' }}</div>
+      <p class="text-[11px] text-muted mt-0.5">Recalcula PM fiscal em ativos RV e reconstrói a curva TWR.</p>
+    </div>
+    <button type="button"
+            onclick="var s=document.getElementById('ledger-editor-slot');if(s)s.innerHTML='';"
+            class="pc-tap-target px-2.5 py-1.5 text-xs text-muted hover:text-offwhite border border-white/[0.08] bg-surface">
+      Fechar
+    </button>
+  </div>
+
+  {% if error_msg %}
+  <div class="px-3 py-2 border border-amber-400/40 bg-amber-400/10 text-xs text-amber-300">{{ error_msg }}</div>
+  {% endif %}
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+    <label class="block">
+      <span class="pc-kicker block mb-1">Operação</span>
+      <select name="tx_type" class="pc-tap-target w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+        {% set cur_type = tx.tx_type.value if tx else 'buy' %}
+        {% for val, lbl in [
+          ('buy', 'Compra'),
+          ('sell', 'Venda'),
+          ('deposit', 'Aporte RF'),
+          ('withdraw', 'Resgate RF'),
+          ('split', 'Split (Desdobramento)'),
+          ('inplit', 'Inplit (Grupamento)'),
+          ('amortization', 'Amortização (FII)'),
+          ('bonus', 'Bonificação')
+        ] %}
+        <option value="{{ val }}" {{ 'selected' if cur_type == val else '' }}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Ativo / Ticker</span>
+      <input name="ticker" required value="{{ tx.ticker if tx else '' }}" placeholder="Ex: BBAS3"
+             class="pc-tap-target num uppercase w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Classe</span>
+      <input name="asset_class" value="{{ tx.asset_class if tx else 'Ações' }}" placeholder="Ações, FIIs, Renda Fixa..."
+             class="pc-tap-target w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Data</span>
+      <input type="date" name="trade_date" required value="{{ tx.trade_date.isoformat() if tx else default_date }}"
+             class="pc-tap-target num w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Quantidade / Fator</span>
+      <input name="quantity" value="{{ '%g'|format(tx.quantity) if tx and tx.quantity else '' }}" placeholder="Ex: 10"
+             oninput="var f=this.form;var q=parseFloat((f.quantity.value||'').replace(',','.'))||0;var p=parseFloat((f.unit_price.value||'').replace(',','.'))||0;if(q>0&&p>0&&['buy','sell'].indexOf(f.tx_type.value)!==-1){f.total_amount.value=(q*p).toFixed(2).replace('.',',');}"
+             class="pc-tap-target num w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Preço Un. / Fator Split</span>
+      <input name="unit_price" value="{{ '%g'|format(tx.unit_price) if tx and tx.unit_price else '' }}" placeholder="Ex: 25,50"
+             oninput="var f=this.form;var q=parseFloat((f.quantity.value||'').replace(',','.'))||0;var p=parseFloat((f.unit_price.value||'').replace(',','.'))||0;if(q>0&&p>0&&['buy','sell'].indexOf(f.tx_type.value)!==-1){f.total_amount.value=(q*p).toFixed(2).replace('.',',');}"
+             class="pc-tap-target num w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Taxas (R$)</span>
+      <input name="fees" value="{{ '%.2f'|format(tx.fees) if tx and tx.fees else '0,00' }}" placeholder="0,00"
+             class="pc-tap-target num w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+
+    <label class="block">
+      <span class="pc-kicker block mb-1">Total (R$)</span>
+      <input name="total_amount" value="{{ '%.2f'|format(tx.total_amount) if tx else '' }}" placeholder="Auto ou valor"
+             class="pc-tap-target num w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+    </label>
+  </div>
+
+  <label class="block text-xs">
+    <span class="pc-kicker block mb-1">Observações (opcional)</span>
+    <input name="notes" value="{{ tx.notes if tx else '' }}" placeholder="Ex: Compra mensal corretora Inter / Split 1:2"
+           class="pc-tap-target w-full bg-surface border border-white/[0.10] px-2.5 py-2 text-xs text-offwhite">
+  </label>
+
+  <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-white/[0.06]">
+    <button type="button"
+            onclick="var s=document.getElementById('ledger-editor-slot');if(s)s.innerHTML='';"
+            class="pc-tap-target px-4 py-2 text-xs bg-surface hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite">
+      Cancelar
+    </button>
+    <button type="submit" class="pc-btn-primary pc-tap-target px-5 py-2 text-xs">
+      {{ 'Salvar alterações' if tx else 'Registrar movimentação' }}
+    </button>
+  </div>
+</form>

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hmac
 import logging
+from typing import Annotated
 
 import orjson
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -117,12 +118,17 @@ async def pluggy_webhook(request: Request) -> Response:
     )
 
 
+async def _get_raw_body(request: Request) -> bytes:
+    """Lê o corpo bruto da requisição sem bloquear o event loop."""
+    return await request.body()
+
+
 @router.post("/api/pluggy/connect-token")
-async def pluggy_connect_token(request: Request) -> Response:
+def pluggy_connect_token(raw: Annotated[bytes, Depends(_get_raw_body)]) -> Response:
     """Gera ``accessToken`` para inicializar o Pluggy Connect Widget no browser.
 
     Args:
-        request: Requisição HTTP (aceita corpo JSON opcional com ``clientUserId``).
+        raw: Corpo JSON bruto opcional (com ``clientUserId``).
 
     Returns:
         Resposta JSON ``{"accessToken": "..."}``.
@@ -137,7 +143,6 @@ async def pluggy_connect_token(request: Request) -> Response:
         )
 
     client_user_id = "midas-owner"
-    raw = await request.body()
     if raw.strip():
         try:
             body_data = orjson.loads(raw)

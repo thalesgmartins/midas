@@ -2,7 +2,7 @@
 {% set rec = item.record %}{% set v = item.valuation %}
 <tr class="hover:bg-white/[0.03] transition-colors">
   <td class="py-3 text-center">
-    <button hx-post="/screener/{{ rec.id }}/watchlist" title="Alternar na Watchlist"
+    <button id="wl-btn-{{ rec.id }}" hx-post="/screener/{{ rec.id }}/watchlist" title="Alternar na Watchlist"
             class="text-base leading-none transition-colors {{ 'text-amber-400' if rec.in_watchlist else 'text-muted/40 hover:text-offwhite' }}">
       <i class="mdi {{ 'mdi-star' if rec.in_watchlist else 'mdi-star-outline' }}"></i>
     </button>
@@ -84,7 +84,7 @@
 {% if has_more %}
 <tr id="screener-more">
   <td colspan="10" class="py-4 text-center">
-    <button type="button"
+    <button id="screener-more-btn" type="button"
             hx-get="/screener?classe={{ classe|urlencode }}&amp;escopo={{ escopo|urlencode }}&amp;segmento={{ segmento|urlencode }}&amp;page={{ page + 1 }}"
             hx-target="#screener-more"
             hx-swap="outerHTML"
@@ -99,4 +99,16 @@
 <span id="screener-counter" hx-swap-oob="true" class="pc-kicker">
   Exibindo <strong class="num text-offwhite">{{ shown_count }}</strong> de <strong class="num text-offwhite">{{ total_items }}</strong> {{ 'ativo' if total_items == 1 else 'ativos' }}
 </span>
+<div id="screener-cards-list" hx-swap-oob="beforeend">
+  {% include "partials/screener_cards.html" %}
+</div>
+<div id="screener-cards-more" hx-swap-oob="true">
+  {% if has_more %}
+  <button type="button"
+          onclick="var btn=document.getElementById('screener-more-btn');if(btn)btn.click();"
+          class="w-full pc-tap-target px-4 py-2.5 bg-surface hover:bg-hero border border-white/[0.12] text-xs font-medium text-offwhite transition-colors">
+    Ver mais (<span class="num">{{ remaining_count }}</span>)
+  </button>
+  {% endif %}
+</div>
 {% endif %}

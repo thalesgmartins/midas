@@ -746,11 +746,126 @@ def test_record_daily_snapshot_accumulates_net_flow_across_skipped_days() -> Non
         )
         session.commit()
 
-        # Sync em 04/12: patrimônio=2000, fluxo acumulado=1000 -> cota=100
+        # Sync em 04/12: patrimônio=2000, fluxo operacional=1000, provento=15 ->
+        # net_flow_eff = 1000 - 15 = 985 -> retorno = (2000 - 985)/1000 - 1 = +1.5%
         snap = pluggy_sync.record_daily_snapshot(session, ref_date=date(2026, 12, 4))
-        assert snap.net_flow == pytest.approx(1000.0)
+        assert snap.net_flow == pytest.approx(985.0)
         assert snap.income_received == pytest.approx(15.0)
-        assert snap.quota_value == pytest.approx(100.0)
+        assert snap.quota_value == pytest.approx(101.5)
+
+
+def test_reinvested_dividend_no_double_count_and_pluggy_unit_price_guard() -> None:
+    """Provento reinvestido anula fluxo na cota e Pluggy não salva value como preço."""
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cls.id,
+                quantity=11.0,
+                avg_price=100.0,
+                current_price=100.0,
+            )
+        )
+        session.add(
+            PortfolioSnapshot(
+                ref_date=date(2026, 12, 1),
+                total_value=1000.0,
+                net_flow=0.0,
+                quota_value=100.0,
+                created_at=now,
+            )
+        )
+        # Recebeu 100 de dividendo e reinvestiu em 1 cota a 100 -> cota 110
+        session.add(
+            IncomeEvent(
+                external_id="inc-reinv",
+                ticker="BBAS3",
+                income_type=IncomeType.DIVIDENDO,
+                pay_date=date(2026, 12, 2),
+                net_amount=100.0,
+                source="manual",
+                created_at=now,
+            )
+        )
+        session.add(
+            Transaction(
+                external_id="tx-reinv",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 12, 2),
+                quantity=1.0,
+                unit_price=100.0,
+                total_amount=100.0,
+                fees=0.0,
+                source="manual",
+                created_at=now,
+            )
+        )
+        session.commit()
+        snap = pluggy_sync.record_daily_snapshot(session, ref_date=date(2026, 12, 2))
+        assert snap.net_flow == pytest.approx(0.0)
+        assert snap.quota_value == pytest.approx(110.0)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth":
+            return httpx.Response(200, content=orjson.dumps({"apiKey": "k-px"}))
+        if request.url.path == "/investments":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "totalPages": 1,
+                        "results": [
+                            # value = valor total (350.0) p/ 10 cotas -> preço 35.0
+                            {
+                                "id": "inv-tot",
+                                "type": "EQUITY",
+                                "subtype": "STOCK",
+                                "code": "PETR4",
+                                "quantity": 10,
+                                "value": 350.0,
+                                "balance": 350.0,
+                                "status": "ACTIVE",
+                            },
+                            # unitPrice explícito prevalece sobre value
+                            {
+                                "id": "inv-unit",
+                                "type": "EQUITY",
+                                "subtype": "STOCK",
+                                "code": "VALE3",
+                                "quantity": 5,
+                                "unitPrice": 62.5,
+                                "value": 312.5,
+                                "balance": 312.5,
+                                "status": "ACTIVE",
+                            },
+                        ],
+                    }
+                ),
+            )
+        return httpx.Response(200, content=orjson.dumps({"results": []}))
+
+    with (
+        patch("app.core.config.PLUGGY_CLIENT_ID", "cli-1"),
+        patch("app.core.config.PLUGGY_CLIENT_SECRET", "sec-1"),
+        patch("app.core.config.PLUGGY_ITEM_ID", "item-px"),
+        Session(engine) as session,
+    ):
+        pluggy_sync.sync_from_pluggy(session, transport=httpx.MockTransport(handler))
+        petr = session.exec(select(Asset).where(Asset.ticker == "PETR4")).first()
+        vale = session.exec(select(Asset).where(Asset.ticker == "VALE3")).first()
+
+    assert petr is not None and petr.current_price == pytest.approx(35.0)
+    assert vale is not None and vale.current_price == pytest.approx(62.5)
 
 
 def test_rebuild_portfolio_snapshots_empty_ledger_returns_zero() -> None:
@@ -1112,3 +1227,264 @@ def test_sync_from_pluggy_falls_back_to_pluggy_qty_without_positive_ledger(
     assert wizc is not None
     assert wizc.quantity == pytest.approx(20.0)
     assert "Ledger zerado para WIZC3" in caplog.text
+
+
+def test_corporate_events_split_factor_inplit_and_amortization() -> None:
+    """Valida SPLIT por fator, INPLIT divisor e AMORTIZATION em custo e TWR."""
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls_ac = AssetClass(name="Ações", target_pct=50.0, sort_order=1)
+        cls_fii = AssetClass(name="FIIs", target_pct=50.0, sort_order=2)
+        session.add(cls_ac)
+        session.add(cls_fii)
+        session.commit()
+        session.refresh(cls_ac)
+        session.refresh(cls_fii)
+        assert cls_ac.id is not None and cls_fii.id is not None
+
+        session.add(
+            Asset(
+                ticker="WEGE3",
+                asset_class_id=cls_ac.id,
+                quantity=0.0,
+                avg_price=0.0,
+                current_price=10.0,
+            )
+        )
+        session.add(
+            Asset(
+                ticker="HGLG11",
+                asset_class_id=cls_fii.id,
+                quantity=0.0,
+                avg_price=0.0,
+                current_price=150.0,
+            )
+        )
+
+        # WEGE3: compra 10 @ 100 -> split 10x (100 @ 10) -> inplit 5x (20 @ 50)
+        session.add_all(
+            [
+                Transaction(
+                    external_id="corp-buy-1",
+                    ticker="WEGE3",
+                    asset_class="Ações",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 1, 5),
+                    quantity=10.0,
+                    unit_price=100.0,
+                    total_amount=1000.0,
+                    fees=0.0,
+                    source="manual",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="corp-split-1",
+                    ticker="WEGE3",
+                    asset_class="Ações",
+                    tx_type=TransactionType.SPLIT,
+                    trade_date=date(2026, 1, 10),
+                    quantity=0.0,
+                    unit_price=10.0,
+                    total_amount=0.0,
+                    fees=0.0,
+                    source="manual",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="corp-inplit-1",
+                    ticker="WEGE3",
+                    asset_class="Ações",
+                    tx_type=TransactionType.INPLIT,
+                    trade_date=date(2026, 1, 15),
+                    quantity=0.0,
+                    unit_price=5.0,
+                    total_amount=0.0,
+                    fees=0.0,
+                    source="manual",
+                    created_at=now,
+                ),
+                # HGLG11: compra 10 @ 160 -> amortização de 100 -> PM cai p/ 150
+                Transaction(
+                    external_id="corp-fii-buy",
+                    ticker="HGLG11",
+                    asset_class="FIIs",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 1, 5),
+                    quantity=10.0,
+                    unit_price=160.0,
+                    total_amount=1600.0,
+                    fees=0.0,
+                    source="manual",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="corp-fii-amort",
+                    ticker="HGLG11",
+                    asset_class="FIIs",
+                    tx_type=TransactionType.AMORTIZATION,
+                    trade_date=date(2026, 1, 20),
+                    quantity=10.0,
+                    unit_price=10.0,
+                    total_amount=100.0,
+                    fees=0.0,
+                    source="manual",
+                    created_at=now,
+                ),
+            ]
+        )
+        session.commit()
+
+        wege_txs = list(
+            session.exec(select(Transaction).where(Transaction.ticker == "WEGE3")).all()
+        )
+        wege_pos = ledger.compute_position_from_ledger(wege_txs)
+        assert wege_pos.quantity == pytest.approx(20.0)
+        assert wege_pos.total_cost == pytest.approx(1000.0)
+        assert wege_pos.avg_price == pytest.approx(50.0)
+
+        hglg_txs = list(
+            session.exec(
+                select(Transaction).where(Transaction.ticker == "HGLG11")
+            ).all()
+        )
+        hglg_pos = ledger.compute_position_from_ledger(hglg_txs)
+        assert hglg_pos.quantity == pytest.approx(10.0)
+        assert hglg_pos.total_cost == pytest.approx(1500.0)
+        assert hglg_pos.avg_price == pytest.approx(150.0)
+
+        ledger.rebuild_portfolio_snapshots(session)
+        snap_amort = session.exec(
+            select(PortfolioSnapshot).where(
+                PortfolioSnapshot.ref_date == date(2026, 1, 20)
+            )
+        ).first()
+        assert snap_amort is not None
+        assert snap_amort.net_flow == pytest.approx(-100.0)
+
+
+def test_bidirectional_dedup_b3_then_pluggy_no_duplicates() -> None:
+    """Importar B3 antes da Pluggy evita duplicatas quando Pluggy sincroniza depois."""
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cls.id,
+                quantity=10.0,
+                avg_price=25.0,
+                current_price=27.0,
+            )
+        )
+        # Já importado via B3
+        session.add(
+            Transaction(
+                external_id="b3:tx:1",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 10, 5),
+                quantity=10.0,
+                unit_price=25.0,
+                total_amount=250.0,
+                fees=0.0,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        session.add(
+            IncomeEvent(
+                external_id="b3:inc:1",
+                ticker="BBAS3",
+                income_type=IncomeType.DIVIDENDO,
+                pay_date=date(2026, 10, 10),
+                net_amount=20.0,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        session.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth":
+            return httpx.Response(200, content=orjson.dumps({"apiKey": "k-dedup"}))
+        if request.url.path == "/investments":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "totalPages": 1,
+                        "results": [
+                            {
+                                "id": "inv-bbas",
+                                "type": "EQUITY",
+                                "subtype": "STOCK",
+                                "code": "BBAS3",
+                                "quantity": 12,
+                                "unitPrice": 27.0,
+                                "value": 324.0,
+                                "balance": 324.0,
+                                "status": "ACTIVE",
+                            }
+                        ],
+                    }
+                ),
+            )
+        if request.url.path == "/investments/inv-bbas/transactions":
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "results": [
+                            {
+                                "id": "pluggy-dup-buy",
+                                "type": "BUY",
+                                "quantity": 10,
+                                "value": 25.0,
+                                "amount": 250.0,
+                                "netAmount": 250.0,
+                                "tradeDate": "2026-10-05T00:00:00.000Z",
+                            },
+                            {
+                                "id": "pluggy-dup-div",
+                                "type": "DIVIDEND",
+                                "amount": 20.0,
+                                "netAmount": 20.0,
+                                "tradeDate": "2026-10-10T00:00:00.000Z",
+                            },
+                            {
+                                "id": "pluggy-new-buy",
+                                "type": "BUY",
+                                "quantity": 2,
+                                "value": 26.0,
+                                "amount": 52.0,
+                                "netAmount": 52.0,
+                                "tradeDate": "2026-10-12T00:00:00.000Z",
+                            },
+                        ]
+                    }
+                ),
+            )
+        return httpx.Response(404)
+
+    with (
+        patch("app.core.config.PLUGGY_CLIENT_ID", "cli-1"),
+        patch("app.core.config.PLUGGY_CLIENT_SECRET", "sec-1"),
+        patch("app.core.config.PLUGGY_ITEM_ID", "item-dedup"),
+        Session(engine) as session,
+    ):
+        pluggy_sync.sync_from_pluggy(session, transport=httpx.MockTransport(handler))
+        txs = session.exec(select(Transaction)).all()
+        incs = session.exec(select(IncomeEvent)).all()
+
+    assert len(txs) == 2
+    assert len(incs) == 1
+    assert {tx.external_id for tx in txs} == {"b3:tx:1", "pluggy:pluggy-new-buy"}

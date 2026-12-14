@@ -2,17 +2,119 @@
 
 from __future__ import annotations
 
+import copy
+import threading
 from datetime import date, timedelta
 
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.database.models import (
+    Asset,
     IncomeEvent,
     PortfolioSnapshot,
+    PricePoint,
     Transaction,
     TransactionType,
 )
 from app.services import analytics, benchmarks, metrics, portfolio
+
+_CACHE_LOCK = threading.Lock()
+_INCOME_CACHE: dict[tuple[object, ...], dict[str, object]] = {}
+_PERFORMANCE_CACHE: dict[tuple[object, ...], dict[str, object]] = {}
+_CACHE_MAX_ENTRIES = 16
+
+
+def clear_performance_cache() -> None:
+    """Limpa caches em memória de performance e proventos."""
+    with _CACHE_LOCK:
+        _INCOME_CACHE.clear()
+        _PERFORMANCE_CACHE.clear()
+
+
+def _income_cache_key(
+    session: Session,
+    months: int,
+    norm_ticker: str | None,
+) -> tuple[object, ...]:
+    inc_stats = session.exec(
+        select(
+            func.count(col(IncomeEvent.id)),
+            func.max(col(IncomeEvent.id)),
+            func.coalesce(func.sum(col(IncomeEvent.net_amount)), 0.0),
+        )
+    ).one()
+    return (
+        date.today(),
+        months,
+        norm_ticker,
+        int(inc_stats[0] or 0),
+        inc_stats[1],
+        round(float(inc_stats[2] or 0.0), 4),
+    )
+
+
+def _performance_cache_key(session: Session) -> tuple[object, ...]:
+    assets_sig = tuple(
+        sorted(
+            (
+                a.id,
+                round(a.quantity, 6),
+                round(a.current_price, 4),
+                round(a.balance, 2),
+                a.divisible,
+            )
+            for a in session.exec(select(Asset)).all()
+        )
+    )
+    tx_stats = session.exec(
+        select(
+            func.count(col(Transaction.id)),
+            func.max(col(Transaction.id)),
+            func.coalesce(func.sum(col(Transaction.total_amount)), 0.0),
+            func.coalesce(func.sum(col(Transaction.fees)), 0.0),
+        )
+    ).one()
+    tx_max_date = session.exec(select(func.max(col(Transaction.trade_date)))).one()
+    inc_stats = session.exec(
+        select(
+            func.count(col(IncomeEvent.id)),
+            func.max(col(IncomeEvent.id)),
+            func.coalesce(func.sum(col(IncomeEvent.net_amount)), 0.0),
+        )
+    ).one()
+    snap_stats = session.exec(
+        select(
+            func.count(col(PortfolioSnapshot.id)),
+            func.max(col(PortfolioSnapshot.ref_date)),
+            func.coalesce(func.sum(col(PortfolioSnapshot.quota_value)), 0.0),
+            func.coalesce(func.sum(col(PortfolioSnapshot.total_value)), 0.0),
+        )
+    ).one()
+    pp_stats = session.exec(
+        select(
+            func.count(col(PricePoint.id)),
+            func.max(col(PricePoint.ref_date)),
+        )
+    ).one()
+    return (
+        date.today(),
+        assets_sig,
+        int(tx_stats[0] or 0),
+        tx_stats[1],
+        round(float(tx_stats[2] or 0.0), 4),
+        round(float(tx_stats[3] or 0.0), 4),
+        tx_max_date,
+        int(inc_stats[0] or 0),
+        inc_stats[1],
+        round(float(inc_stats[2] or 0.0), 4),
+        int(snap_stats[0] or 0),
+        snap_stats[1],
+        round(float(snap_stats[2] or 0.0), 6),
+        round(float(snap_stats[3] or 0.0), 2),
+        int(pp_stats[0] or 0),
+        pp_stats[1],
+    )
 
 
 def build_income_report(
@@ -30,11 +132,30 @@ def build_income_report(
     Returns:
         Dicionário com totais, séries mensais, quebra por ticker e eventos.
     """
+    norm_ticker = ticker.strip().upper() if ticker else None
+    cache_key = _income_cache_key(session, months, norm_ticker)
+    with _CACHE_LOCK:
+        cached = _INCOME_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
+    result = _compute_income_report(session, months=months, norm_ticker=norm_ticker)
+    with _CACHE_LOCK:
+        if len(_INCOME_CACHE) >= _CACHE_MAX_ENTRIES:
+            _INCOME_CACHE.clear()
+        _INCOME_CACHE[cache_key] = copy.deepcopy(result)
+    return result
+
+
+def _compute_income_report(
+    session: Session,
+    months: int,
+    norm_ticker: str | None,
+) -> dict[str, object]:
     stmt = select(IncomeEvent)
     if months > 0:
         cutoff = date.today() - timedelta(days=months * 31)
         stmt = stmt.where(IncomeEvent.pay_date >= cutoff)
-    norm_ticker = ticker.strip().upper() if ticker else None
     if norm_ticker:
         stmt = stmt.where(IncomeEvent.ticker == norm_ticker)
     stmt = stmt.order_by(col(IncomeEvent.pay_date).desc(), col(IncomeEvent.id).desc())
@@ -101,6 +222,21 @@ def build_performance_report(session: Session) -> dict[str, object]:
     Returns:
         Dicionário com resumo patrimonial, auditorias XIRR/TWR/Drawdown e renda.
     """
+    cache_key = _performance_cache_key(session)
+    with _CACHE_LOCK:
+        cached = _PERFORMANCE_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
+
+    result = _compute_performance_report(session)
+    with _CACHE_LOCK:
+        if len(_PERFORMANCE_CACHE) >= _CACHE_MAX_ENTRIES:
+            _PERFORMANCE_CACHE.clear()
+        _PERFORMANCE_CACHE[cache_key] = copy.deepcopy(result)
+    return result
+
+
+def _compute_performance_report(session: Session) -> dict[str, object]:
     summary = portfolio.summary(session)
     current_value = round(summary.total, 2)
 
@@ -136,7 +272,11 @@ def build_performance_report(session: Session) -> dict[str, object]:
                 cash_flows.append(
                     metrics.CashFlow(ref_date=tx.trade_date, amount=-round(outflow, 4))
                 )
-        elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
+        elif tx.tx_type in (
+            TransactionType.SELL,
+            TransactionType.WITHDRAW,
+            TransactionType.AMORTIZATION,
+        ):
             inflow = max(0.0, tx.total_amount - max(0.0, tx.fees))
             if inflow > 0:
                 total_withdrawn += inflow
@@ -265,7 +405,11 @@ def _build_monthly_flow_series(
         b = _bucket(tx.trade_date.strftime("%Y-%m"))
         if tx.tx_type in (TransactionType.BUY, TransactionType.DEPOSIT):
             b["invested"] += tx.total_amount + max(0.0, tx.fees)
-        elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
+        elif tx.tx_type in (
+            TransactionType.SELL,
+            TransactionType.WITHDRAW,
+            TransactionType.AMORTIZATION,
+        ):
             b["withdrawn"] += max(0.0, tx.total_amount - max(0.0, tx.fees))
 
     for inc in incomes:

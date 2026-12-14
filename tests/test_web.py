@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -336,7 +337,7 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert login.status_code == 200
         assert "midas-logo.svg?v=2" in login.text
         assert "favicon.svg?v=2" in login.text
-        assert "midas.css?v=7" in login.text
+        assert "midas.css?v=8" in login.text
 
         # Importa carteira de exemplo para popular / e /estatisticas
         with SAMPLE_CSV.open("rb") as fh:
@@ -351,10 +352,10 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert dash.status_code == 200
         assert "midas-logo.svg?v=2" in dash.text
         assert "favicon.svg?v=2" in dash.text
-        assert "midas.css?v=7" in dash.text
-        assert "midas.js?v=5" in dash.text
+        assert "midas.css?v=8" in dash.text
+        assert "midas.js?v=6" in dash.text
         # Script anti-FOUC aparece antes de midas.css
-        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=7")
+        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=8")
         assert 'id="privacy-toggle"' in dash.text
         assert 'aria-pressed="false"' in dash.text
         assert "mdi-eye-outline" in dash.text
@@ -608,3 +609,358 @@ def test_screener_pagination_htmx_quick_filters_and_progress_bar() -> None:
         val = client.get("/valuation")
         assert val.status_code == 200
         assert 'data-quick-bar="valuation"' in val.text
+
+
+def test_s5_t1_performance_no_commit_on_get_count_star_and_caches() -> None:
+    """Valida COUNT(*), zero commit em GET, rotas síncronas e invalidação de caches."""
+    import inspect
+    from datetime import UTC, date, datetime, timedelta
+    from unittest.mock import patch
+
+    from sqlmodel import Session
+
+    from app.api import pluggy as pluggy_api
+    from app.api import web as web_api
+    from app.database.models import (
+        Asset,
+        MarketEvent,
+        PricePoint,
+        Transaction,
+        TransactionType,
+    )
+    from app.database.session import engine
+    from app.services import analytics, events, performance, screener
+    from app.services.importer import ensure_classes
+
+    # 1) Rotas bloqueantes convertidas para def síncrono
+    assert not inspect.iscoroutinefunction(web_api.importar)
+    assert not inspect.iscoroutinefunction(web_api.importar_ledger)
+    assert not inspect.iscoroutinefunction(web_api.metas_save)
+    assert not inspect.iscoroutinefunction(pluggy_api.pluggy_connect_token)
+
+    with Session(engine) as session:
+        classes = ensure_classes(session)
+        cls_acoes = classes["Ações"]
+        assert cls_acoes.id is not None
+
+        # 2) ensure_classes e screener_report não chamam commit sem alterações
+        screener.ensure_default_universe(session)
+        with patch.object(session, "commit", wraps=session.commit) as spy_commit:
+            ensure_classes(session)
+            screener.screener_report(session)
+            assert spy_commit.call_count == 0
+
+        # 3) events.count_unread usa COUNT(*) sem chamar events_report
+        session.add(
+            MarketEvent(
+                protocol="CNT-001",
+                ticker="BBAS3",
+                company_name="Banco do Brasil",
+                category="Fato Relevante",
+                subject="Teste",
+                published_at=date(2026, 1, 5),
+                document_url="https://cvm.example/1",
+                is_read=False,
+                created_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+        assert events.count_unread(session) == 1
+
+        # 4) Caches de correlação, série diária e performance invalidam em mutações
+        analytics.clear_risk_cache()
+        performance.clear_performance_cache()
+        for tkr in ("AAA3", "BBB3"):
+            session.add(
+                Asset(
+                    ticker=tkr,
+                    asset_class_id=cls_acoes.id,
+                    quantity=10.0,
+                    avg_price=20.0,
+                    current_price=20.0,
+                )
+            )
+        start = date(2026, 1, 1)
+        pa, pb = 20.0, 30.0
+        for i in range(25):
+            pa *= 1.01 if i % 2 == 0 else 0.99
+            pb *= 0.99 if i % 2 == 0 else 1.012
+            session.add(
+                PricePoint(
+                    ticker="AAA3",
+                    ref_date=start + timedelta(days=i),
+                    close=round(pa, 4),
+                )
+            )
+            session.add(
+                PricePoint(
+                    ticker="BBB3",
+                    ref_date=start + timedelta(days=i),
+                    close=round(pb, 4),
+                )
+            )
+        session.add(
+            Transaction(
+                external_id="cache-tx-1",
+                ticker="AAA3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=start,
+                quantity=10.0,
+                unit_price=20.0,
+                total_amount=200.0,
+                fees=0.0,
+                source="manual",
+                created_at=datetime.now(UTC),
+            )
+        )
+        session.commit()
+
+        with (
+            patch(
+                "app.services.analytics._compute_asset_avg_correlations",
+                wraps=analytics._compute_asset_avg_correlations,
+            ) as spy_corr,
+            patch(
+                "app.services.performance._compute_performance_report",
+                wraps=performance._compute_performance_report,
+            ) as spy_perf,
+        ):
+            analytics.compute_asset_avg_correlations(session)
+            analytics.compute_asset_avg_correlations(session)
+            assert spy_corr.call_count == 1
+
+            performance.build_performance_report(session)
+            performance.build_performance_report(session)
+            assert spy_perf.call_count == 1
+
+            session.add(
+                PricePoint(
+                    ticker="AAA3",
+                    ref_date=start + timedelta(days=30),
+                    close=22.0,
+                )
+            )
+            session.commit()
+            analytics.compute_asset_avg_correlations(session)
+            performance.build_performance_report(session)
+            assert spy_corr.call_count == 2
+            assert spy_perf.call_count == 2
+
+
+def test_evolucao_ledger_crud_reconciles_asset_and_renders_forms() -> None:
+    """CRUD manual HTMX de transações e proventos reconcilia Asset e TWR."""
+    from sqlmodel import Session, select
+
+    from app.database.models import Asset, AssetClass, IncomeEvent, Transaction
+    from app.database.session import engine
+
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        session.add(
+            Asset(
+                ticker="ITSA4",
+                asset_class_id=cls.id,
+                quantity=0.0,
+                avg_price=0.0,
+                current_price=10.0,
+            )
+        )
+        session.commit()
+
+    with TestClient(app) as client:
+        # Formulário vazio e erro 422
+        assert client.get("/evolucao/transacoes/form").status_code == 200
+        bad = client.post(
+            "/evolucao/transacoes",
+            data={"tx_type": "buy", "ticker": "", "trade_date": "2026-05-01"},
+        )
+        assert bad.status_code == 422
+
+        # Criar BUY ITSA4 100 @ 10,00
+        c1 = client.post(
+            "/evolucao/transacoes",
+            data={
+                "tx_type": "buy",
+                "ticker": "ITSA4",
+                "asset_class": "Ações",
+                "trade_date": "2026-05-01",
+                "quantity": "100",
+                "unit_price": "10.00",
+                "fees": "0",
+                "total_amount": "1000.00",
+            },
+        )
+        assert c1.status_code == 200
+        assert c1.headers.get("hx-refresh") == "true"
+
+        # Criar SPLIT fator 2 -> 200 @ 5,00
+        c2 = client.post(
+            "/evolucao/transacoes",
+            data={
+                "tx_type": "split",
+                "ticker": "ITSA4",
+                "asset_class": "Ações",
+                "trade_date": "2026-05-05",
+                "unit_price": "2",
+            },
+        )
+        assert c2.status_code == 200
+
+        with Session(engine) as session:
+            itsa = session.exec(select(Asset).where(Asset.ticker == "ITSA4")).first()
+            txs = list(session.exec(select(Transaction).order_by(Transaction.id)).all())
+            assert itsa is not None
+            assert itsa.quantity == pytest.approx(200.0)
+            assert itsa.avg_price == pytest.approx(5.0)
+            assert len(txs) == 2
+            buy_id = txs[0].id
+            split_id = txs[1].id
+
+        # Página /evolucao?aba=transacoes exibe CRUD, tags Manual e cards mobile
+        ev_tx = client.get("/evolucao?aba=transacoes")
+        assert ev_tx.status_code == 200
+        assert "ITSA4" in ev_tx.text
+        assert "Manual" in ev_tx.text
+        assert "Desdobro" in ev_tx.text
+        assert 'id="ledger-editor-slot"' in ev_tx.text
+
+        # Editar BUY para 50 @ 10,00 -> pós-split 100 @ 5,00
+        u1 = client.post(
+            f"/evolucao/transacoes/{buy_id}",
+            data={
+                "tx_type": "buy",
+                "ticker": "ITSA4",
+                "asset_class": "Ações",
+                "trade_date": "2026-05-01",
+                "quantity": "50",
+                "unit_price": "10.00",
+                "fees": "0",
+                "total_amount": "500.00",
+            },
+        )
+        assert u1.status_code == 200
+        with Session(engine) as session:
+            itsa = session.exec(select(Asset).where(Asset.ticker == "ITSA4")).first()
+            assert itsa is not None and itsa.quantity == pytest.approx(100.0)
+
+        # CRUD Proventos
+        assert client.get("/evolucao/proventos/form").status_code == 200
+        p1 = client.post(
+            "/evolucao/proventos",
+            data={
+                "income_type": "dividendo",
+                "ticker": "ITSA4",
+                "pay_date": "2026-05-10",
+                "net_amount": "35.50",
+            },
+        )
+        assert p1.status_code == 200
+        with Session(engine) as session:
+            inc = session.exec(select(IncomeEvent)).first()
+            assert inc is not None and inc.net_amount == pytest.approx(35.50)
+            inc_id = inc.id
+
+        p2 = client.post(
+            f"/evolucao/proventos/{inc_id}",
+            data={
+                "income_type": "jcp",
+                "ticker": "ITSA4",
+                "pay_date": "2026-05-10",
+                "net_amount": "42.00",
+            },
+        )
+        assert p2.status_code == 200
+        assert client.delete(f"/evolucao/proventos/{inc_id}").status_code == 200
+        assert client.delete(f"/evolucao/transacoes/{split_id}").status_code == 200
+        assert client.delete(f"/evolucao/transacoes/{buy_id}").status_code == 200
+
+
+def test_sprint5_provenance_mobile_layout_and_risco_single_fan_chart() -> None:
+    """Valida proveniência Ward, layout dual mobile e fan_chart único em /risco."""
+    from datetime import date, timedelta
+
+    from sqlmodel import Session
+
+    from app.database.models import Asset, AssetClass, AssetFundamentals, PricePoint
+    from app.database.session import engine
+
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+        pssa = Asset(
+            ticker="PSSA3",
+            asset_class_id=cls.id,
+            segment="Seguros",
+            quantity=10.0,
+            avg_price=30.0,
+            current_price=34.0,
+        )
+        session.add(pssa)
+        session.commit()
+        session.refresh(pssa)
+        assert pssa.id is not None
+        session.add(
+            AssetFundamentals(
+                asset_id=pssa.id,
+                lpa=4.0,
+                vpa=20.0,
+                div_12m=1.8,
+                div_avg_5y=1.5,
+                pl=8.5,
+                roe=0.2,
+                payout=0.45,
+            )
+        )
+        d0 = date(2026, 1, 2)
+        px = 30.0
+        ib = 120000.0
+        for i in range(45):
+            px *= 1.005 if i % 2 == 0 else 0.996
+            ib *= 1.003 if i % 3 else 0.998
+            session.add(
+                PricePoint(ticker="PSSA3", ref_date=d0 + timedelta(days=i), close=px)
+            )
+            session.add(
+                PricePoint(ticker="^BVSP", ref_date=d0 + timedelta(days=i), close=ib)
+            )
+        session.commit()
+
+    with TestClient(app) as client:
+        r_risco = client.get("/risco")
+        assert r_risco.status_code == 200
+        assert r_risco.text.count("Fan chart do cone de cenários P10, P50 e P90") == 1
+        assert "21 pregões" in r_risco.text
+        assert "perda máxima esperada em 30 pregões" not in r_risco.text
+        assert "pc-provenance" in r_risco.text
+        assert "AUDITORIA WARD" in r_risco.text
+
+        r_val = client.get("/valuation")
+        assert r_val.status_code == 200
+        assert "pc-provenance" in r_val.text
+        assert "pc-desktop-only" in r_val.text
+        assert "pc-mobile-only" in r_val.text
+        assert "PROVENIÊNCIA WARD" in r_val.text
+        assert 'data-filter-key="PSSA3"' in r_val.text
+
+        r_est = client.get("/estatisticas")
+        assert r_est.status_code == 200
+        assert "pc-provenance" in r_est.text
+        assert "pc-desktop-only" in r_est.text
+        assert "pc-mobile-only" in r_est.text
+        assert 'data-filter-key="PSSA3"' in r_est.text
+
+        r_imp = client.get("/importar")
+        assert r_imp.status_code == 200
+        assert "pc-tap-target" in r_imp.text
+
+        r_met = client.get("/metas")
+        assert r_met.status_code == 200
+        assert "pc-tap-target" in r_met.text

@@ -123,7 +123,7 @@ def _svg_wrap(
 
 def render_bands_bullet_chart(
     items: list[BandBulletItem],
-    width: int = 640,
+    width: int = 460,
 ) -> ChartSvg | None:
     """Gera Bullet Chart SVG de alocação real vs faixa [band_low, band_high] e meta.
 
@@ -147,8 +147,8 @@ def render_bands_bullet_chart(
     max_val = max(max(it.current_pct, it.target_pct, it.band_high) for it in valid)
     axis_max = max(25.0, min(100.0, math.ceil(max_val / 10.0) * 10.0 + 5.0))
 
-    label_w = 132
-    right_w = 112
+    label_w = 108
+    right_w = 96
     plot_x = label_w
     plot_w = max(160, width - label_w - right_w)
     row_h = 34
@@ -173,7 +173,7 @@ def render_bands_bullet_chart(
         body.append(
             f'<text x="{tx:.1f}" y="{height - 8}" text-anchor="middle" '
             f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{_fmt_num(tick, 0)}%</text>'
+            f'font-size="11">{_fmt_num(tick, 0)}%</text>'
         )
 
     for idx, it in enumerate(valid):
@@ -199,9 +199,9 @@ def render_bands_bullet_chart(
         )
         body.append(f"<g><title>{tip}</title>")
         body.append(
-            f'<text x="{label_w - 10}" y="{cy + 4:.1f}" text-anchor="end" '
+            f'<text x="{label_w - 8}" y="{cy + 4:.1f}" text-anchor="end" '
             f'fill="{TEXT_PRIMARY}" font-family="Instrument Sans, sans-serif" '
-            f'font-size="11.5" font-weight="500">{safe_name}</text>'
+            f'font-size="12" font-weight="500">{safe_name}</text>'
         )
         # Trilho de fundo
         body.append(
@@ -227,9 +227,9 @@ def render_bands_bullet_chart(
         )
         # Texto numérico à direita
         body.append(
-            f'<text x="{plot_x + plot_w + 10}" y="{cy + 4:.1f}" text-anchor="start" '
+            f'<text x="{plot_x + plot_w + 8}" y="{cy + 4:.1f}" text-anchor="start" '
             f'fill="{TEXT_SECONDARY}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10.5">{_fmt_num(it.current_pct)}% / '
+            f'font-size="11.5">{_fmt_num(it.current_pct)}% / '
             f"{_fmt_num(it.target_pct, 0)}%</text>"
         )
         body.append("</g>")
@@ -245,7 +245,7 @@ def render_bands_bullet_chart(
 def render_valuation_lollipop_chart(
     items: list[LollipopMarginItem],
     max_items: int = 30,
-    width: int = 720,
+    width: int = 480,
 ) -> ChartSvg | None:
     """Gera Lollipop Divergente SVG de Margem de Segurança vs Preço Teto.
 
@@ -266,11 +266,11 @@ def render_valuation_lollipop_chart(
         return None
 
     ordered = sorted(valid, key=lambda it: (-it.margin_pct, it.ticker))[:max_items]
-    label_w = 88
-    right_w = 78
+    label_w = 76
+    right_w = 72
     plot_x = label_w
     plot_w = max(200, width - label_w - right_w)
-    row_h = 24
+    row_h = 26
     top_pad = 18
     bottom_pad = 26
     height = top_pad + len(ordered) * row_h + bottom_pad
@@ -300,7 +300,7 @@ def render_valuation_lollipop_chart(
         body.append(
             f'<text x="{tx:.1f}" y="{height - 8}" text-anchor="middle" '
             f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{_fmt_num(tick, 0, signed=tick != 0)}%</text>'
+            f'font-size="11">{_fmt_num(tick, 0, signed=tick != 0)}%</text>'
         )
 
     clipped_count = 0
@@ -337,9 +337,9 @@ def render_valuation_lollipop_chart(
         )
         body.append(f"<g><title>{tip}</title>")
         body.append(
-            f'<text x="{label_w - 8}" y="{cy + 3.5:.1f}" text-anchor="end" '
+            f'<text x="{label_w - 8}" y="{cy + 4:.1f}" text-anchor="end" '
             f'fill="{DANGER if is_trap else TEXT_PRIMARY}" '
-            f'font-family="IBM Plex Mono, monospace" font-size="10.5" '
+            f'font-family="IBM Plex Mono, monospace" font-size="11.5" '
             f'font-weight="500">{safe_tk}{suffix}</text>'
         )
         dash = ' stroke-dasharray="3 2"' if is_trap else ""
@@ -355,9 +355,9 @@ def render_valuation_lollipop_chart(
         else:
             body.append(f'<circle cx="{px:.1f}" cy="{cy:.1f}" r="4" fill="{color}"/>')
         body.append(
-            f'<text x="{plot_x + plot_w + 8}" y="{cy + 3.5:.1f}" text-anchor="start" '
+            f'<text x="{plot_x + plot_w + 8}" y="{cy + 4:.1f}" text-anchor="start" '
             f'fill="{color}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{html.escape(val_txt)}</text>'
+            f'font-size="11">{html.escape(val_txt)}</text>'
         )
         body.append("</g>")
 
@@ -372,7 +372,7 @@ def render_valuation_lollipop_chart(
 
 def render_scenario_fan_chart(
     horizons: list[FanHorizonPoint],
-    width: int = 640,
+    width: int = 460,
 ) -> ChartSvg | None:
     """Gera Fan Chart SVG do Cone de Cenários (P10 / P50 / P90).
 
@@ -400,8 +400,8 @@ def render_scenario_fan_chart(
     y_max = max(5.0, max(all_y) + 4.0)
     y_span = max(1.0, y_max - y_min)
 
-    pad_l = 48
-    pad_r = 56
+    pad_l = 44
+    pad_r = 68
     pad_t = 22
     pad_b = 30
     height = 230
@@ -427,7 +427,7 @@ def render_scenario_fan_chart(
         body.append(
             f'<text x="{pad_l - 8}" y="{yy + 3.5:.1f}" text-anchor="end" '
             f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{_fmt_num(val, 0, signed=True)}%</text>'
+            f'font-size="11.5">{_fmt_num(val, 0, signed=True)}%</text>'
         )
 
     zero_y = sy(0.0)
@@ -468,7 +468,7 @@ def render_scenario_fan_chart(
         body.append(
             f'<text x="{xx:.1f}" y="{height - 10}" text-anchor="middle" '
             f'fill="{TEXT_SECONDARY}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{safe_lbl}</text>'
+            f'font-size="11.5">{safe_lbl}</text>'
         )
         for val, color in ((p10, DANGER), (p50, TEXT_PRIMARY), (p90, ACCENT)):
             yy = sy(val)
@@ -485,7 +485,7 @@ def render_scenario_fan_chart(
         body.append(
             f'<text x="{last_x:.1f}" y="{sy(val) + 3.5:.1f}" text-anchor="start" '
             f'fill="{color}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{tag} {_fmt_num(val, 0, signed=True)}%</text>'
+            f'font-size="11.5">{tag} {_fmt_num(val, 0, signed=True)}%</text>'
         )
 
     aria = "Fan chart do cone de cenários P10, P50 e P90"
@@ -498,7 +498,7 @@ def render_scenario_fan_chart(
 
 def render_risk_scatter_chart(
     points: list[RiskScatterPoint],
-    width: int = 640,
+    width: int = 460,
 ) -> ChartSvg | None:
     """Gera Scatter SVG de Volatilidade Anual (Y) vs Peso (X), raio por %RC.
 
@@ -531,8 +531,8 @@ def render_risk_scatter_chart(
         ),
     )
 
-    pad_l = 48
-    pad_r = 24
+    pad_l = 44
+    pad_r = 20
     pad_t = 22
     pad_b = 34
     height = 250
@@ -557,7 +557,7 @@ def render_risk_scatter_chart(
         body.append(
             f'<text x="{xx:.1f}" y="{height - 16}" text-anchor="middle" '
             f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{_fmt_num(xv, 0)}%</text>'
+            f'font-size="11">{_fmt_num(xv, 0)}%</text>'
         )
 
         yv = y_max * (step / 4.0)
@@ -569,13 +569,13 @@ def render_risk_scatter_chart(
         body.append(
             f'<text x="{pad_l - 8}" y="{yy + 3.5:.1f}" text-anchor="end" '
             f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{_fmt_num(yv, 0)}%</text>'
+            f'font-size="11">{_fmt_num(yv, 0)}%</text>'
         )
 
     body.append(
         f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 3}" text-anchor="middle" '
         f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-        f'font-size="9.5">PESO NA CARTEIRA (%)</text>'
+        f'font-size="10.5">PESO NA CARTEIRA (%)</text>'
     )
 
     for pt in sorted(valid, key=lambda p: -p.risk_contribution_pct):
@@ -610,7 +610,7 @@ def render_risk_scatter_chart(
         body.append(
             f'<text x="{cx:.1f}" y="{cy - radius - 4:.1f}" text-anchor="middle" '
             f'fill="{TEXT_PRIMARY}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="9.5">{safe_tk}</text>'
+            f'font-size="11">{safe_tk}</text>'
         )
         body.append("</g>")
 
@@ -636,7 +636,7 @@ def _rebase_to_100(
 def render_base100_comparison_chart(
     portfolio_points: list[tuple[date, float]],
     benchmarks: list[BenchmarkSeries],
-    width: int = 720,
+    width: int = 480,
 ) -> ChartSvg | None:
     """Gera Curva Base 100 comparando Carteira TWR vs CDI/IBOV/IFIX.
 
@@ -692,8 +692,8 @@ def render_base100_comparison_chart(
     last_ord = dates[-1].toordinal()
     x_span = max(1, last_ord - first_ord)
 
-    pad_l = 50
-    pad_r = 20
+    pad_l = 44
+    pad_r = 18
     pad_t = 18
     pad_b = 30
     height = 240
@@ -718,7 +718,7 @@ def render_base100_comparison_chart(
         body.append(
             f'<text x="{pad_l - 8}" y="{yy + 3.5:.1f}" text-anchor="end" '
             f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{_fmt_num(yv, 0)}</text>'
+            f'font-size="11">{_fmt_num(yv, 0)}</text>'
         )
 
     # Linha referência Base 100
@@ -735,7 +735,7 @@ def render_base100_comparison_chart(
         body.append(
             f'<text x="{sx(dt):.1f}" y="{height - 10}" text-anchor="{anchor}" '
             f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
-            f'font-size="10">{dt.strftime("%d/%m/%y")}</text>'
+            f'font-size="11">{dt.strftime("%d/%m/%y")}</text>'
         )
 
     legend_items: list[dict[str, str]] = []

@@ -108,8 +108,7 @@ def ensure_default_universe(session: Session) -> int:
     Returns:
         Resultado da operação.
     """
-    existing = {w.ticker for w in session.exec(select(WatchlistAsset)).all()}
-    if existing:
+    if session.exec(select(WatchlistAsset.id).limit(1)).first() is not None:
         return 0
     created = 0
     for ticker, class_name, segment, is_perennial in DEFAULT_UNIVERSE:
@@ -572,13 +571,10 @@ def screener_report(
     missing_besst = [s for s in BESST_SECTORS if s not in covered_besst]
 
     all_items: list[ScreenerItem] = []
-    synced_any = False
     for rec in records:
         portfolio_seg = portfolio_segments.get(rec.ticker.upper())
         if portfolio_seg and rec.segment != portfolio_seg:
             rec.segment = portfolio_seg
-            session.add(rec)
-            synced_any = True
         val = evaluate_asset(
             ValuationInput(
                 ticker=rec.ticker,
@@ -610,8 +606,6 @@ def screener_report(
                 score_breakdown=breakdown,
             )
         )
-    if synced_any:
-        session.commit()
 
     opportunities = [
         item

@@ -20,12 +20,15 @@ from app.database.models import (
     AssetFundamentals,
     MarketEvent,
     Transaction,
+    TransactionType,
     WatchlistAsset,
 )
 from app.database.session import get_session
 from app.services import (
     analytics,
+    benchmarks,
     jobs,
+    ledger,
     metrics,
     performance,
     pluggy,
@@ -66,6 +69,8 @@ def _json_response(payload: dict[str, object], status_code: int = 200) -> Respon
 def _valuation_to_dict(val: ValuationResult) -> dict[str, object]:
     data = asdict(val)
     data["risk_flags"] = list(val.risk_flags)
+    data["methods_used"] = list(val.methods_used)
+    data["audit"] = val.audit
     return data
 
 
@@ -121,35 +126,101 @@ def api_portfolio_snapshot(session: SessionDep) -> Response:
         item.ticker: _valuation_to_dict(item)
         for item in (val_report.stocks + val_report.fiis + val_report.others)
     }
+    recon = ledger.build_reconciliation_report(session)
+    recon_raw_items = recon.get("items")
+    recon_by_ticker: dict[str, dict[str, object]] = {
+        str(item["ticker"]): item
+        for item in (recon_raw_items if isinstance(recon_raw_items, list) else [])
+        if isinstance(item, dict) and "ticker" in item
+    }
+    conc_alerts = analytics.compute_concentration_alerts(session)
+
+    def _build_position_payload(row: portfolio.PositionRow) -> dict[str, object]:
+        asset = row.asset
+        rec_item = recon_by_ticker.get(asset.ticker, {})
+        tx_count = int(str(rec_item.get("transactions_count") or 0))
+        rec_status = str(rec_item.get("status") or "no_ledger")
+        realized_pnl_raw = rec_item.get("realized_pnl_brl")
+        realized_pnl = (
+            float(realized_pnl_raw)
+            if isinstance(realized_pnl_raw, (int, float))
+            else 0.0
+        )
+
+        rf_audit_data: dict[str, object] | None = None
+        if asset.divisible:
+            rf_audit_data = benchmarks.audit_fixed_income_position(
+                gross_balance=asset.balance,
+                principal_cost=asset.principal_cost,
+                ticker=asset.ticker,
+                segment=asset.segment,
+                start_date=asset.rf_start_date,
+            ).to_dict()
+            pm_source = (
+                "principal_cost"
+                if asset.principal_cost is not None
+                else "balance_fallback"
+            )
+            indexer_upper = (asset.rf_indexer or "").strip().upper()
+            price_source = (
+                "cetip_bcb"
+                if indexer_upper in ("CDI", "IPCA", "PRE")
+                and asset.price_updated_at is not None
+                else "manual_or_sync"
+            )
+        else:
+            pm_source = (
+                "ledger"
+                if tx_count > 0 and rec_status == "matched"
+                else "manual_or_imported"
+            )
+            price_source = (
+                "market_quote"
+                if asset.price_updated_at is not None
+                else "manual_or_imported"
+            )
+
+        provenance: dict[str, object] = {
+            "pm_source": pm_source,
+            "price_source": price_source,
+            "price_updated_at": _iso(asset.price_updated_at),
+            "ledger_reconciled": rec_status == "matched" and tx_count > 0,
+            "realized_pnl_brl": round(realized_pnl, 2),
+        }
+
+        return {
+            "ticker": asset.ticker,
+            "segment": asset.segment,
+            "status": asset.status.value,
+            "divisible": asset.divisible,
+            "quantity": asset.quantity,
+            "avg_price": round(asset.avg_price, 4),
+            "current_price": round(asset.current_price, 4),
+            "value": round(asset.value, 2),
+            "cost": round(asset.cost, 2),
+            "variation_pct": (
+                round(asset.variation_pct, 2)
+                if asset.variation_pct is not None
+                else None
+            ),
+            "weight": asset.weight,
+            "pct_portfolio": round(row.pct, 2),
+            "ideal_pct_portfolio": round(row.ideal, 2),
+            "manual_ceiling": asset.price_ceiling,
+            "notes": asset.notes,
+            "price_updated_at": _iso(asset.price_updated_at),
+            "principal_cost": asset.principal_cost,
+            "rf_indexer": asset.rf_indexer,
+            "rf_rate_pct": asset.rf_rate_pct,
+            "rf_start_date": _iso(asset.rf_start_date),
+            "rf_audit": rf_audit_data,
+            "provenance": provenance,
+            "valuation": val_map.get(asset.ticker),
+        }
 
     classes_data: list[dict[str, object]] = []
     for grp in summary.groups:
-        positions = [
-            {
-                "ticker": row.asset.ticker,
-                "segment": row.asset.segment,
-                "status": row.asset.status.value,
-                "divisible": row.asset.divisible,
-                "quantity": row.asset.quantity,
-                "avg_price": round(row.asset.avg_price, 4),
-                "current_price": round(row.asset.current_price, 4),
-                "value": round(row.asset.value, 2),
-                "cost": round(row.asset.cost, 2),
-                "variation_pct": (
-                    round(row.asset.variation_pct, 2)
-                    if row.asset.variation_pct is not None
-                    else None
-                ),
-                "weight": row.asset.weight,
-                "pct_portfolio": round(row.pct, 2),
-                "ideal_pct_portfolio": round(row.ideal, 2),
-                "manual_ceiling": row.asset.price_ceiling,
-                "notes": row.asset.notes,
-                "price_updated_at": _iso(row.asset.price_updated_at),
-                "valuation": val_map.get(row.asset.ticker),
-            }
-            for row in grp.rows
-        ]
+        positions = [_build_position_payload(row) for row in grp.rows]
         classes_data.append(
             {
                 "name": grp.asset_class.name,
@@ -201,6 +272,7 @@ def api_portfolio_snapshot(session: SessionDep) -> Response:
             ]
             for cls_name, seg_rows in summary.segments.items()
         },
+        "concentration_alerts": [asdict(a) for a in conc_alerts],
     }
     return _json_response(payload)
 
@@ -501,6 +573,67 @@ def api_portfolio_risk(
     dd_audit = metrics.calculate_max_drawdown(quota_curve)
     bench_report = analytics.compute_benchmarks_report(session)
 
+    var_audit = metrics.MetricAudit(
+        name="VaR_95_30d",
+        value=report.var_95_30d_pct if report.has_history else None,
+        unit="%",
+        formula="percentile(prod(1 + r_sample, 21d) - 1, 5)",
+        inputs={
+            "horizon_trading_days": report.var_horizon_trading_days,
+            "simulations": report.bootstrap_simulations,
+            "seed": report.bootstrap_seed,
+            "var_brl": report.var_95_30d_brl,
+            "days_analyzed": report.days_analyzed,
+        },
+        notes="Value at Risk histórico por bootstrap (95% confiança, 21 pregões).",
+    )
+    vol_audit = metrics.MetricAudit(
+        name="PortfolioVolatility",
+        value=report.portfolio_vol_pct if report.has_history else None,
+        unit="% a.a.",
+        formula="std(r_port, ddof=1) * sqrt(252)",
+        inputs={
+            "days_analyzed": report.days_analyzed,
+            "weighted_avg_vol_pct": report.weighted_avg_vol_pct,
+            "diversification_benefit_pct": report.diversification_benefit_pct,
+            "rf_source": report.rf_source,
+        },
+        notes="Volatilidade anualizada da carteira alinhada.",
+    )
+    beta_audit = metrics.MetricAudit(
+        name="PortfolioBeta",
+        value=report.portfolio_beta,
+        unit="beta",
+        formula="cov(r_port, r_ibov, ddof=1) / var(r_ibov, ddof=1)",
+        inputs={
+            "benchmark": analytics.BENCHMARK_TICKER,
+            "days_analyzed": report.days_analyzed,
+        },
+        notes="Sensibilidade da carteira frente ao Ibovespa (^BVSP).",
+    )
+    top_rc = (
+        max(report.asset_risks, key=lambda ar: ar.risk_contribution_pct)
+        if report.asset_risks
+        else None
+    )
+    rc_audit = metrics.MetricAudit(
+        name="RiskParity_RC",
+        value=(
+            round(sum(ar.risk_contribution_pct for ar in report.asset_risks), 1)
+            if report.has_history and report.asset_risks
+            else None
+        ),
+        unit="%",
+        formula="RC_i = w_i * (Sigma @ w)_i / sigma_p; %RC_i = RC_i / sigma_p * 100",
+        inputs={
+            "assets_count": len(report.asset_risks),
+            "shrinkage_applied": str(report.shrinkage_applied).lower(),
+            "top_contributor": top_rc.ticker if top_rc is not None else None,
+            "top_rc_pct": top_rc.risk_contribution_pct if top_rc is not None else None,
+        },
+        notes="Decomposição de Euler da volatilidade anualizada por ativo e classe.",
+    )
+
     payload: dict[str, object] = {
         "metadata": _base_metadata(
             {
@@ -518,6 +651,18 @@ def api_portfolio_risk(
             }
         ),
         "risk_free_source": risk_free_source,
+        "provenance": {
+            "risk_free_source": risk_free_source,
+            "report_rf_source": report.rf_source,
+            "window_start": report.window_start,
+            "window_end": report.window_end,
+            "days_analyzed": report.days_analyzed,
+            "excluded_tickers": list(report.excluded_tickers),
+            "shrinkage_applied": report.shrinkage_applied,
+            "var_horizon_trading_days": report.var_horizon_trading_days,
+            "bootstrap_simulations": report.bootstrap_simulations,
+            "bootstrap_seed": report.bootstrap_seed,
+        },
         "benchmarks": bench_report,
         "risk_report": asdict(report),
         "ward_style_audits": {
@@ -525,6 +670,10 @@ def api_portfolio_risk(
             "sortino": sortino.to_dict(),
             "twr_rv_proxy": twr_proxy.to_dict(),
             "max_drawdown_rv_proxy": dd_audit.to_dict(),
+            "var_95_30d": var_audit.to_dict(),
+            "portfolio_vol": vol_audit.to_dict(),
+            "portfolio_beta": beta_audit.to_dict(),
+            "risk_parity_rc": rc_audit.to_dict(),
         },
     }
     return _json_response(payload)
@@ -798,6 +947,9 @@ def api_portfolio_performance(session: SessionDep) -> Response:
 def api_ledger_transactions(
     session: SessionDep,
     ticker: Annotated[str | None, Query()] = None,
+    tx_type: Annotated[TransactionType | None, Query()] = None,
+    source: Annotated[str | None, Query()] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> Response:
     """Lista movimentações persistidas no ledger ordenadas da mais recente à antiga.
@@ -805,6 +957,9 @@ def api_ledger_transactions(
     Args:
         session: Sessão ativa do banco de dados.
         ticker: Filtro opcional por código de ativo.
+        tx_type: Filtro opcional por tipo de transação (``buy``, ``sell``, etc.).
+        source: Filtro opcional por origem (``pluggy``, ``b3_extrato``, ``aporte``).
+        offset: Deslocamento inicial para paginação.
         limit: Quantidade máxima de registros retornados (1 a 500).
 
     Returns:
@@ -816,15 +971,25 @@ def api_ledger_transactions(
         stmt = stmt.where(
             col(Transaction.ticker).in_([norm_ticker, norm_ticker.upper()])
         )
-    stmt = stmt.order_by(
-        col(Transaction.trade_date).desc(), col(Transaction.id).desc()
-    ).limit(limit)
+    if tx_type is not None:
+        stmt = stmt.where(Transaction.tx_type == tx_type)
+    norm_source = source.strip() if source and source.strip() else None
+    if norm_source:
+        stmt = stmt.where(Transaction.source == norm_source)
+    stmt = (
+        stmt.order_by(col(Transaction.trade_date).desc(), col(Transaction.id).desc())
+        .offset(offset)
+        .limit(limit)
+    )
     rows = list(session.exec(stmt).all())
 
     payload: dict[str, object] = {
         "metadata": _base_metadata(
             {
                 "ticker_filter": norm_ticker,
+                "tx_type_filter": tx_type.value if tx_type is not None else None,
+                "source_filter": norm_source,
+                "offset": offset,
                 "limit": limit,
                 "count": len(rows),
             }
@@ -846,6 +1011,24 @@ def api_ledger_transactions(
             }
             for tx in rows
         ],
+    }
+    return _json_response(payload)
+
+
+@router.get("/ledger/reconciliation")
+def api_ledger_reconciliation(session: SessionDep) -> Response:
+    """Compara custódia atual (``Asset``) com posição e PM fiscal do ledger.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Resposta JSON com ``summary`` e ``items[]`` de reconciliação auditável.
+    """
+    report = ledger.build_reconciliation_report(session)
+    payload: dict[str, object] = {
+        "metadata": _base_metadata(),
+        **report,
     }
     return _json_response(payload)
 

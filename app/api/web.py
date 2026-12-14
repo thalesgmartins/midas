@@ -1,6 +1,7 @@
 """Rotas web (páginas HTML e fragmentos HTMX)."""
 
 import html
+import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -10,7 +11,8 @@ import orjson
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
-from sqlmodel import Session, col, select
+from sqlalchemy import func
+from sqlmodel import Session, col, delete, select
 from starlette.datastructures import FormData
 
 from app.core import config
@@ -19,9 +21,13 @@ from app.database.models import (
     Asset,
     AssetStatus,
     BandMode,
+    IncomeEvent,
+    IncomeType,
     MarketEvent,
+    PortfolioSnapshot,
     PricePoint,
     Transaction,
+    TransactionType,
 )
 from app.database.session import get_session
 from app.services import (
@@ -30,6 +36,7 @@ from app.services import (
     charts,
     events,
     jobs,
+    ledger,
     metrics,
     performance,
     pluggy,
@@ -199,16 +206,23 @@ def _risk_free_audit_context(session: Session) -> dict[str, object]:
 
 
 def _base_context(
-    request: Request, session: Session, active_nav: str
+    request: Request,
+    session: Session,
+    active_nav: str,
+    summary: portfolio.Summary | None = None,
 ) -> dict[str, object]:
     """Contexto compartilhado entre todas as telas (sidebar, eventos, usuário)."""
-    summary = portfolio.summary(session)
-    unread_events = events.events_report(session).unread_count
+    last_quote_at = (
+        summary.last_quote_at
+        if summary is not None
+        else session.exec(select(func.max(col(Asset.price_updated_at)))).one()
+    )
+    unread_events = events.count_unread(session)
     user = getattr(request.state, "user", None)
     recent_jobs = _recent_job_states()
     return {
         "active_nav": active_nav,
-        "last_quote_at": summary.last_quote_at,
+        "last_quote_at": last_quote_at,
         "unread_events": unread_events,
         "auth_enabled": config.is_auth_enabled(),
         "current_user": user,
@@ -314,22 +328,24 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
         Resultado da operação.
     """
     ensure_classes(session)
-    summary = portfolio.summary(session)
-    val_summary = portfolio.valuation_report(session)
-    classes, assets = portfolio.to_engine_inputs(session)
+    bundle = portfolio.dashboard_bundle(session)
+    summary = bundle.summary
+    val_summary = bundle.valuation
     plan = (
-        plan_contribution(DEFAULT_CONTRIBUTION, classes, assets)
+        plan_contribution(
+            DEFAULT_CONTRIBUTION, bundle.engine_classes, bundle.engine_assets
+        )
         if summary.total > 0
         else None
     )
-    ctx = _base_context(request, session, "dashboard")
+    ctx = _base_context(request, session, "dashboard", summary=summary)
     ctx.update(
         {
             "s": summary,
             "v": val_summary,
             "plan": plan,
             "default_amount": int(DEFAULT_CONTRIBUTION),
-            "concentration_alerts": analytics.compute_concentration_alerts(session),
+            "concentration_alerts": bundle.concentration_alerts,
             "bands_chart": _build_bands_bullet_chart(summary),
         }
     )
@@ -351,13 +367,28 @@ def estatisticas_page(
     """
     ensure_classes(session)
     summary = portfolio.summary(session)
-    ctx = _base_context(request, session, "estatisticas")
+    recon_summary = ledger.build_reconciliation_report(session)["summary"]
+    rf_audits = {
+        row.asset.id: benchmarks.audit_fixed_income_position(
+            gross_balance=row.asset.value,
+            principal_cost=row.asset.principal_cost,
+            ticker=row.asset.ticker,
+            segment=row.asset.segment,
+            start_date=row.asset.rf_start_date,
+        )
+        for grp in summary.groups
+        for row in grp.rows
+        if row.asset.divisible and row.asset.id is not None
+    }
+    ctx = _base_context(request, session, "estatisticas", summary=summary)
     ctx.update(
         {
             "s": summary,
             "statuses": list(AssetStatus),
             "query": q.strip(),
             "bands_chart": _build_bands_bullet_chart(summary),
+            "recon_summary": recon_summary,
+            "rf_audits": rf_audits,
         }
     )
     return templates.TemplateResponse(request, "estatisticas.html", ctx)
@@ -462,7 +493,7 @@ def evolucao_page(
     )
 
     all_tickers = sorted(
-        {t for t in session.exec(select(Transaction.ticker)).all() if t}
+        {t for t in session.exec(select(Transaction.ticker).distinct()).all() if t}
     )
 
     raw_monthly_inc = income_all.get("monthly")
@@ -550,6 +581,444 @@ def evolucao_page(
     return templates.TemplateResponse(request, "evolucao.html", ctx)
 
 
+@dataclass
+class _LedgerTxForm:
+    """Payload de formulário HTMX para criar ou editar ``Transaction``."""
+
+    tx_type: str
+    ticker: str
+    asset_class: str
+    trade_date: str
+    quantity: str
+    unit_price: str
+    fees: str
+    total_amount: str
+    notes: str
+
+
+@dataclass
+class _LedgerIncomeForm:
+    """Payload de formulário HTMX para criar ou editar ``IncomeEvent``."""
+
+    income_type: str
+    ticker: str
+    pay_date: str
+    net_amount: str
+    notes: str
+
+
+async def _get_raw_form(request: Request) -> FormData:
+    """Lê os campos brutos de formulário HTML enviados via HTMX."""
+    return await request.form()
+
+
+def _parse_ledger_tx_form(form: FormData) -> _LedgerTxForm:
+    return _LedgerTxForm(
+        tx_type=(_form_str(form, "tx_type") or "").strip().lower(),
+        ticker=(_form_str(form, "ticker") or "").strip().upper(),
+        asset_class=(_form_str(form, "asset_class") or "").strip(),
+        trade_date=(_form_str(form, "trade_date") or "").strip(),
+        quantity=(_form_str(form, "quantity") or "").strip(),
+        unit_price=(_form_str(form, "unit_price") or "").strip(),
+        fees=(_form_str(form, "fees") or "").strip(),
+        total_amount=(_form_str(form, "total_amount") or "").strip(),
+        notes=(_form_str(form, "notes") or "").strip(),
+    )
+
+
+def _parse_ledger_income_form(form: FormData) -> _LedgerIncomeForm:
+    return _LedgerIncomeForm(
+        income_type=(_form_str(form, "income_type") or "").strip().lower(),
+        ticker=(_form_str(form, "ticker") or "").strip().upper(),
+        pay_date=(_form_str(form, "pay_date") or "").strip(),
+        net_amount=(_form_str(form, "net_amount") or "").strip(),
+        notes=(_form_str(form, "notes") or "").strip(),
+    )
+
+
+def _validate_and_populate_tx(data: _LedgerTxForm, target: Transaction) -> None:
+    if not data.ticker:
+        raise ValueError("Informe o código do ativo (ticker).")
+    try:
+        tx_type = TransactionType(data.tx_type)
+    except ValueError as exc:
+        raise ValueError("Tipo de operação inválido.") from exc
+    try:
+        trade_dt = date.fromisoformat(data.trade_date)
+    except ValueError as exc:
+        raise ValueError("Data inválida (use AAAA-MM-DD).") from exc
+
+    qty = parse_brl(data.quantity) if data.quantity else 0.0
+    unit_px = parse_brl(data.unit_price) if data.unit_price else 0.0
+    fees = parse_brl(data.fees) if data.fees else 0.0
+    total = parse_brl(data.total_amount) if data.total_amount else 0.0
+
+    if qty < 0 or unit_px < 0 or fees < 0 or total < 0:
+        raise ValueError("Valores numéricos não podem ser negativos.")
+
+    if tx_type in (TransactionType.BUY, TransactionType.SELL):
+        if qty <= 0:
+            raise ValueError("Informe a quantidade positiva para compra ou venda.")
+        if total <= 0 and unit_px > 0:
+            total = round(qty * unit_px, 2)
+        elif unit_px <= 0 and total > 0:
+            unit_px = round(total / qty, 4)
+        if total <= 0:
+            raise ValueError("Informe o preço unitário ou valor total positivo.")
+    elif tx_type in (TransactionType.DEPOSIT, TransactionType.WITHDRAW):
+        if total <= 0:
+            raise ValueError("Informe o valor total positivo para aporte/resgate RF.")
+    elif tx_type == TransactionType.AMORTIZATION:
+        if total <= 0 and (qty <= 0 or unit_px <= 0):
+            raise ValueError("Informe o valor da amortização (total ou qtd x preço).")
+        if total <= 0 and qty > 0 and unit_px > 0:
+            total = round(qty * unit_px, 2)
+    elif tx_type in (TransactionType.SPLIT, TransactionType.INPLIT):
+        if unit_px <= 1.0 and qty <= 0:
+            raise ValueError(
+                "Informe fator multiplicativo (> 1 em Preço/Fator) ou quantidade."
+            )
+    elif tx_type == TransactionType.BONUS and qty <= 0:
+        raise ValueError("Informe a quantidade bonificada.")
+
+    target.ticker = data.ticker
+    target.asset_class = data.asset_class or (
+        "Renda Fixa"
+        if tx_type in (TransactionType.DEPOSIT, TransactionType.WITHDRAW)
+        else "Ações"
+    )
+    target.tx_type = tx_type
+    target.trade_date = trade_dt
+    target.quantity = round(qty, 6)
+    target.unit_price = round(unit_px, 4)
+    target.fees = round(fees, 4)
+    target.total_amount = round(total, 2)
+    target.notes = data.notes
+
+
+def _validate_and_populate_income(data: _LedgerIncomeForm, target: IncomeEvent) -> None:
+    if not data.ticker:
+        raise ValueError("Informe o código do ativo (ticker).")
+    try:
+        inc_type = IncomeType(data.income_type)
+    except ValueError as exc:
+        raise ValueError("Tipo de provento inválido.") from exc
+    try:
+        pay_dt = date.fromisoformat(data.pay_date)
+    except ValueError as exc:
+        raise ValueError("Data de pagamento inválida (use AAAA-MM-DD).") from exc
+    net_amt = parse_brl(data.net_amount) if data.net_amount else 0.0
+    if net_amt <= 0:
+        raise ValueError("O valor líquido do provento deve ser maior que zero.")
+
+    target.ticker = data.ticker
+    target.income_type = inc_type
+    target.pay_date = pay_dt
+    target.net_amount = round(net_amt, 2)
+    target.notes = data.notes
+
+
+def _after_ledger_mutation(session: Session, tickers: set[str]) -> None:
+    for tk in tickers:
+        if tk:
+            ledger.reconcile_asset_from_ledger(session, tk)
+    has_any = (
+        session.exec(select(Transaction.id).limit(1)).first() is not None
+        or session.exec(select(IncomeEvent.id).limit(1)).first() is not None
+    )
+    if has_any:
+        ledger.rebuild_portfolio_snapshots(session)
+    else:
+        session.exec(delete(PortfolioSnapshot))
+    session.commit()
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
+
+
+def _toast_refresh_response(message: str) -> Response:
+    payload = json.dumps(
+        {"midas:toast": {"message": message, "variant": "success"}},
+        ensure_ascii=True,
+    )
+    return Response(
+        status_code=200,
+        headers={"HX-Refresh": "true", "HX-Trigger": payload},
+    )
+
+
+@router.get("/evolucao/transacoes/form", response_class=HTMLResponse)
+def evolucao_tx_form(
+    request: Request,
+    session: SessionDep,
+    tx_id: int | None = None,
+) -> HTMLResponse:
+    """Retorna o formulário HTMX para criar ou editar uma transação no ledger.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        tx_id: ID opcional da transação para edição.
+
+    Returns:
+        Fragmento HTML do formulário de movimentação.
+    """
+    tx = session.get(Transaction, tx_id) if tx_id is not None else None
+    if tx_id is not None and tx is None:
+        raise HTTPException(status_code=404, detail="Movimentação não encontrada")
+    return templates.TemplateResponse(
+        request,
+        "partials/ledger_tx_form.html",
+        {
+            "tx": tx,
+            "default_date": datetime.now(scheduler.BRT).date().isoformat(),
+            "error_msg": None,
+        },
+    )
+
+
+@router.post("/evolucao/transacoes", response_model=None)
+def evolucao_tx_create(
+    request: Request,
+    session: SessionDep,
+    form: Annotated[FormData, Depends(_get_raw_form)],
+) -> Response:
+    """Cria uma movimentação manual no ledger, reconcilia PM e reconstrói TWR.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        form: Campos enviados pelo formulário HTMX.
+
+    Returns:
+        Resposta HTMX com refresh ou fragmento de erro 422.
+    """
+    data = _parse_ledger_tx_form(form)
+    tx = Transaction(
+        ticker="",
+        tx_type=TransactionType.BUY,
+        trade_date=datetime.now(scheduler.BRT).date(),
+        source="manual",
+        created_at=datetime.now(UTC),
+    )
+    try:
+        _validate_and_populate_tx(data, tx)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/ledger_tx_form.html",
+            {
+                "tx": None,
+                "default_date": data.trade_date
+                or datetime.now(scheduler.BRT).date().isoformat(),
+                "error_msg": str(exc),
+            },
+            status_code=422,
+        )
+    session.add(tx)
+    session.flush()
+    _after_ledger_mutation(session, {tx.ticker})
+    return _toast_refresh_response(f"Movimentação de {tx.ticker} registrada.")
+
+
+@router.post("/evolucao/transacoes/{tx_id}", response_model=None)
+def evolucao_tx_update(
+    tx_id: int,
+    request: Request,
+    session: SessionDep,
+    form: Annotated[FormData, Depends(_get_raw_form)],
+) -> Response:
+    """Atualiza uma movimentação existente do ledger, reconcilia PM e TWR.
+
+    Args:
+        tx_id: Identificador único da transação.
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        form: Campos enviados pelo formulário HTMX.
+
+    Returns:
+        Resposta HTMX com refresh ou fragmento de erro 422.
+    """
+    tx = session.get(Transaction, tx_id)
+    if tx is None:
+        raise HTTPException(status_code=404, detail="Movimentação não encontrada")
+    old_ticker = tx.ticker
+    data = _parse_ledger_tx_form(form)
+    try:
+        _validate_and_populate_tx(data, tx)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/ledger_tx_form.html",
+            {
+                "tx": tx,
+                "default_date": tx.trade_date.isoformat(),
+                "error_msg": str(exc),
+            },
+            status_code=422,
+        )
+    session.add(tx)
+    session.flush()
+    _after_ledger_mutation(session, {old_ticker, tx.ticker})
+    return _toast_refresh_response(f"Movimentação de {tx.ticker} atualizada.")
+
+
+@router.delete("/evolucao/transacoes/{tx_id}")
+def evolucao_tx_delete(tx_id: int, session: SessionDep) -> Response:
+    """Remove uma movimentação do ledger, reconcilia PM e reconstrói TWR.
+
+    Args:
+        tx_id: Identificador único da transação.
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Resposta HTMX solicitando atualização da tela.
+    """
+    tx = session.get(Transaction, tx_id)
+    if tx is None:
+        raise HTTPException(status_code=404, detail="Movimentação não encontrada")
+    ticker = tx.ticker
+    session.delete(tx)
+    session.flush()
+    _after_ledger_mutation(session, {ticker})
+    return _toast_refresh_response(f"Movimentação de {ticker} removida.")
+
+
+@router.get("/evolucao/proventos/form", response_class=HTMLResponse)
+def evolucao_income_form(
+    request: Request,
+    session: SessionDep,
+    inc_id: int | None = None,
+) -> HTMLResponse:
+    """Retorna o formulário HTMX para criar ou editar um provento no ledger.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        inc_id: ID opcional do provento para edição.
+
+    Returns:
+        Fragmento HTML do formulário de provento.
+    """
+    ev = session.get(IncomeEvent, inc_id) if inc_id is not None else None
+    if inc_id is not None and ev is None:
+        raise HTTPException(status_code=404, detail="Provento não encontrado")
+    return templates.TemplateResponse(
+        request,
+        "partials/ledger_income_form.html",
+        {
+            "ev": ev,
+            "default_date": datetime.now(scheduler.BRT).date().isoformat(),
+            "error_msg": None,
+        },
+    )
+
+
+@router.post("/evolucao/proventos", response_model=None)
+def evolucao_income_create(
+    request: Request,
+    session: SessionDep,
+    form: Annotated[FormData, Depends(_get_raw_form)],
+) -> Response:
+    """Registra um provento manual líquido e reconstrói a curva TWR.
+
+    Args:
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        form: Campos enviados pelo formulário HTMX.
+
+    Returns:
+        Resposta HTMX com refresh ou fragmento de erro 422.
+    """
+    data = _parse_ledger_income_form(form)
+    ev = IncomeEvent(
+        ticker="",
+        income_type=IncomeType.DIVIDENDO,
+        pay_date=datetime.now(scheduler.BRT).date(),
+        source="manual",
+        created_at=datetime.now(UTC),
+    )
+    try:
+        _validate_and_populate_income(data, ev)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/ledger_income_form.html",
+            {
+                "ev": None,
+                "default_date": data.pay_date
+                or datetime.now(scheduler.BRT).date().isoformat(),
+                "error_msg": str(exc),
+            },
+            status_code=422,
+        )
+    session.add(ev)
+    session.flush()
+    _after_ledger_mutation(session, set())
+    return _toast_refresh_response(f"Provento de {ev.ticker} registrado.")
+
+
+@router.post("/evolucao/proventos/{inc_id}", response_model=None)
+def evolucao_income_update(
+    inc_id: int,
+    request: Request,
+    session: SessionDep,
+    form: Annotated[FormData, Depends(_get_raw_form)],
+) -> Response:
+    """Atualiza um provento existente no ledger e reconstrói a curva TWR.
+
+    Args:
+        inc_id: Identificador único do provento.
+        request: Requisição HTTP recebida.
+        session: Sessão ativa do banco de dados.
+        form: Campos enviados pelo formulário HTMX.
+
+    Returns:
+        Resposta HTMX com refresh ou fragmento de erro 422.
+    """
+    ev = session.get(IncomeEvent, inc_id)
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Provento não encontrado")
+    data = _parse_ledger_income_form(form)
+    try:
+        _validate_and_populate_income(data, ev)
+    except ValueError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/ledger_income_form.html",
+            {
+                "ev": ev,
+                "default_date": ev.pay_date.isoformat(),
+                "error_msg": str(exc),
+            },
+            status_code=422,
+        )
+    session.add(ev)
+    session.flush()
+    _after_ledger_mutation(session, set())
+    return _toast_refresh_response(f"Provento de {ev.ticker} atualizado.")
+
+
+@router.delete("/evolucao/proventos/{inc_id}")
+def evolucao_income_delete(inc_id: int, session: SessionDep) -> Response:
+    """Remove um provento do ledger e reconstrói a curva TWR.
+
+    Args:
+        inc_id: Identificador único do provento.
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Resposta HTMX solicitando atualização da tela.
+    """
+    ev = session.get(IncomeEvent, inc_id)
+    if ev is None:
+        raise HTTPException(status_code=404, detail="Provento não encontrado")
+    ticker = ev.ticker
+    session.delete(ev)
+    session.flush()
+    _after_ledger_mutation(session, set())
+    return _toast_refresh_response(f"Provento de {ticker} removido.")
+
+
 @router.get("/valuation", response_class=HTMLResponse)
 def valuation_page(request: Request, session: SessionDep) -> HTMLResponse:
     """Valuation multi-método (Graham, Bazin, Lynch/PEG, FIIs) e proventos.
@@ -562,11 +1031,20 @@ def valuation_page(request: Request, session: SessionDep) -> HTMLResponse:
     """
     ensure_classes(session)
     val_summary = portfolio.valuation_report(session)
+    valuation_stale = False
+    if val_summary.last_updated_at is not None:
+        dt_upd = (
+            val_summary.last_updated_at.replace(tzinfo=UTC)
+            if val_summary.last_updated_at.tzinfo is None
+            else val_summary.last_updated_at
+        )
+        valuation_stale = (datetime.now(UTC) - dt_upd).days > 7
     ctx = _base_context(request, session, "valuation")
     ctx.update(
         {
             "v": val_summary,
             "lollipop_chart": _build_valuation_lollipop_chart(val_summary),
+            "valuation_stale": valuation_stale,
         }
     )
     return templates.TemplateResponse(request, "valuation.html", ctx)
@@ -1163,14 +1641,15 @@ def update_asset(
         return _html_error(str(exc))
     session.add(asset)
     session.commit()
-    toast_payload = orjson.dumps(
+    toast_payload = json.dumps(
         {
             "midas:toast": {
                 "message": f"{asset.ticker} atualizado.",
                 "variant": "success",
             }
-        }
-    ).decode("utf-8")
+        },
+        ensure_ascii=True,
+    )
     return Response(status_code=204, headers={"HX-Trigger": toast_payload})
 
 
@@ -1212,16 +1691,18 @@ def metas_page(request: Request, session: SessionDep) -> HTMLResponse:
 
 
 @router.post("/metas", response_model=None)
-async def metas_save(request: Request, session: SessionDep) -> Response:
+def metas_save(
+    session: SessionDep,
+    form: Annotated[FormData, Depends(_get_raw_form)],
+) -> Response:
     """Salva metas e bandas.
 
     Args:
-        request: Requisição HTTP recebida.
         session: Sessão ativa do banco de dados.
+        form: Dados do formulário enviado.
     Returns:
         Resultado da operação.
     """
-    form = await request.form()
     classes = portfolio.load(session)[0]
     try:
         for asset_class in classes:
@@ -1289,7 +1770,7 @@ def importar_page(request: Request, session: SessionDep) -> HTMLResponse:
 
 
 @router.post("/importar", response_class=HTMLResponse)
-async def importar(
+def importar(
     request: Request, session: SessionDep, arquivo: UploadFile
 ) -> HTMLResponse:
     """Importa a carteira via CSV (Investidor10) ou Excel da B3 (.xlsx).
@@ -1302,7 +1783,7 @@ async def importar(
     Returns:
         Página HTML com o resumo da importação ou mensagem de erro.
     """
-    raw = await arquivo.read()
+    raw = arquivo.file.read()
     ctx = _base_context(request, session, "importar")
     ctx["pluggy"] = pluggy.get_webhook_status()
     try:
@@ -1322,7 +1803,7 @@ _MAX_LEDGER_UPLOAD_BYTES = 15 * 1024 * 1024
 
 
 @router.post("/importar/ledger", response_class=HTMLResponse)
-async def importar_ledger(
+def importar_ledger(
     request: Request, session: SessionDep, arquivo: UploadFile
 ) -> HTMLResponse:
     """Importa extratos B3 (Movimentação ou Negociação .xlsx/.csv) para o Ledger.
@@ -1335,7 +1816,7 @@ async def importar_ledger(
     Returns:
         Página ``importar.html`` com resumo da importação ou erro amigável (422).
     """
-    raw = await arquivo.read()
+    raw = arquivo.file.read(_MAX_LEDGER_UPLOAD_BYTES + 1)
     ctx = _base_context(request, session, "importar")
     ctx["pluggy"] = pluggy.get_webhook_status()
     if not raw:

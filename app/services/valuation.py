@@ -148,6 +148,43 @@ class ValuationResult:
     div_12m: float | None = None
     est_monthly_income: float = 0.0
     est_annual_income: float = 0.0
+    bazin_div_source: str | None = None
+    bazin_div_brl: float | None = None
+    graham_excluded_reason: str | None = None
+    methods_used: tuple[str, ...] = ()
+
+    @property
+    def audit(self) -> dict[str, object]:
+        """Memória de auditoria do valuation (dividendo Bazin, exclusões e métodos).
+
+        Returns:
+            Dicionário serializável com a trilha de decisão dos modelos.
+        """
+        return {
+            "bazin_div_source": self.bazin_div_source,
+            "bazin_div_brl": self.bazin_div_brl,
+            "graham_excluded_reason": self.graham_excluded_reason,
+            "methods_used": list(self.methods_used),
+        }
+
+
+def _conservative_dividend_with_source(
+    div_12m: float | None,
+    div_avg_5y: float | None,
+) -> tuple[float | None, str | None]:
+    """Usa o menor valor positivo entre 12m e média 5a e informa a origem."""
+    has_12m = div_12m is not None and div_12m > 0
+    has_5y = div_avg_5y is not None and div_avg_5y > 0
+    if has_12m and has_5y:
+        assert div_12m is not None and div_avg_5y is not None
+        if div_12m <= div_avg_5y:
+            return div_12m, "div_12m"
+        return div_avg_5y, "div_avg_5y"
+    if has_12m:
+        return div_12m, "div_12m"
+    if has_5y:
+        return div_avg_5y, "div_avg_5y"
+    return None, None
 
 
 def _conservative_dividend(
@@ -155,8 +192,8 @@ def _conservative_dividend(
     div_avg_5y: float | None,
 ) -> float | None:
     """Usa o menor valor positivo entre 12m e média 5a."""
-    candidates = [d for d in (div_12m, div_avg_5y) if d is not None and d > 0]
-    return min(candidates) if candidates else None
+    div, _ = _conservative_dividend_with_source(div_12m, div_avg_5y)
+    return div
 
 
 def _graham_price(lpa: float | None, vpa: float | None) -> float | None:
@@ -400,18 +437,34 @@ def evaluate_asset(
     fii_pvp_fair: float | None = None
     fii_yield_ceiling: float | None = None
     fii_target_yield_pct: float | None = None
+    bazin_div_brl, bazin_div_source = _conservative_dividend_with_source(
+        div_12m, div_avg_5y
+    )
+    graham_excluded_reason: str | None = None
+    methods_used_list: list[str] = []
     ceilings: list[float] = []
 
     if kind == "stock":
         graham = _graham_price(lpa, vpa)
         bazin = _bazin_price(div_12m, div_avg_5y, bazin_yield)
         growth_pct, peg, pegy, lynch = _lynch_metrics(lpa, pl, roe, payout, dy_pct)
-        raw_stock_ceilings: tuple[float | None, ...] = (
-            (bazin, lynch)
-            if _is_asset_light(data.segment, roe, pvp)
-            else (graham, bazin, lynch)
-        )
-        ceilings = [c for c in raw_stock_ceilings if c is not None and c > 0]
+        asset_light = _is_asset_light(data.segment, roe, pvp)
+        if asset_light:
+            graham_excluded_reason = "asset_light"
+            stock_candidates: tuple[tuple[str, float | None], ...] = (
+                ("bazin", bazin),
+                ("lynch", lynch),
+            )
+        else:
+            stock_candidates = (
+                ("graham", graham),
+                ("bazin", bazin),
+                ("lynch", lynch),
+            )
+        for method_name, val_ceiling in stock_candidates:
+            if val_ceiling is not None and val_ceiling > 0:
+                ceilings.append(val_ceiling)
+                methods_used_list.append(method_name)
     elif kind == "fii":
         if vpa is not None and vpa > 0:
             fii_pvp_fair = round(vpa, 2)
@@ -424,8 +477,16 @@ def evaluate_asset(
         )
         fii_target_yield_pct = round(effective_fii_yield * 100.0, 1)
         fii_yield_ceiling = _bazin_price(div_12m, div_avg_5y, effective_fii_yield)
-        raw_ceilings = (fii_pvp_fair, fii_yield_ceiling)
-        ceilings = [c for c in raw_ceilings if c is not None and c > 0]
+        for method_name, val_ceiling in (
+            ("fii_pvp", fii_pvp_fair),
+            ("fii_yield", fii_yield_ceiling),
+        ):
+            if val_ceiling is not None and val_ceiling > 0:
+                ceilings.append(val_ceiling)
+                methods_used_list.append(method_name)
+    else:
+        bazin_div_brl = None
+        bazin_div_source = None
 
     consensus = round(statistics.median(ceilings), 2) if ceilings else None
     using_manual = manual_ceiling is not None and manual_ceiling > 0
@@ -485,4 +546,8 @@ def evaluate_asset(
         div_12m=round(div_12m, 4) if div_12m is not None else None,
         est_monthly_income=round(est_annual / 12.0, 2),
         est_annual_income=est_annual,
+        bazin_div_source=bazin_div_source,
+        bazin_div_brl=round(bazin_div_brl, 4) if bazin_div_brl is not None else None,
+        graham_excluded_reason=graham_excluded_reason,
+        methods_used=tuple(methods_used_list),
     )

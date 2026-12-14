@@ -31,7 +31,9 @@ class TransactionType(StrEnum):
     DEPOSIT = "deposit"
     WITHDRAW = "withdraw"
     SPLIT = "split"
+    INPLIT = "inplit"
     BONUS = "bonus"
+    AMORTIZATION = "amortization"
 
 
 class IncomeType(StrEnum):
