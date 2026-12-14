@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.17.0](https://github.com/thalesgmartins/midas/compare/v0.16.0...v0.17.0) (2026-12-14)
+
+
+### Features
+
+* **sprint-6:** alocação hierárquica, sidebar 5 destinos, Configurar … ([b9808aa](https://github.com/thalesgmartins/midas/commit/b9808aa95fdfb9b252d675355b49b1ed10bc07b8))
+* **sprint-6:** alocação hierárquica, sidebar 5 destinos, Configurar Ativos, diagnóstico Sharpe e DecisionSnapshot ([f6afa9a](https://github.com/thalesgmartins/midas/commit/f6afa9aea49dff133464be44d1605f1084017518))
+
 ## [0.16.0](https://github.com/thalesgmartins/midas/compare/v0.15.1...v0.16.0) (2026-12-14)
 
 
