@@ -16,27 +16,45 @@
         Histórico auditável do ledger: TIR real, curva de cotas, crescimento mensal de proventos e extrato completo.
       </p>
     </div>
-    <div class="flex items-center gap-3">
+    <div class="flex flex-wrap items-center gap-2 sm:gap-3">
       <div id="evolucao-sync-msg">
         {% if recent_jobs and recent_jobs.get('pluggy_sync') %}
           {% with job = recent_jobs.get('pluggy_sync') %}{% include "partials/job_status.html" %}{% endwith %}
         {% endif %}
       </div>
+      <button type="button"
+              hx-get="/evolucao/transacoes/form"
+              hx-target="#ledger-editor-slot"
+              hx-swap="innerHTML"
+              class="pc-tap-target inline-flex items-center gap-1.5 bg-surface hover:bg-hero border border-white/[0.14] text-offwhite px-3.5 py-2 text-xs font-medium transition-colors">
+        <i class="mdi mdi-plus text-sm leading-none text-sage"></i>
+        <span>Nova Movimentação</span>
+      </button>
+      <button type="button"
+              hx-get="/evolucao/proventos/form"
+              hx-target="#ledger-editor-slot"
+              hx-swap="innerHTML"
+              class="pc-tap-target inline-flex items-center gap-1.5 bg-surface hover:bg-hero border border-white/[0.14] text-offwhite px-3.5 py-2 text-xs font-medium transition-colors">
+        <i class="mdi mdi-cash-plus text-sm leading-none text-sage"></i>
+        <span>Novo Provento</span>
+      </button>
       {% if pluggy and pluggy.enabled and pluggy.active_item_id %}
         <button hx-post="/pluggy/sincronizar" hx-target="#evolucao-sync-msg"
-                class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5">
+                class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-4 py-2.5 text-xs">
           <i class="mdi mdi-sync text-sm leading-none"></i>
           <span>Sincronizar Pluggy</span>
         </button>
       {% else %}
         <a href="/importar"
-           class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs">
+           class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-4 py-2.5 text-xs">
           <i class="mdi mdi-connection text-sm leading-none"></i>
           <span>Configurar Pluggy</span>
         </a>
       {% endif %}
     </div>
   </section>
+
+  <div id="ledger-editor-slot" class="mb-6"></div>
 
   {% if not perf.has_ledger %}
     <div class="pc-frame p-10 text-center mb-6">
@@ -46,13 +64,29 @@
         Exporte em <strong class="text-offwhite">Área do Investidor B3 → Extratos → Movimentação (.xlsx/.csv)</strong> e envie em <strong class="text-offwhite">Importar &amp; Sync (Bloco 02 — Ledger B3)</strong>, ou conecte via <strong class="text-offwhite">Pluggy</strong> para destravar TIR real, curva de cotas e proventos.
       </p>
       <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <button type="button"
+                hx-get="/evolucao/transacoes/form"
+                hx-target="#ledger-editor-slot"
+                hx-swap="innerHTML"
+                class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-5 py-2.5 text-xs">
+          <i class="mdi mdi-plus text-sm leading-none"></i>
+          <span>+ Nova Movimentação</span>
+        </button>
+        <button type="button"
+                hx-get="/evolucao/proventos/form"
+                hx-target="#ledger-editor-slot"
+                hx-swap="innerHTML"
+                class="pc-tap-target inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.14] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
+          <i class="mdi mdi-cash-plus text-sm leading-none text-sage"></i>
+          <span>+ Novo Provento</span>
+        </button>
         <a href="/importar"
-           class="pc-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-xs">
+           class="pc-tap-target inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
           <i class="mdi mdi-connection text-sm leading-none"></i>
           <span>Importar B3 / Conectar Pluggy</span>
         </a>
         <a href="/"
-           class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
+           class="pc-tap-target inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.08] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
           <i class="mdi mdi-compass-outline text-sm leading-none"></i>
           <span>Registrar compras na Central de Aporte</span>
         </a>
@@ -206,7 +240,7 @@
             <div class="flex items-end justify-between gap-2 pt-4 pb-1 border-b border-white/[0.12]" style="height: 200px;">
               {% for bar in monthly_income_bars %}
                 <div class="flex-1 flex flex-col items-center justify-end h-full min-w-0">
-                  <span class="num text-[10px] text-offwhite mb-1.5 truncate" data-sensitive>
+                  <span class="num text-[10px] text-offwhite mb-1.5 truncate {{ 'pc-income-label-odd' if loop.index0 is odd else '' }}" data-sensitive>
                     {{ '%.2f'|format(bar.value)|replace('.', ',') }}
                   </span>
                   <div class="w-full max-w-[28px] transition-colors"
@@ -218,7 +252,7 @@
             </div>
             <div class="flex items-center justify-between gap-2 mt-2">
               {% for bar in monthly_income_bars %}
-                <span class="flex-1 text-center num text-[10px] text-muted truncate">{{ bar.label }}</span>
+                <span class="flex-1 text-center num text-[10px] text-muted truncate {{ 'pc-income-label-odd' if loop.index0 is odd else '' }}">{{ bar.label }}</span>
               {% endfor %}
             </div>
           </div>
@@ -442,37 +476,58 @@
     </section>
 
     <!-- Bloco 3: Extrato Detalhado do Ledger (Proventos / Movimentações) -->
-    <section class="pc-frame p-6">
+    <section class="pc-frame p-4 sm:p-6">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-white/[0.08]">
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <a href="/evolucao?aba=proventos{% if ticker_filter %}&ticker={{ ticker_filter }}{% endif %}"
-             class="px-3.5 py-1.5 text-xs font-medium transition-colors {{ 'pc-btn-primary' if active_tab == 'proventos' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
-            Proventos (<span class="num">{{ income.events_count }}</span>)
+             class="pc-tap-target inline-flex items-center px-3.5 py-1.5 text-xs font-medium transition-colors {{ 'pc-btn-primary' if active_tab == 'proventos' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
+            Proventos (<span class="num ml-1">{{ income.events_count }}</span>)
           </a>
           <a href="/evolucao?aba=transacoes{% if ticker_filter %}&ticker={{ ticker_filter }}{% endif %}"
-             class="px-3.5 py-1.5 text-xs font-medium transition-colors {{ 'pc-btn-primary' if active_tab == 'transacoes' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
-            Movimentações (<span class="num">{{ transactions|length }}</span>)
+             class="pc-tap-target inline-flex items-center px-3.5 py-1.5 text-xs font-medium transition-colors {{ 'pc-btn-primary' if active_tab == 'transacoes' else 'bg-deep text-muted hover:text-offwhite border border-white/[0.08]' }}">
+            Movimentações (<span class="num ml-1">{{ transactions|length }}</span>)
           </a>
         </div>
 
-        <form method="get" action="/evolucao" class="flex items-center gap-2 text-xs">
-          <label for="evolucao-ticker-filter" class="text-muted">Filtrar:</label>
-          <input type="hidden" name="aba" value="{{ active_tab }}">
-          <select id="evolucao-ticker-filter" name="ticker" onchange="this.form.submit()"
-                  class="bg-deep border border-white/[0.08] px-3 py-1.5 text-xs text-offwhite">
-            <option value="">Todos os ativos</option>
-            {% for tk in all_tickers %}
-              <option value="{{ tk }}" {% if ticker_filter == tk|upper %}selected{% endif %}>{{ tk }}</option>
-            {% endfor %}
-          </select>
-          {% if ticker_filter %}
-            <a href="/evolucao?aba={{ active_tab }}" class="text-xs text-muted hover:text-offwhite underline ml-1">Limpar</a>
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+          <form method="get" action="/evolucao" class="flex items-center gap-2 text-xs">
+            <label for="evolucao-ticker-filter" class="text-muted">Filtrar:</label>
+            <input type="hidden" name="aba" value="{{ active_tab }}">
+            <select id="evolucao-ticker-filter" name="ticker" onchange="this.form.submit()"
+                    class="pc-tap-target bg-deep border border-white/[0.08] px-3 py-1.5 text-xs text-offwhite">
+              <option value="">Todos os ativos</option>
+              {% for tk in all_tickers %}
+                <option value="{{ tk }}" {% if ticker_filter == tk|upper %}selected{% endif %}>{{ tk }}</option>
+              {% endfor %}
+            </select>
+            {% if ticker_filter %}
+              <a href="/evolucao?aba={{ active_tab }}" class="text-xs text-muted hover:text-offwhite underline ml-1">Limpar</a>
+            {% endif %}
+          </form>
+          {% if active_tab == 'proventos' %}
+            <button type="button"
+                    hx-get="/evolucao/proventos/form"
+                    hx-target="#ledger-editor-slot"
+                    hx-swap="innerHTML"
+                    class="pc-tap-target inline-flex items-center gap-1 bg-deep hover:bg-hero border border-white/[0.12] px-3 py-1.5 text-xs text-offwhite">
+              <i class="mdi mdi-plus text-sage"></i>
+              <span>+ Novo Provento</span>
+            </button>
+          {% else %}
+            <button type="button"
+                    hx-get="/evolucao/transacoes/form"
+                    hx-target="#ledger-editor-slot"
+                    hx-swap="innerHTML"
+                    class="pc-tap-target inline-flex items-center gap-1 bg-deep hover:bg-hero border border-white/[0.12] px-3 py-1.5 text-xs text-offwhite">
+              <i class="mdi mdi-plus text-sage"></i>
+              <span>+ Nova Movimentação</span>
+            </button>
           {% endif %}
-        </form>
+        </div>
       </div>
 
       {% if active_tab == 'proventos' %}
-        <div class="overflow-x-auto">
+        <div class="pc-desktop-only overflow-x-auto">
           <table class="w-full text-xs">
             <thead>
               <tr class="text-left border-b border-white/[0.08]">
@@ -481,10 +536,13 @@
                 <th class="py-2">Tipo</th>
                 <th class="py-2 text-right">Valor Líquido</th>
                 <th class="py-2 text-right">Origem</th>
+                <th class="py-2 text-right">Ações</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-white/[0.05]">
               {% for ev in income.events %}
+                {% set src_low = (ev.source or '')|lower %}
+                {% set src_label = 'Manual' if src_low == 'manual' else ('Pluggy' if 'pluggy' in src_low else 'B3') %}
                 <tr class="hover:bg-white/[0.02]">
                   <td class="py-2 num text-muted">{{ ev.pay_date }}</td>
                   <td class="py-2 pc-mono font-medium text-offwhite">{{ ev.ticker }}</td>
@@ -494,18 +552,77 @@
                     </span>
                   </td>
                   <td class="py-2 text-right num font-medium text-sage"><span data-sensitive>+{{ ev.net_amount_brl|brl }}</span></td>
-                  <td class="py-2 text-right text-xs text-muted">{{ ev.source }}</td>
+                  <td class="py-2 text-right">
+                    <span class="pc-tag px-1.5 py-0.5 {{ 'bg-marine/20 text-marine' if src_label == 'Manual' else ('bg-sage/15 text-sage' if src_label == 'Pluggy' else 'bg-deep text-muted border border-white/[0.08]') }}">{{ src_label }}</span>
+                  </td>
+                  <td class="py-2 text-right whitespace-nowrap">
+                    <button type="button"
+                            hx-get="/evolucao/proventos/form?inc_id={{ ev.id }}"
+                            hx-target="#ledger-editor-slot"
+                            hx-swap="innerHTML"
+                            title="Editar provento"
+                            class="px-2 py-1 text-[11px] bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite mr-1">
+                      Editar
+                    </button>
+                    <button type="button"
+                            hx-delete="/evolucao/proventos/{{ ev.id }}"
+                            hx-confirm="Excluir provento de {{ ev.ticker }}?"
+                            hx-swap="none"
+                            title="Excluir provento"
+                            class="px-2 py-1 text-[11px] bg-deep hover:bg-rose-500/20 border border-white/[0.10] text-rose-400">
+                      Excluir
+                    </button>
+                  </td>
                 </tr>
               {% else %}
                 <tr>
-                  <td colspan="5" class="py-8 text-center text-muted">Nenhum provento encontrado.</td>
+                  <td colspan="6" class="py-8 text-center text-muted">Nenhum provento encontrado.</td>
                 </tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
+        <div class="pc-mobile-only space-y-2.5">
+          {% for ev in income.events %}
+            {% set src_low = (ev.source or '')|lower %}
+            {% set src_label = 'Manual' if src_low == 'manual' else ('Pluggy' if 'pluggy' in src_low else 'B3') %}
+            <article class="bg-deep border border-white/[0.08] p-3 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="pc-mono font-semibold text-sm text-offwhite">{{ ev.ticker }}</span>
+                    <span class="pc-tag px-1.5 py-0.5 bg-surface text-offwhite border border-white/[0.08]">
+                      {{ 'Rendimento FII' if ev.income_type == 'rendimento_fii' else ('Dividendo' if ev.income_type == 'dividendo' else ev.income_type|upper) }}
+                    </span>
+                    <span class="pc-tag px-1.5 py-0.5 {{ 'bg-marine/20 text-marine' if src_label == 'Manual' else ('bg-sage/15 text-sage' if src_label == 'Pluggy' else 'bg-surface text-muted border border-white/[0.08]') }}">{{ src_label }}</span>
+                  </div>
+                  <div class="num text-[11px] text-muted mt-0.5">{{ ev.pay_date }}</div>
+                </div>
+                <div class="num text-sm font-semibold text-sage" data-sensitive>+{{ ev.net_amount_brl|brl }}</div>
+              </div>
+              <div class="flex items-center justify-end gap-2 pt-1.5 border-t border-white/[0.06]">
+                <button type="button"
+                        hx-get="/evolucao/proventos/form?inc_id={{ ev.id }}"
+                        hx-target="#ledger-editor-slot"
+                        hx-swap="innerHTML"
+                        class="pc-tap-target px-3 py-1.5 text-xs bg-surface border border-white/[0.10] text-offwhite">
+                  Editar
+                </button>
+                <button type="button"
+                        hx-delete="/evolucao/proventos/{{ ev.id }}"
+                        hx-confirm="Excluir provento de {{ ev.ticker }}?"
+                        hx-swap="none"
+                        class="pc-tap-target px-3 py-1.5 text-xs bg-surface border border-white/[0.10] text-rose-400">
+                  Excluir
+                </button>
+              </div>
+            </article>
+          {% else %}
+            <div class="py-8 text-center text-xs text-muted">Nenhum provento encontrado.</div>
+          {% endfor %}
+        </div>
       {% else %}
-        <div class="overflow-x-auto">
+        <div class="pc-desktop-only overflow-x-auto">
           <table class="w-full text-xs">
             <thead>
               <tr class="text-left border-b border-white/[0.08]">
@@ -513,34 +630,107 @@
                 <th class="py-2">Ativo</th>
                 <th class="py-2">Operação</th>
                 <th class="py-2 text-right">Qtd.</th>
-                <th class="py-2 text-right">Preço Un.</th>
+                <th class="py-2 text-right">Preço / Fator</th>
                 <th class="py-2 text-right">Taxas</th>
                 <th class="py-2 text-right">Total</th>
+                <th class="py-2 text-right">Origem</th>
+                <th class="py-2 text-right">Ações</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-white/[0.05]">
               {% for tx in transactions %}
-                {% set is_in = tx.tx_type.value in ['buy', 'deposit'] %}
+                {% set tv = tx.tx_type.value %}
+                {% set is_in = tv in ['buy', 'deposit', 'bonus', 'split'] %}
+                {% set src_low = (tx.source or '')|lower %}
+                {% set src_label = 'Manual' if src_low == 'manual' else ('Pluggy' if 'pluggy' in src_low else 'B3') %}
+                {% set tx_label = 'Compra' if tv == 'buy' else ('Venda' if tv == 'sell' else ('Aporte RF' if tv == 'deposit' else ('Resgate RF' if tv == 'withdraw' else ('Bonificação' if tv == 'bonus' else ('Desdobro' if tv == 'split' else ('Grupamento' if tv == 'inplit' else ('Amortização' if tv == 'amortization' else tv|upper))))))) %}
                 <tr class="hover:bg-white/[0.02]">
                   <td class="py-2 num text-muted">{{ tx.trade_date }}</td>
                   <td class="py-2 pc-mono font-medium text-offwhite">{{ tx.ticker }}</td>
                   <td class="py-2">
                     <span class="pc-tag px-2 py-0.5 bg-deep border {{ 'border-white/[0.14] text-offwhite' if is_in else 'border-white/[0.08] text-muted' }}">
-                      {{ 'Compra' if tx.tx_type.value == 'buy' else ('Venda' if tx.tx_type.value == 'sell' else ('Aporte RF' if tx.tx_type.value == 'deposit' else ('Resgate RF' if tx.tx_type.value == 'withdraw' else tx.tx_type.value|upper))) }}
+                      {{ tx_label }}
                     </span>
                   </td>
                   <td class="py-2 text-right num text-muted">{% if tx.quantity %}<span data-sensitive>{{ '%.0f'|format(tx.quantity) if tx.quantity == tx.quantity|int else ('%.4f'|format(tx.quantity)|replace('.', ',')) }}</span>{% else %}—{% endif %}</td>
-                  <td class="py-2 text-right num text-muted">{% if tx.unit_price > 0 %}<span data-sensitive>{{ tx.unit_price|brl }}</span>{% else %}—{% endif %}</td>
+                  <td class="py-2 text-right num text-muted">{% if tx.unit_price > 0 %}<span data-sensitive>{{ tx.unit_price|brl if tv not in ['split', 'inplit'] else ('%g×'|format(tx.unit_price)|replace('.', ',')) }}</span>{% else %}—{% endif %}</td>
                   <td class="py-2 text-right num text-muted">{% if tx.fees > 0 %}<span data-sensitive>{{ tx.fees|brl }}</span>{% else %}—{% endif %}</td>
                   <td class="py-2 text-right num font-medium text-offwhite"><span data-sensitive>{{ tx.total_amount|brl }}</span></td>
+                  <td class="py-2 text-right">
+                    <span class="pc-tag px-1.5 py-0.5 {{ 'bg-marine/20 text-marine' if src_label == 'Manual' else ('bg-sage/15 text-sage' if src_label == 'Pluggy' else 'bg-deep text-muted border border-white/[0.08]') }}">{{ src_label }}</span>
+                  </td>
+                  <td class="py-2 text-right whitespace-nowrap">
+                    <button type="button"
+                            hx-get="/evolucao/transacoes/form?tx_id={{ tx.id }}"
+                            hx-target="#ledger-editor-slot"
+                            hx-swap="innerHTML"
+                            title="Editar movimentação"
+                            class="px-2 py-1 text-[11px] bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite mr-1">
+                      Editar
+                    </button>
+                    <button type="button"
+                            hx-delete="/evolucao/transacoes/{{ tx.id }}"
+                            hx-confirm="Excluir movimentação de {{ tx.ticker }}?"
+                            hx-swap="none"
+                            title="Excluir movimentação"
+                            class="px-2 py-1 text-[11px] bg-deep hover:bg-rose-500/20 border border-white/[0.10] text-rose-400">
+                      Excluir
+                    </button>
+                  </td>
                 </tr>
               {% else %}
                 <tr>
-                  <td colspan="7" class="py-8 text-center text-muted">Nenhuma movimentação encontrada.</td>
+                  <td colspan="9" class="py-8 text-center text-muted">Nenhuma movimentação encontrada.</td>
                 </tr>
               {% endfor %}
             </tbody>
           </table>
+        </div>
+        <div class="pc-mobile-only space-y-2.5">
+          {% for tx in transactions %}
+            {% set tv = tx.tx_type.value %}
+            {% set is_in = tv in ['buy', 'deposit', 'bonus', 'split'] %}
+            {% set src_low = (tx.source or '')|lower %}
+            {% set src_label = 'Manual' if src_low == 'manual' else ('Pluggy' if 'pluggy' in src_low else 'B3') %}
+            {% set tx_label = 'Compra' if tv == 'buy' else ('Venda' if tv == 'sell' else ('Aporte RF' if tv == 'deposit' else ('Resgate RF' if tv == 'withdraw' else ('Bonificação' if tv == 'bonus' else ('Desdobro' if tv == 'split' else ('Grupamento' if tv == 'inplit' else ('Amortização' if tv == 'amortization' else tv|upper))))))) %}
+            <article class="bg-deep border border-white/[0.08] p-3 space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="pc-mono font-semibold text-sm text-offwhite">{{ tx.ticker }}</span>
+                    <span class="pc-tag px-1.5 py-0.5 bg-surface border {{ 'border-white/[0.14] text-offwhite' if is_in else 'border-white/[0.08] text-muted' }}">{{ tx_label }}</span>
+                    <span class="pc-tag px-1.5 py-0.5 {{ 'bg-marine/20 text-marine' if src_label == 'Manual' else ('bg-sage/15 text-sage' if src_label == 'Pluggy' else 'bg-surface text-muted border border-white/[0.08]') }}">{{ src_label }}</span>
+                  </div>
+                  <div class="num text-[11px] text-muted mt-0.5">{{ tx.trade_date }}</div>
+                </div>
+                <div class="text-right">
+                  <div class="num text-sm font-semibold text-offwhite" data-sensitive>{{ tx.total_amount|brl }}</div>
+                  <div class="num text-[11px] text-muted">
+                    {% if tx.quantity %}<span data-sensitive>{{ '%.0f'|format(tx.quantity) if tx.quantity == tx.quantity|int else ('%.4f'|format(tx.quantity)|replace('.', ',')) }}</span>{% endif %}
+                    {% if tx.unit_price > 0 %} × <span data-sensitive>{{ tx.unit_price|brl if tv not in ['split', 'inplit'] else ('%g×'|format(tx.unit_price)|replace('.', ',')) }}</span>{% endif %}
+                  </div>
+                </div>
+              </div>
+              <div class="flex items-center justify-end gap-2 pt-1.5 border-t border-white/[0.06]">
+                <button type="button"
+                        hx-get="/evolucao/transacoes/form?tx_id={{ tx.id }}"
+                        hx-target="#ledger-editor-slot"
+                        hx-swap="innerHTML"
+                        class="pc-tap-target px-3 py-1.5 text-xs bg-surface border border-white/[0.10] text-offwhite">
+                  Editar
+                </button>
+                <button type="button"
+                        hx-delete="/evolucao/transacoes/{{ tx.id }}"
+                        hx-confirm="Excluir movimentação de {{ tx.ticker }}?"
+                        hx-swap="none"
+                        class="pc-tap-target px-3 py-1.5 text-xs bg-surface border border-white/[0.10] text-rose-400">
+                  Excluir
+                </button>
+              </div>
+            </article>
+          {% else %}
+            <div class="py-8 text-center text-xs text-muted">Nenhuma movimentação encontrada.</div>
+          {% endfor %}
         </div>
       {% endif %}
     </section>

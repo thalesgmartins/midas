@@ -227,6 +227,53 @@ def test_valuation_asset_light_exclui_graham_do_consenso() -> None:
     assert bbse.lynch == 79.0
     # Consenso usa apenas Bazin e Lynch: mediana(50.0, 79.0) = 64.5
     assert bbse.consensus_ceiling == 64.5
+    assert bbse.graham_excluded_reason == "asset_light"
+    assert bbse.bazin_div_source == "div_avg_5y"
+    assert bbse.bazin_div_brl == 3.0
+    assert bbse.methods_used == ("bazin", "lynch")
+    assert bbse.audit == {
+        "bazin_div_source": "div_avg_5y",
+        "bazin_div_brl": 3.0,
+        "graham_excluded_reason": "asset_light",
+        "methods_used": ["bazin", "lynch"],
+    }
+
+
+def test_valuation_audit_div_12m_and_fii_methods_used() -> None:
+    """Valida audit de ValuationResult quando div_12m vence min(12m, 5a) e em FII."""
+    stock_12m = evaluate_asset(
+        ValuationInput(
+            ticker="WEGE3",
+            class_name="Ações",
+            segment="Indústria",
+            current_price=40.0,
+            lpa=2.0,
+            vpa=8.0,
+            roe=0.22,
+            payout=0.40,
+            div_12m=1.20,
+            div_avg_5y=1.80,
+        )
+    )
+    assert stock_12m.bazin_div_source == "div_12m"
+    assert stock_12m.bazin_div_brl == 1.2
+    assert stock_12m.graham_excluded_reason is None
+    assert stock_12m.methods_used == ("graham", "bazin", "lynch")
+
+    fii = evaluate_asset(
+        ValuationInput(
+            ticker="HGLG11",
+            class_name="FIIs",
+            segment="Tijolo · Logística",
+            current_price=150.0,
+            vpa=160.0,
+            div_12m=13.2,
+            div_avg_5y=12.0,
+        )
+    )
+    assert fii.bazin_div_source == "div_avg_5y"
+    assert fii.bazin_div_brl == 12.0
+    assert fii.methods_used == ("fii_pvp", "fii_yield")
 
 
 def test_detect_value_trap_flags_fiis_e_acoes() -> None:

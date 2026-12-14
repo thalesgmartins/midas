@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import orjson
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.core.config import (
@@ -456,6 +457,21 @@ def sync_cvm_events(session: Session, days_back: int = 90) -> tuple[int, int]:
     if created:
         session.commit()
     return created, notified
+
+
+def count_unread(session: Session) -> int:
+    """Conta eventos de mercado ainda não lidos via COUNT(*) direto no banco.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Quantidade de registros ``MarketEvent`` com ``is_read=False``.
+    """
+    stmt = select(func.count(col(MarketEvent.id))).where(
+        col(MarketEvent.is_read).is_(False)
+    )
+    return int(session.exec(stmt).one() or 0)
 
 
 def events_report(

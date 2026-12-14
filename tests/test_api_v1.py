@@ -15,6 +15,8 @@ from app.database.models import (
     BandMode,
     MarketEvent,
     PricePoint,
+    Transaction,
+    TransactionType,
     WatchlistAsset,
 )
 from app.database.session import engine
@@ -241,3 +243,167 @@ def test_api_v1_asset_dossier_risk_events_and_screener() -> None:
         sc_data = sc_resp.json()
         assert sc_data["metadata"]["count"] == 1
         assert sc_data["items"][0]["ticker"] == "TAEE11"
+
+
+def test_api_v1_snapshot_provenance_risk_audits_and_ledger_reconciliation() -> None:
+    """Snapshot, risco e reconciliação expõem proveniência e auditorias Ward."""
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls_ac = AssetClass(name="Ações", target_pct=50.0, sort_order=1)
+        cls_rf = AssetClass(name="Renda Fixa", target_pct=50.0, sort_order=2)
+        session.add(cls_ac)
+        session.add(cls_rf)
+        session.commit()
+        session.refresh(cls_ac)
+        session.refresh(cls_rf)
+        assert cls_ac.id is not None and cls_rf.id is not None
+
+        bbas = Asset(
+            ticker="BBAS3",
+            asset_class_id=cls_ac.id,
+            segment="Bancos",
+            quantity=10.0,
+            avg_price=20.0,
+            current_price=25.0,
+            price_updated_at=now,
+        )
+        cdb = Asset(
+            ticker="LCI Banco Inter",
+            asset_class_id=cls_rf.id,
+            segment="Renda Fixa",
+            divisible=True,
+            balance=1050.0,
+            principal_cost=1000.0,
+            rf_indexer="CDI",
+            rf_rate_pct=95.0,
+            rf_start_date=date(2026, 1, 2),
+            price_updated_at=now,
+        )
+        session.add(bbas)
+        session.add(cdb)
+        session.commit()
+        session.refresh(bbas)
+        assert bbas.id is not None
+        session.add(
+            AssetFundamentals(
+                asset_id=bbas.id,
+                lpa=5.0,
+                vpa=25.0,
+                roe=0.20,
+                payout=0.40,
+                div_12m=2.0,
+                div_avg_5y=1.8,
+                updated_at=now,
+            )
+        )
+        session.add(
+            Transaction(
+                external_id="rec-tx-1",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.BUY,
+                trade_date=date(2026, 1, 2),
+                quantity=15.0,
+                unit_price=20.0,
+                total_amount=300.0,
+                fees=0.0,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        session.add(
+            Transaction(
+                external_id="rec-tx-2",
+                ticker="BBAS3",
+                asset_class="Ações",
+                tx_type=TransactionType.SELL,
+                trade_date=date(2026, 2, 2),
+                quantity=5.0,
+                unit_price=24.0,
+                total_amount=120.0,
+                fees=0.0,
+                source="pluggy",
+                created_at=now,
+            )
+        )
+        session.add(
+            Transaction(
+                external_id="rec-rf-1",
+                ticker="LCI Banco Inter",
+                asset_class="Renda Fixa",
+                tx_type=TransactionType.DEPOSIT,
+                trade_date=date(2026, 1, 2),
+                quantity=0.0,
+                unit_price=0.0,
+                total_amount=1000.0,
+                fees=0.0,
+                source="b3_extrato",
+                created_at=now,
+            )
+        )
+        start = date(2026, 1, 2)
+        px = 20.0
+        for i in range(25):
+            px *= 1.01 if i % 2 == 0 else 0.992
+            session.add(
+                PricePoint(
+                    ticker="BBAS3",
+                    ref_date=start + timedelta(days=i),
+                    close=round(px, 4),
+                )
+            )
+            session.add(
+                PricePoint(
+                    ticker="^BVSP",
+                    ref_date=start + timedelta(days=i),
+                    close=120000.0 + i * 200.0,
+                )
+            )
+        session.commit()
+
+    with TestClient(app) as client:
+        snap = client.get("/api/v1/portfolio/snapshot").json()
+        assert "concentration_alerts" in snap
+        assert len(snap["concentration_alerts"]) >= 1
+        positions = {
+            p["ticker"]: p for cls in snap["classes"] for p in cls["positions"]
+        }
+        bbas_pos = positions["BBAS3"]
+        assert bbas_pos["provenance"]["pm_source"] == "ledger"
+        assert bbas_pos["provenance"]["price_source"] == "market_quote"
+        assert bbas_pos["provenance"]["ledger_reconciled"] is True
+        assert bbas_pos["provenance"]["realized_pnl_brl"] == pytest.approx(20.0)
+        assert bbas_pos["valuation"]["audit"]["bazin_div_source"] == "div_avg_5y"
+        assert bbas_pos["valuation"]["audit"]["methods_used"] == [
+            "graham",
+            "bazin",
+            "lynch",
+        ]
+
+        lci_pos = positions["LCI Banco Inter"]
+        assert lci_pos["rf_indexer"] == "CDI"
+        assert lci_pos["rf_audit"]["is_tax_exempt"] is True
+        assert lci_pos["rf_audit"]["gross_balance_brl"] == pytest.approx(1050.0)
+        assert lci_pos["rf_audit"]["net_balance_brl"] == pytest.approx(1050.0)
+        assert lci_pos["provenance"]["ledger_reconciled"] is True
+
+        risk = client.get("/api/v1/portfolio/risk").json()
+        assert risk["provenance"]["var_horizon_trading_days"] == 21
+        assert risk["provenance"]["bootstrap_simulations"] == 1000
+        assert risk["provenance"]["bootstrap_seed"] == 99
+        audits = risk["ward_style_audits"]
+        for key in ("var_95_30d", "portfolio_vol", "portfolio_beta", "risk_parity_rc"):
+            assert key in audits
+            assert audits[key]["formula"]
+            assert audits[key]["value"] is not None
+
+        rec = client.get("/api/v1/ledger/reconciliation").json()
+        assert rec["summary"]["matched_count"] == 2
+        assert rec["summary"]["divergent_count"] == 0
+        assert rec["summary"]["total_realized_pnl_brl"] == pytest.approx(20.0)
+
+        tx_filt = client.get(
+            "/api/v1/ledger/transactions?tx_type=sell&source=pluggy&offset=0&limit=10"
+        ).json()
+        assert tx_filt["metadata"]["count"] == 1
+        assert tx_filt["transactions"][0]["tx_type"] == "sell"

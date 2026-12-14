@@ -62,7 +62,7 @@ def test_api_client_raises_clear_error_on_http_401() -> None:
 
 
 def test_mcp_server_exposes_all_readonly_tools_and_routes_calls() -> None:
-    """FastMCP expõe as 7 tools somente leitura e encaminha parâmetros corretamente."""
+    """FastMCP expõe todas as tools read-only e encaminha parâmetros corretamente."""
     recorded: list[tuple[str, str, bytes]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -92,6 +92,13 @@ def test_mcp_server_exposes_all_readonly_tools_and_routes_calls() -> None:
             "midas_market_events",
             {"days": 14, "unread_only": True, "ticker": "bbas3"},
         )
+        await server.call_tool("midas_portfolio_risk", {})
+        await server.call_tool("midas_portfolio_risk", {"risk_free_annual": 0.12})
+        await server.call_tool("midas_ledger_reconciliation", {})
+        await server.call_tool(
+            "midas_ledger_transactions",
+            {"ticker": "BBAS3", "tx_type": "buy", "source": "pluggy", "offset": 5},
+        )
         raw = await server.call_tool("midas_health", {})
         assert isinstance(raw, CallToolResult)
         assert raw.structured_content is not None
@@ -112,6 +119,7 @@ def test_mcp_server_exposes_all_readonly_tools_and_routes_calls() -> None:
         "midas_pluggy_investments",
         "midas_portfolio_performance",
         "midas_ledger_transactions",
+        "midas_ledger_reconciliation",
         "midas_ledger_income",
     }
     assert health_out["ok"] is True
@@ -123,3 +131,10 @@ def test_mcp_server_exposes_all_readonly_tools_and_routes_calls() -> None:
     assert "days=14" in recorded[3][1]
     assert "unread_only=true" in recorded[3][1]
     assert "ticker=BBAS3" in recorded[3][1]
+    # midas_portfolio_risk() sem rf omite ?rf para usar ^CDI real
+    assert recorded[4][1].endswith("/api/v1/portfolio/risk")
+    assert "rf=0.12" in recorded[5][1]
+    assert recorded[6][1].endswith("/api/v1/ledger/reconciliation")
+    assert "tx_type=buy" in recorded[7][1]
+    assert "source=pluggy" in recorded[7][1]
+    assert "offset=5" in recorded[7][1]

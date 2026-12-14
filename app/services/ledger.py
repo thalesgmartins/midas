@@ -202,9 +202,35 @@ def compute_position_from_ledger(entries: Sequence[LedgerEntry]) -> PositionCalc
             qty += entry.quantity
             total_cost += max(0.0, entry.total_amount)
             avg_price = total_cost / qty if qty > 0 else 0.0
-        elif entry.tx_type == TransactionType.SPLIT and entry.quantity > 0:
-            qty += entry.quantity
-            avg_price = total_cost / qty if qty > 0 else 0.0
+        elif entry.tx_type == TransactionType.SPLIT:
+            if entry.unit_price > 1.0 and entry.total_amount == 0.0 and qty > 0:
+                qty *= entry.unit_price
+                avg_price = total_cost / qty
+            elif entry.quantity > 0:
+                qty += entry.quantity
+                avg_price = total_cost / qty if qty > 0 else 0.0
+        elif entry.tx_type == TransactionType.INPLIT:
+            if entry.unit_price > 1.0 and qty > 0:
+                qty /= entry.unit_price
+            elif 0.0 < entry.quantity < qty:
+                qty -= entry.quantity
+            elif entry.quantity >= qty and entry.quantity > 0:
+                qty = 0.0
+            if qty <= 1e-8:
+                qty = 0.0
+                total_cost = 0.0
+                avg_price = 0.0
+            else:
+                avg_price = total_cost / qty
+        elif entry.tx_type == TransactionType.AMORTIZATION:
+            amort = (
+                entry.total_amount
+                if entry.total_amount > 0
+                else qty * max(0.0, entry.unit_price)
+            )
+            if amort > 0 and qty > 0:
+                total_cost = max(0.0, total_cost - amort)
+                avg_price = total_cost / qty
 
     return PositionCalc(
         quantity=round(qty, 6),
@@ -403,11 +429,12 @@ def _accrue_rf_for_day(
 def _apply_day_transactions(
     state: _RebuildState,
     day_txs: Sequence[Transaction],
-) -> tuple[float, float, float, float]:
+) -> tuple[float, float, float, float, float]:
     buys_d = 0.0
     deposits_d = 0.0
     sells_d = 0.0
     withdraws_d = 0.0
+    amort_d = 0.0
 
     for tx in day_txs:
         fees = max(0.0, tx.fees)
@@ -431,10 +458,42 @@ def _apply_day_transactions(
                 elif tx.total_amount > 0:
                     state.rv_last_price[tk] = tx.total_amount / qty
             sells_d += max(0.0, tx.total_amount - fees)
-        elif tx.tx_type in (TransactionType.BONUS, TransactionType.SPLIT):
+        elif tx.tx_type == TransactionType.BONUS:
             qty = max(0.0, tx.quantity)
             if qty > 0:
                 state.rv_qty[tk] = state.rv_qty.get(tk, 0.0) + qty
+        elif tx.tx_type == TransactionType.SPLIT:
+            if tx.unit_price > 1.0 and tx.total_amount == 0.0:
+                cur_qty = state.rv_qty.get(tk, 0.0)
+                if cur_qty > 0:
+                    state.rv_qty[tk] = cur_qty * tx.unit_price
+                    last_px = state.rv_last_price.get(tk, 0.0)
+                    if last_px > 0:
+                        state.rv_last_price[tk] = last_px / tx.unit_price
+            elif tx.quantity > 0:
+                state.rv_qty[tk] = state.rv_qty.get(tk, 0.0) + tx.quantity
+        elif tx.tx_type == TransactionType.INPLIT:
+            cur_qty = state.rv_qty.get(tk, 0.0)
+            if tx.unit_price > 1.0 and cur_qty > 0:
+                new_q = cur_qty / tx.unit_price
+                state.rv_qty[tk] = 0.0 if new_q <= 1e-8 else new_q
+                last_px = state.rv_last_price.get(tk, 0.0)
+                if last_px > 0:
+                    state.rv_last_price[tk] = last_px * tx.unit_price
+            elif 0.0 < tx.quantity < cur_qty:
+                new_q = cur_qty - tx.quantity
+                state.rv_qty[tk] = 0.0 if new_q <= 1e-8 else new_q
+            elif tx.quantity >= cur_qty and tx.quantity > 0:
+                state.rv_qty[tk] = 0.0
+        elif tx.tx_type == TransactionType.AMORTIZATION:
+            cur_qty = state.rv_qty.get(tk, 0.0)
+            amort = (
+                tx.total_amount
+                if tx.total_amount > 0
+                else cur_qty * max(0.0, tx.unit_price)
+            )
+            if amort > 0:
+                amort_d += amort
         elif tx.tx_type == TransactionType.DEPOSIT:
             amt = max(0.0, tx.total_amount)
             if amt > 0:
@@ -446,7 +505,7 @@ def _apply_day_transactions(
                 state.rf_balance[tk] = max(0.0, state.rf_balance.get(tk, 0.0) - amt)
             withdraws_d += max(0.0, amt - fees)
 
-    return buys_d, deposits_d, sells_d, withdraws_d
+    return buys_d, deposits_d, sells_d, withdraws_d, amort_d
 
 
 def _evaluate_day_portfolio(state: _RebuildState, ref_date: date) -> float:
@@ -485,6 +544,14 @@ def rebuild_portfolio_snapshots(
     ledger. Avalia posições RV pelo último ``PricePoint <= d`` (fallback
     ``Asset.avg_price`` ou último ``unit_price``) e RF pelo saldo acumulado
     corrigido pelo índice ``^CDI`` quando disponível.
+
+    Convenção anti-dupla-contagem de proventos:
+    ``net_flow_eff = (buys_d + deposits_d) - (sells_d + withdraws_d) - income_d``
+    (alinhada a ``pluggy_sync.record_daily_snapshot``).
+    Se o provento ficar fora da carteira rastreada, ``-income_d`` credita o
+    retorno de renda na cota; se for reinvestido em ``BUY`` ou ``DEPOSIT``, o
+    fluxo positivo da compra cancela ``-income_d`` e a valorização patrimonial
+    contabiliza o retorno exatamente uma vez.
 
     Args:
         session: Sessão ativa do banco de dados.
@@ -567,14 +634,14 @@ def rebuild_portfolio_snapshots(
         if day in cdi_rates:
             _accrue_rf_for_day(state, cdi_rates[day])
 
-        buys_d, deposits_d, sells_d, withdraws_d = _apply_day_transactions(
+        buys_d, deposits_d, sells_d, withdraws_d, amort_d = _apply_day_transactions(
             state, txs_by_date.get(day, ())
         )
         income_d = sum(max(0.0, inc.net_amount) for inc in incomes_by_date.get(day, ()))
 
         val_d = _evaluate_day_portfolio(state, day)
         effective_net_flow_d = (
-            (buys_d + deposits_d) - (sells_d + withdraws_d) - income_d
+            (buys_d + deposits_d) - (sells_d + withdraws_d) - income_d - amort_d
         )
 
         if prev_val is None or prev_val <= 0:
@@ -611,3 +678,330 @@ def rebuild_portfolio_snapshots(
 
     session.commit()
     return written
+
+
+RECONCILIATION_RV_QTY_TOL = 1e-4
+RECONCILIATION_RV_AVG_PRICE_TOL = 0.02
+RECONCILIATION_RF_PRINCIPAL_TOL = 0.02
+
+
+def build_reconciliation_report(session: Session) -> dict[str, object]:
+    """Compara custódia atual (``Asset``) com o histórico calculado do ledger.
+
+    - Renda Variável (``divisible=False``): compara ``Asset.quantity`` e
+      ``Asset.avg_price`` contra ``compute_position_from_ledger``, usando
+      tolerância ``|qty_diff| <= 1e-4`` e ``|avg_price_diff| <= 0.02``.
+    - Renda Fixa (``divisible=True``): compara ``Asset.principal_cost`` contra
+      ``DEPOSIT - WITHDRAW`` acumulados no ledger (tolerância ``<= 0.02``).
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Dicionário com ``summary`` e lista ``items`` auditável por ticker.
+    """
+    assets = list(session.exec(select(Asset)).all())
+    by_ticker = {a.ticker: a for a in assets}
+
+    txs = list(
+        session.exec(
+            select(Transaction).order_by(
+                col(Transaction.trade_date), col(Transaction.id)
+            )
+        ).all()
+    )
+    txs_by_ticker: dict[str, list[Transaction]] = defaultdict(list)
+    for tx in txs:
+        txs_by_ticker[tx.ticker].append(tx)
+
+    ordered_tickers = sorted(set(by_ticker.keys()) | set(txs_by_ticker.keys()))
+    items: list[dict[str, object]] = []
+    counts: dict[str, int] = defaultdict(int)
+    total_realized_pnl = 0.0
+
+    for ticker in ordered_tickers:
+        asset = by_ticker.get(ticker)
+        t_list = txs_by_ticker.get(ticker, [])
+        entries = [
+            LedgerEntry(
+                trade_date=t.trade_date,
+                tx_type=t.tx_type,
+                quantity=t.quantity,
+                unit_price=t.unit_price,
+                total_amount=t.total_amount,
+                fees=t.fees,
+            )
+            for t in t_list
+        ]
+
+        if asset is not None and asset.divisible:
+            deposits = sum(
+                t.total_amount for t in t_list if t.tx_type == TransactionType.DEPOSIT
+            )
+            withdraws = sum(
+                t.total_amount for t in t_list if t.tx_type == TransactionType.WITHDRAW
+            )
+            ledger_net_principal = round(deposits - withdraws, 2)
+            custody_principal = (
+                round(asset.principal_cost, 2)
+                if asset.principal_cost is not None
+                else None
+            )
+            principal_diff = (
+                round(custody_principal - ledger_net_principal, 2)
+                if custody_principal is not None
+                else None
+            )
+            if not t_list:
+                status = "no_ledger" if asset.balance > 0 else "matched"
+            elif custody_principal is None:
+                status = "missing_principal_cost"
+            elif (
+                principal_diff is not None
+                and abs(principal_diff) <= RECONCILIATION_RF_PRINCIPAL_TOL
+            ):
+                status = "matched"
+            else:
+                status = "divergent"
+
+            counts[status] += 1
+            items.append(
+                {
+                    "ticker": ticker,
+                    "divisible": True,
+                    "status": status,
+                    "transactions_count": len(t_list),
+                    "custody_quantity": None,
+                    "ledger_quantity": None,
+                    "qty_diff": None,
+                    "custody_avg_price": None,
+                    "ledger_avg_price": None,
+                    "avg_price_diff": None,
+                    "custody_principal_cost": custody_principal,
+                    "ledger_net_principal": ledger_net_principal,
+                    "principal_diff": principal_diff,
+                    "ledger_total_cost": ledger_net_principal,
+                    "realized_pnl_brl": 0.0,
+                }
+            )
+            continue
+
+        calc = compute_position_from_ledger(entries)
+        total_realized_pnl += calc.realized_pnl
+        if asset is None:
+            if calc.quantity <= RECONCILIATION_RV_QTY_TOL and calc.realized_pnl == 0.0:
+                continue
+            status = (
+                "missing_in_custody"
+                if calc.quantity > RECONCILIATION_RV_QTY_TOL
+                else "matched"
+            )
+            counts[status] += 1
+            items.append(
+                {
+                    "ticker": ticker,
+                    "divisible": False,
+                    "status": status,
+                    "transactions_count": len(t_list),
+                    "custody_quantity": 0.0,
+                    "ledger_quantity": calc.quantity,
+                    "qty_diff": round(-calc.quantity, 6),
+                    "custody_avg_price": 0.0,
+                    "ledger_avg_price": calc.avg_price,
+                    "avg_price_diff": round(-calc.avg_price, 4),
+                    "custody_principal_cost": None,
+                    "ledger_net_principal": None,
+                    "principal_diff": None,
+                    "ledger_total_cost": calc.total_cost,
+                    "realized_pnl_brl": calc.realized_pnl,
+                }
+            )
+            continue
+
+        qty_diff = round(asset.quantity - calc.quantity, 6)
+        avg_price_diff = round(asset.avg_price - calc.avg_price, 4)
+        if not t_list:
+            status = "no_ledger" if asset.quantity > 0 else "matched"
+        elif (
+            abs(qty_diff) <= RECONCILIATION_RV_QTY_TOL
+            and abs(avg_price_diff) <= RECONCILIATION_RV_AVG_PRICE_TOL
+        ):
+            status = "matched"
+        else:
+            status = "divergent"
+
+        counts[status] += 1
+        items.append(
+            {
+                "ticker": ticker,
+                "divisible": False,
+                "status": status,
+                "transactions_count": len(t_list),
+                "custody_quantity": round(asset.quantity, 6),
+                "ledger_quantity": calc.quantity,
+                "qty_diff": qty_diff,
+                "custody_avg_price": round(asset.avg_price, 4),
+                "ledger_avg_price": calc.avg_price,
+                "avg_price_diff": avg_price_diff,
+                "custody_principal_cost": None,
+                "ledger_net_principal": None,
+                "principal_diff": None,
+                "ledger_total_cost": calc.total_cost,
+                "realized_pnl_brl": calc.realized_pnl,
+            }
+        )
+
+    return {
+        "summary": {
+            "total_items": len(items),
+            "matched_count": counts["matched"],
+            "divergent_count": counts["divergent"],
+            "no_ledger_count": counts["no_ledger"],
+            "missing_principal_cost_count": counts["missing_principal_cost"],
+            "missing_in_custody_count": counts["missing_in_custody"],
+            "total_realized_pnl_brl": round(total_realized_pnl, 2),
+            "tolerances": {
+                "rv_qty": RECONCILIATION_RV_QTY_TOL,
+                "rv_avg_price": RECONCILIATION_RV_AVG_PRICE_TOL,
+                "rf_principal": RECONCILIATION_RF_PRINCIPAL_TOL,
+            },
+        },
+        "items": items,
+    }
+
+
+CROSS_SOURCE_DEDUP_TOLERANCE_BRL = 0.05
+
+
+@dataclass
+class CrossSourceDedupIndex:
+    """Índice multiset em memória para deduplicação bidirecional B3 <-> Pluggy."""
+
+    tx_amounts: dict[tuple[date, str, TransactionType], list[float]]
+    inc_amounts: dict[tuple[date, str, IncomeType], list[float]]
+
+    def consume_tx(
+        self,
+        ref_date: date,
+        ticker: str,
+        tx_type: TransactionType,
+        amount: float,
+        tolerance: float = CROSS_SOURCE_DEDUP_TOLERANCE_BRL,
+    ) -> bool:
+        """Verifica e consome lançamento equivalente de outra fonte (1 para 1)."""
+        key = (ref_date, ticker.upper(), tx_type)
+        candidates = self.tx_amounts.get(key)
+        if not candidates:
+            return False
+        for idx, existing in enumerate(candidates):
+            if abs(amount - existing) <= tolerance:
+                candidates.pop(idx)
+                return True
+        return False
+
+    def consume_income(
+        self,
+        pay_date: date,
+        ticker: str,
+        income_type: IncomeType,
+        net_amount: float,
+        tolerance: float = CROSS_SOURCE_DEDUP_TOLERANCE_BRL,
+    ) -> bool:
+        """Verifica e consome provento equivalente de outra fonte (1 para 1)."""
+        key = (pay_date, ticker.upper(), income_type)
+        candidates = self.inc_amounts.get(key)
+        if not candidates:
+            return False
+        for idx, existing in enumerate(candidates):
+            if abs(net_amount - existing) <= tolerance:
+                candidates.pop(idx)
+                return True
+        return False
+
+
+def build_cross_source_dedup_index(
+    session: Session,
+    *,
+    only_source: str | None = None,
+    exclude_source: str | None = None,
+) -> CrossSourceDedupIndex:
+    """Carrega transações e proventos de fontes existentes para deduplicação.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        only_source: Se informado, indexa apenas registros dessa origem.
+        exclude_source: Se informado, indexa apenas registros de outras origens.
+
+    Returns:
+        ``CrossSourceDedupIndex`` pronto para consumo 1-para-1.
+    """
+    tx_stmt = select(Transaction)
+    inc_stmt = select(IncomeEvent)
+    if only_source is not None:
+        tx_stmt = tx_stmt.where(Transaction.source == only_source)
+        inc_stmt = inc_stmt.where(IncomeEvent.source == only_source)
+    elif exclude_source is not None:
+        tx_stmt = tx_stmt.where(Transaction.source != exclude_source)
+        inc_stmt = inc_stmt.where(IncomeEvent.source != exclude_source)
+
+    tx_amounts: dict[tuple[date, str, TransactionType], list[float]] = defaultdict(list)
+    for tx in session.exec(tx_stmt).all():
+        tx_amounts[(tx.trade_date, tx.ticker.upper(), tx.tx_type)].append(
+            tx.total_amount
+        )
+
+    inc_amounts: dict[tuple[date, str, IncomeType], list[float]] = defaultdict(list)
+    for inc in session.exec(inc_stmt).all():
+        inc_amounts[(inc.pay_date, inc.ticker.upper(), inc.income_type)].append(
+            inc.net_amount
+        )
+
+    return CrossSourceDedupIndex(tx_amounts=tx_amounts, inc_amounts=inc_amounts)
+
+
+def reconcile_asset_from_ledger(session: Session, ticker: str) -> Asset | None:
+    """Recalcula ``quantity`` e ``avg_price`` de um ativo RV usando o ledger.
+
+    Não altera ativos divisíveis (RF) nem cria ativos inexistentes.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        ticker: Código do ativo a reconciliar.
+
+    Returns:
+        ``Asset`` atualizado ou ``None`` se inexistente ou divisível.
+    """
+    clean_ticker = ticker.strip().upper()
+    asset = session.exec(select(Asset).where(Asset.ticker == clean_ticker)).first()
+    if asset is None and ticker.strip() != clean_ticker:
+        asset = session.exec(
+            select(Asset).where(Asset.ticker == ticker.strip())
+        ).first()
+    if asset is None or asset.divisible:
+        return None
+
+    txs = list(
+        session.exec(
+            select(Transaction)
+            .where(col(Transaction.ticker).in_([asset.ticker, clean_ticker]))
+            .order_by(col(Transaction.trade_date), col(Transaction.id))
+        ).all()
+    )
+    if not txs:
+        return asset
+    entries = [
+        LedgerEntry(
+            trade_date=t.trade_date,
+            tx_type=t.tx_type,
+            quantity=t.quantity,
+            unit_price=t.unit_price,
+            total_amount=t.total_amount,
+            fees=t.fees,
+        )
+        for t in txs
+    ]
+    calc = compute_position_from_ledger(entries)
+    asset.quantity = calc.quantity
+    asset.avg_price = calc.avg_price
+    session.add(asset)
+    return asset

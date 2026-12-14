@@ -43,23 +43,26 @@ Toda resposta bem-sucedida inclui um objeto `metadata` para rastreabilidade
 | Endpoint | Método | Parâmetros | Tool MCP correspondente | Resumo do Retorno |
 | :--- | :---: | :--- | :--- | :--- |
 | `/api/v1/health` | `GET` | — | `midas_health` | Status da API, versão, total de ativos e datas da última cotação/fundamentos. |
-| `/api/v1/portfolio/snapshot` | `GET` | — | `midas_portfolio_snapshot` | Resumo consolidado, classes (meta/banda/estado), posições com valuation (`pegy`, `lpa`, `vpa`, `div_avg_5y`, `payout`, `fii_target_yield_pct`) e segmentos. |
+| `/api/v1/portfolio/snapshot` | `GET` | — | `midas_portfolio_snapshot` | Resumo consolidado, classes (meta/banda/estado), posições com metadados RF + `rf_audit` (bruto vs líquido), `provenance`, `valuation` (incluindo `valuation.audit`), segmentos e `concentration_alerts`. |
 | `/api/v1/contributions/simulate` | `POST` | JSON `{"amount": float}` (`> 0`) | `midas_simulate_contribution` | Plano determinístico de aporte: compras sugeridas, justificativas, excluídos (incluindo alertas anti-value-trap) e valuation. |
-| `/api/v1/assets/{ticker}` | `GET` | Path `ticker` | `midas_asset_dossier` | Dossiê completo: posição, fundamentos, valuation multi-método, watchlist/screener e últimos 15 eventos CVM/FNet. |
-| `/api/v1/portfolio/risk` | `GET` | Query `rf` opcional (`None` usa `^CDI` real do BCB SGS 12; explícito respeita escalar `[0, 1]`) | `midas_portfolio_risk` | Relatório estatístico (`analytics.build_risk_report`), auditorias estilo Ward (`Sharpe`, `Sortino`, `TWR`, `MaxDrawdown`) e campos aditivos `risk_free_source` e `benchmarks` (`CDI`, `IPCA`, `IBOV`, `IFIX`). |
+| `/api/v1/assets/{ticker}` | `GET` | Path `ticker` | `midas_asset_dossier` | Dossiê completo: posição, fundamentos, valuation multi-método (com `audit`), watchlist/screener e últimos 15 eventos CVM/FNet. |
+| `/api/v1/portfolio/risk` | `GET` | Query `rf` opcional (`None` usa `^CDI` real do BCB SGS 12; explícito respeita escalar `[0, 1]`) | `midas_portfolio_risk` | Relatório estatístico (`analytics.build_risk_report`), `provenance` (janela/seed/shrinkage/excluídos), auditorias estilo Ward (`Sharpe`, `Sortino`, `TWR`, `MaxDrawdown`, `var_95_30d`, `portfolio_vol`, `portfolio_beta`, `risk_parity_rc`) e `benchmarks`. |
 | `/api/v1/events` | `GET` | Query `days=30`, `unread_only=false`, `ticker=None` | `midas_market_events` | Eventos oficiais CVM (IPE) e B3 Fundos.NET filtrados e ordenados do mais recente ao mais antigo. |
 | `/api/v1/screener` | `GET` | Query `classe=todos`, `escopo=todos`, `segmento=""` | `midas_screener` | Candidatos avaliados do Screener B3, score, flags anti-value-trap (ações e FIIs), Watchlist e cobertura BESST. |
 | `/api/v1/pluggy/status` | `GET` | — | `midas_pluggy_status` | Estado da integração Open Finance (Pluggy), `active_item_id` e último webhook recebido. |
 | `/api/v1/pluggy/item` | `GET` | Query `item_id=None` | `midas_pluggy_item` | Diagnóstico completo do item na Pluggy (`status`, `executionStatus`, `connector`, `statusDetail`). |
 | `/api/v1/pluggy/investments` | `GET` | Query `item_id=None`, `include_transactions=false`, `active_only=true` | `midas_pluggy_investments` | Investimentos (e opcionalmente transações paginadas) consultados ao vivo via Pluggy / Meu Pluggy. |
 | `/api/v1/portfolio/performance` | `GET` | — | `midas_portfolio_performance` | Performance estilo Ward: XIRR real do ledger, `total_profit_brl` (`null` quando `has_ledger=false`), TWR por sistema de cotas, curva de cotas, proventos 12m e campos aditivos `risk_free_source` e `benchmarks`. |
-| `/api/v1/ledger/transactions` | `GET` | Query `ticker=None`, `limit=100` | `midas_ledger_transactions` | Movimentações imutáveis do ledger (compras, vendas, aportes/resgates RF, aportes aplicados pelo motor e taxas B3). |
+| `/api/v1/ledger/transactions` | `GET` | Query `ticker=None`, `tx_type=None`, `source=None`, `offset=0`, `limit=100` | `midas_ledger_transactions` | Movimentações imutáveis do ledger (compras, vendas, aportes/resgates RF, aportes aplicados pelo motor e taxas B3). |
+| `/api/v1/ledger/reconciliation` | `GET` | — | `midas_ledger_reconciliation` | Reconciliação entre custódia (`Asset`) e posição/PM fiscal calculados do ledger (RV tolerância `1e-4` qtd / `0.02` PM; RF `principal_cost` vs depósitos-resgates). |
 | `/api/v1/ledger/income` | `GET` | Query `months=12`, `ticker=None` | `midas_ledger_income` | Proventos líquidos recebidos (mensal, por ticker, por tipo e eventos individuais). |
 
-### Campos Aditivos em `/api/v1/portfolio/risk` e `/api/v1/portfolio/performance`
+### Campos Aditivos em `/api/v1/portfolio/snapshot`, `/api/v1/portfolio/risk` e `/api/v1/portfolio/performance`
 
 - `risk_free_source`: `"bcb_sgs_12_cdi"` (quando `^CDI` está disponível e `?rf` não foi forçado), `"manual_scalar"` (quando `?rf` foi passado na query) ou `"default_fallback_10.5pct"`.
 - `benchmarks`: objeto com `CDI`, `IPCA`, `IBOV` e `IFIX`, cada um expondo `ticker`, `return_12m_pct`, `return_since_start_pct`, `last_date` e `points_count`.
+- `snapshot.classes[].positions[]`: expõe metadados RF (`principal_cost`, `rf_indexer`, `rf_rate_pct`, `rf_start_date`), `rf_audit` (auditoria bruto vs líquido IOF/IR RFB quando `divisible=true`), `provenance` (`pm_source`, `price_source`, `price_updated_at`, `ledger_reconciled`, `realized_pnl_brl`) e `valuation.audit` (`bazin_div_source`, `bazin_div_brl`, `graham_excluded_reason`, `methods_used`); nível raiz inclui `concentration_alerts`.
+- `risk.provenance` & `risk.ward_style_audits`: `provenance` detalha `window_start`, `window_end`, `excluded_tickers`, `shrinkage_applied`, `var_horizon_trading_days`, `bootstrap_simulations`, `bootstrap_seed`; `ward_style_audits` inclui `var_95_30d`, `portfolio_vol`, `portfolio_beta` e `risk_parity_rc` em formato `MetricAudit`.
 
 ### Rotas Auxiliares Pluggy (fora de `/api/v1`)
 - `POST /api/webhooks/pluggy` — receptor público de eventos da Pluggy (valida `X-Pluggy-Signature` HMAC-SHA256 ou `Authorization: Bearer <PLUGGY_WEBHOOK_SECRET>` quando definido, aceita modo onboarding se sem secret mas credenciais ativas, valida `clientId`, dispara `pluggy_sync` em `item/created`/`item/updated` e responde `200 {"received": true, "sync_triggered": bool}` em `< 5s`).

@@ -391,3 +391,117 @@ def test_api_v1_risk_and_performance_expose_benchmarks_and_real_cdi() -> None:
         perf_body = r_perf.json()
         assert perf_body["risk_free_source"] == "bcb_sgs_12_cdi"
         assert perf_body["benchmarks"]["CDI"]["return_since_start_pct"] is not None
+
+
+def test_rf_prefixed_ipca_cetip_and_tax_audit_bruto_vs_liquido() -> None:
+    """Valida CETIP PRE/IPCA+ (com proxy), Asset.balance bruto e IOF/IR RFB."""
+    # 1) Prefixado 12% a.a. em ~252 DU: 2026-01-02 -> 2027-01-07
+    bal_pre = benchmarks.accrue_prefixed_balance(
+        initial_balance=1000.0,
+        start_date=date(2026, 1, 2),
+        annual_rate_pct=12.0,
+        as_of=date(2026, 1, 7),  # 3 DU: Jan 5, Jan 6, Jan 7
+    )
+    assert bal_pre == pytest.approx(round(1000.0 * (1.12 ** (3.0 / 252.0)), 2))
+
+    # 2) IPCA+ 6% a.a. com janeiro divulgado (0.5%) e fevereiro em proxy=True
+    bal_ipca, proxy_flag = benchmarks.accrue_ipca_balance(
+        initial_balance=1000.0,
+        start_date=date(2026, 1, 2),
+        real_rate_pct=6.0,
+        monthly_ipca_rates=[(date(2026, 1, 1), 0.005)],
+        as_of=date(2026, 2, 3),  # Jan + Feb -> Feb usa proxy
+    )
+    assert bal_ipca > 1005.0
+    assert proxy_flag is True
+
+    # 3) Auditoria RF bruto vs líquido (IOF 1..29d, IR regressivo e isentos)
+    iof_15d = benchmarks.audit_fixed_income_position(
+        gross_balance=1100.0,
+        principal_cost=1000.0,
+        ticker="CDB Inter 100% CDI",
+        start_date=date(2026, 1, 1),
+        as_of=date(2026, 1, 16),  # 15 dias -> IOF 50%, IR 22.5%
+    )
+    assert iof_15d.is_tax_exempt is False
+    assert iof_15d.iof_rate_pct == 50.0
+    assert iof_15d.iof_brl == pytest.approx(50.0)
+    assert iof_15d.ir_rate_pct == 22.5
+    assert iof_15d.ir_brl == pytest.approx(11.25)
+    assert iof_15d.net_balance_brl == pytest.approx(1038.75)
+
+    ir_2y = benchmarks.audit_fixed_income_position(
+        gross_balance=2000.0,
+        principal_cost=1000.0,
+        ticker="Tesouro Selic",
+        start_date=date(2024, 1, 1),
+        as_of=date(2026, 1, 5),  # > 720 dias -> IOF 0%, IR 15%
+    )
+    assert ir_2y.iof_rate_pct == 0.0
+    assert ir_2y.ir_rate_pct == 15.0
+    assert ir_2y.ir_brl == pytest.approx(150.0)
+    assert ir_2y.net_balance_brl == pytest.approx(1850.0)
+
+    lci_exempt = benchmarks.audit_fixed_income_position(
+        gross_balance=1100.0,
+        principal_cost=1000.0,
+        ticker="LCI Banco Inter 95% CDI",
+        start_date=date(2026, 1, 1),
+        as_of=date(2026, 1, 10),
+    )
+    assert lci_exempt.is_tax_exempt is True
+    assert lci_exempt.tax_regime == "isento"
+    assert lci_exempt.iof_brl == 0.0
+    assert lci_exempt.ir_brl == 0.0
+    assert lci_exempt.net_balance_brl == pytest.approx(1100.0)
+
+    # 4) update_fixed_income_balances atualiza PRE e IPCA+ mantendo saldo bruto
+    def ipca_handler(request: httpx.Request) -> httpx.Response:
+        if "bcdata.sgs.433" in str(request.url):
+            return httpx.Response(
+                200,
+                content=orjson.dumps([{"data": "01/01/2026", "valor": "0.50"}]),
+            )
+        return httpx.Response(404)
+
+    with Session(engine) as session:
+        cls_rf = AssetClass(name="Renda Fixa", target_pct=100.0)
+        session.add(cls_rf)
+        session.commit()
+        session.refresh(cls_rf)
+        assert cls_rf.id is not None
+
+        pre_asset = Asset(
+            ticker="CDB Prefixado 12%",
+            asset_class_id=cls_rf.id,
+            divisible=True,
+            balance=1000.0,
+            principal_cost=1000.0,
+            rf_indexer="PRE",
+            rf_rate_pct=12.0,
+            rf_start_date=date(2026, 1, 2),
+        )
+        ipca_asset = Asset(
+            ticker="Tesouro IPCA+ 6%",
+            asset_class_id=cls_rf.id,
+            divisible=True,
+            balance=1000.0,
+            principal_cost=1000.0,
+            rf_indexer="IPCA",
+            rf_rate_pct=6.0,
+            rf_start_date=date(2026, 1, 2),
+        )
+        session.add(pre_asset)
+        session.add(ipca_asset)
+        session.commit()
+
+        upd = benchmarks.update_fixed_income_balances(
+            session,
+            as_of=date(2026, 1, 7),
+            transport=httpx.MockTransport(ipca_handler),
+        )
+        assert upd == 2
+        session.refresh(pre_asset)
+        session.refresh(ipca_asset)
+        assert pre_asset.balance == pytest.approx(bal_pre)
+        assert ipca_asset.balance > 1000.0

@@ -44,6 +44,33 @@
       </p>
     </div>
   {% else %}
+    <!-- Proveniência & Parâmetros Ward do Motor de Risco -->
+    <div class="pc-provenance mb-2">
+      <span><span class="pc-dot mr-1.5"></span>Janela: <strong class="text-offwhite">{{ r.window_start or '—' }}</strong> a <strong class="text-offwhite">{{ r.window_end or '—' }}</strong> ({{ r.days_analyzed }} pregões)</span>
+      <span>RF: <strong class="text-offwhite">{{ 'CDI real (BCB SGS 12)' if r.rf_source == 'bcb_sgs_12_cdi' else r.rf_source }}</strong></span>
+      <span>Bootstrap: <strong class="text-offwhite">{{ r.bootstrap_simulations }} sim · seed {{ r.bootstrap_seed }} · VaR {{ r.var_horizon_trading_days }}d</strong></span>
+      <span>Shrinkage: <strong class="text-offwhite">{{ 'λ = 0,1 aplicado' if r.shrinkage_applied else 'Matriz direta' }}</strong></span>
+    </div>
+    <details class="pc-memory mb-6">
+      <summary class="px-3 py-2 text-xs text-muted hover:text-offwhite cursor-pointer flex items-center justify-between list-none">
+        <span><span class="pc-kicker mr-2">AUDITORIA WARD</span>Premissas da matriz de risco, CDI real e exclusões</span>
+        <i class="mdi mdi-chevron-down"></i>
+      </summary>
+      <div class="px-3 pb-3 pt-2 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-muted">
+        <div><strong class="text-offwhite">Taxa livre de risco ({{ r.rf_source }}):</strong> usada no cálculo de Sharpe e retorno ajustado ao risco.</div>
+        <div><strong class="text-offwhite">VaR 95% ({{ r.var_horizon_trading_days }} pregões):</strong> calculado com {{ r.bootstrap_simulations }} reamostragens bootstrap determinísticas (seed {{ r.bootstrap_seed }}).</div>
+        <div><strong class="text-offwhite">Regularização de covariância:</strong> {{ 'Ledoit-Wolf simplificado (shrinkage λ = 0,1 para matriz positiva definida).' if r.shrinkage_applied else 'Covariância amostral direta sem necessidade de shrinkage.' }}</div>
+        <div>
+          <strong class="text-offwhite">Ativos excluídos da série RV:</strong>
+          {% if r.excluded_tickers %}
+            <span class="num text-amber-300">{{ r.excluded_tickers|join(', ') }}</span>
+          {% else %}
+            Nenhum ativo elegível excluído.
+          {% endif %}
+        </div>
+      </div>
+    </details>
+
     <!-- 4 KPIs de Risco -->
     <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
       <div class="pc-frame p-5">
@@ -61,7 +88,7 @@
       </div>
 
       <div class="pc-frame p-5">
-        <div class="pc-kicker"><span class="pc-tip" tabindex="0" data-tip="VaR 30d (95%): perda máxima esperada em 30 pregões com 95% de confiança via bootstrap histórico." data-tip-pos="bottom">VaR 30 dias (95% de confiança)</span></div>
+        <div class="pc-kicker"><span class="pc-tip" tabindex="0" data-tip="VaR (95%): perda máxima esperada em 21 pregões (~1 mês útil) com 95% de confiança via bootstrap histórico." data-tip-pos="bottom">VaR 21 pregões (95% de confiança)</span></div>
         <div class="num text-2xl font-semibold text-amber-400 mt-2" data-sensitive>-{{ r.var_95_30d_brl|brl }}</div>
         <div class="text-xs text-muted mt-1.5">
           (<span class="num">{{ r.var_95_30d_pct|pct(1) }}</span>) limite em 95% dos meses
@@ -91,7 +118,7 @@
       <div class="mt-3 pt-3 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-muted leading-relaxed">
         <div><strong class="text-offwhite">Carteira "como está" (as-is):</strong> simula como a sua alocação <em>de hoje</em> teria se comportado nos últimos 2 anos — ideal para medir o risco futuro sem precisar do histórico de compras.</div>
         <div><strong class="text-offwhite">Volatilidade &amp; Drawdown:</strong> mostra o tamanho normal das oscilações e a pior queda histórica. Ajuda a não se assustar em correções normais.</div>
-        <div><strong class="text-offwhite">VaR 30 dias (95%):</strong> em 95% dos meses, a queda máxima esperada não passa desse valor.</div>
+        <div><strong class="text-offwhite">VaR 21 pregões (95%):</strong> em 95% dos meses úteis (21 pregões), a queda máxima esperada não passa desse valor.</div>
         <div><strong class="text-offwhite">Correlação:</strong> pares acima de <span class="num text-rose-400">0,60</span> andam colados; pares negativos (<span class="num text-sage">&lt; 0</span>, como WRLD11 vs ações BR) protegem a carteira quando o Brasil cai.</div>
       </div>
     </details>
@@ -163,11 +190,6 @@
         </div>
       </div>
 
-      {% if fan_chart %}
-      <div class="bg-deep border border-white/[0.08] p-4 mb-4 overflow-x-auto">
-        {{ fan_chart.svg|safe }}
-      </div>
-      {% endif %}
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         {% for ins in r.correlation_insights %}
         <article class="pc-frame p-5 flex flex-col justify-between gap-3">

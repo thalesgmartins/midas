@@ -143,9 +143,12 @@ def record_daily_snapshot(
 ) -> PortfolioSnapshot:
     """Grava ou atualiza o snapshot diário de patrimônio e cota base 100.
 
-    Acumula ``net_flow`` e ``income_received`` de todos os dias desde o último
-    snapshot anterior (``prev_snap.ref_date < data <= target_date``) para não
-    perder fluxos em dias sem sincronização.
+    Acumula fluxos operacionais e ``income_received`` desde o último snapshot
+    anterior (``prev_snap.ref_date < data <= target_date``) e aplica o fluxo
+    efetivo ``net_flow_eff = net_flow_operacional - income_received`` (alinhado
+    a ``ledger.rebuild_portfolio_snapshots``): proventos não reinvestidos
+    entram no retorno da cota, e proventos reinvestidos (``BUY``/``DEPOSIT``)
+    têm o fluxo cancelado para evitar dupla contagem no TWR.
 
     Args:
         session: Sessão ativa do banco de dados.
@@ -180,15 +183,24 @@ def record_daily_snapshot(
 
     period_txs = list(session.exec(tx_stmt).all())
     net_flow = 0.0
+    amort_total = 0.0
     for tx in period_txs:
         if tx.tx_type in (TransactionType.BUY, TransactionType.DEPOSIT):
             net_flow += tx.total_amount + max(0.0, tx.fees)
         elif tx.tx_type in (TransactionType.SELL, TransactionType.WITHDRAW):
             net_flow -= max(0.0, tx.total_amount - max(0.0, tx.fees))
+        elif tx.tx_type == TransactionType.AMORTIZATION:
+            amort_val = (
+                tx.total_amount
+                if tx.total_amount > 0
+                else tx.quantity * max(0.0, tx.unit_price)
+            )
+            amort_total += max(0.0, amort_val)
     net_flow = round(net_flow, 2)
 
     period_incomes = list(session.exec(inc_stmt).all())
     income_received = round(sum(ev.net_amount for ev in period_incomes), 2)
+    net_flow_eff = round(net_flow - income_received - amort_total, 2)
 
     if prev_snap is None:
         quota_val = 100.0
@@ -197,7 +209,7 @@ def record_daily_snapshot(
             prev_value=prev_snap.total_value,
             prev_quota=prev_snap.quota_value,
             current_value=total_value,
-            net_flow=net_flow,
+            net_flow=net_flow_eff,
         )
 
     existing = session.exec(
@@ -208,14 +220,14 @@ def record_daily_snapshot(
         snap = PortfolioSnapshot(
             ref_date=target_date,
             total_value=total_value,
-            net_flow=net_flow,
+            net_flow=net_flow_eff,
             quota_value=quota_val,
             income_received=income_received,
             created_at=now,
         )
     else:
         existing.total_value = total_value
-        existing.net_flow = net_flow
+        existing.net_flow = net_flow_eff
         existing.quota_value = quota_val
         existing.income_received = income_received
         snap = existing
@@ -304,6 +316,32 @@ def _reconcile_rv_position(
     asset.quantity = round(pluggy_qty, 6)
 
 
+def _resolve_pluggy_unit_price(inv: dict[str, object], qty: float) -> float:
+    """Extrai o preço unitário seguro de um investimento RV da Pluggy.
+
+    Nunca trata ``inv.get("value")`` (que em diversos conectores é o valor total
+    da posição) diretamente como preço unitário quando ``unitPrice`` estiver
+    ausente ou ``<= 0``: divide ``value / quantity`` quando ``quantity > 0``
+    (preservando apenas casos explícitos onde ``value * quantity == balance``).
+    """
+    explicit_unit = max(0.0, _to_float(inv.get("unitPrice") or inv.get("price")))
+    if explicit_unit > 0:
+        return round(explicit_unit, 4)
+
+    val = max(0.0, _to_float(inv.get("value")))
+    if val <= 0 or qty <= 0:
+        return 0.0
+
+    bal = max(0.0, _to_float(inv.get("balance")))
+    if (
+        bal > 0
+        and abs(val * qty - bal) <= max(0.05, 0.01 * bal)
+        and abs(val - bal) > 0.05
+    ):
+        return round(val, 4)
+    return round(val / qty, 4)
+
+
 def sync_from_pluggy(
     session: Session,
     item_id: str | None = None,
@@ -359,6 +397,7 @@ def sync_from_pluggy(
         for ext in session.exec(select(IncomeEvent.external_id)).all()
         if ext is not None
     }
+    cross_idx = ledger.build_cross_source_dedup_index(session, exclude_source="pluggy")
 
     now = datetime.now(UTC)
     tx_added = 0
@@ -381,7 +420,15 @@ def sync_from_pluggy(
                     continue
                 classified = ledger.classify_pluggy_transaction(meta, raw_tx)
                 if isinstance(classified, ledger.PluggyNormalizedTx):
-                    if classified.external_id in existing_tx_ids:
+                    if (
+                        classified.external_id in existing_tx_ids
+                        or cross_idx.consume_tx(
+                            classified.trade_date,
+                            classified.ticker,
+                            classified.tx_type,
+                            classified.total_amount,
+                        )
+                    ):
                         continue
                     session.add(
                         Transaction(
@@ -402,7 +449,15 @@ def sync_from_pluggy(
                     existing_tx_ids.add(classified.external_id)
                     tx_added += 1
                 elif isinstance(classified, ledger.PluggyNormalizedIncome):
-                    if classified.external_id in existing_inc_ids:
+                    if (
+                        classified.external_id in existing_inc_ids
+                        or cross_idx.consume_income(
+                            classified.pay_date,
+                            classified.ticker,
+                            classified.income_type,
+                            classified.net_amount,
+                        )
+                    ):
                         continue
                     session.add(
                         IncomeEvent(
@@ -433,18 +488,18 @@ def sync_from_pluggy(
             active_rf[meta.ticker] = (prev_meta, round(prev_bal + bal, 2))
         else:
             qty = max(0.0, _to_float(inv.get("quantity")))
-            val = max(0.0, _to_float(inv.get("value")))
+            unit_px = _resolve_pluggy_unit_price(inv, qty)
             if qty <= 0:
                 continue
             prev_entry = active_rv.get(meta.ticker)
             if prev_entry is None:
-                active_rv[meta.ticker] = (meta, qty, val)
+                active_rv[meta.ticker] = (meta, qty, unit_px)
             else:
                 prev_meta, prev_qty, prev_val = prev_entry
                 active_rv[meta.ticker] = (
                     prev_meta,
                     round(prev_qty + qty, 6),
-                    val if val > 0 else prev_val,
+                    unit_px if unit_px > 0 else prev_val,
                 )
 
     session.flush()

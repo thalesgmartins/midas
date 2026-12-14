@@ -167,6 +167,13 @@ class RiskReport:
     asset_avg_corr: dict[str, float] = field(default_factory=dict)
     class_risk_contributions: list[ClassRiskContribution] = field(default_factory=list)
     concentration_alerts: list[ConcentrationAlert] = field(default_factory=list)
+    rf_source: str = "default_fallback_10.5pct"
+    window_start: str | None = None
+    window_end: str | None = None
+    shrinkage_applied: bool = False
+    var_horizon_trading_days: int = 21
+    bootstrap_simulations: int = 1000
+    bootstrap_seed: int = 99
 
 
 @dataclass(frozen=True)
@@ -460,13 +467,17 @@ def _compute_beta_arrays(
 
 _RISK_CACHE_LOCK = threading.Lock()
 _RISK_CACHE: dict[tuple[object, ...], RiskReport] = {}
+_AVG_CORR_CACHE: dict[tuple[object, ...], dict[str, float]] = {}
+_DAILY_SERIES_CACHE: dict[tuple[object, ...], tuple[list[float], list[float]]] = {}
 _RISK_CACHE_MAX_ENTRIES = 16
 
 
 def clear_risk_cache() -> None:
-    """Limpa o cache em memória de ``build_risk_report``."""
+    """Limpa os caches em memória de risco, correlações e séries diárias."""
     with _RISK_CACHE_LOCK:
         _RISK_CACHE.clear()
+        _AVG_CORR_CACHE.clear()
+        _DAILY_SERIES_CACHE.clear()
 
 
 def _risk_cache_key(
@@ -884,11 +895,30 @@ def _compute_risk_report(
 
     weights = {a.ticker: a.value / analyzed_value for a in available}
     rf_weight = rf_value / analyzed_value
-    rf_daily = (1.105 ** (1.0 / TRADING_DAYS_YEAR)) - 1.0
+    aligned_dates: list[date] = [d for d in aligned_pl["date"].to_list()]
+    window_start = aligned_dates[0].isoformat() if aligned_dates else None
+    window_end = aligned_dates[-1].isoformat() if aligned_dates else None
 
+    cdi_rates = benchmarks.load_cached_daily_rates(session, benchmarks.CDI_TICKER)
+    rf_series = (
+        _align_cdi_for_dates(aligned_dates, cdi_rates) if len(cdi_rates) >= 2 else []
+    )
     rv_mat = aligned_pl.select(avail_tickers).to_numpy()
     w_vec = np.array([weights[t] for t in avail_tickers], dtype=float)
-    port_arr = np.asarray(rv_mat @ w_vec + rf_weight * rf_daily, dtype=float)
+    if rf_series and len(rf_series) == aligned_pl.height:
+        rf_source = "bcb_sgs_12_cdi"
+        rf_contrib = rf_weight * np.asarray(rf_series, dtype=float)
+        port_arr = np.asarray(rv_mat @ w_vec + rf_contrib, dtype=float)
+    else:
+        rf_source = "default_fallback_10.5pct"
+        rf_daily = (1.105 ** (1.0 / TRADING_DAYS_YEAR)) - 1.0
+        port_arr = np.asarray(rv_mat @ w_vec + rf_weight * rf_daily, dtype=float)
+
+    shrinkage_applied = (
+        rv_mat.ndim == 2
+        and int(rv_mat.shape[0]) >= 2
+        and int(rv_mat.shape[0]) < 2 * len(avail_tickers)
+    )
     _, rc_share_arr = compute_risk_contributions(rv_mat, w_vec)
     rc_share_by_ticker = {
         tk: round(float(rc_share_arr[idx]), 1) for idx, tk in enumerate(avail_tickers)
@@ -1022,6 +1052,13 @@ def _compute_risk_report(
         asset_avg_corr=corr_analysis.asset_avg_corr,
         class_risk_contributions=class_risk_contributions,
         concentration_alerts=concentration_alerts,
+        rf_source=rf_source,
+        window_start=window_start,
+        window_end=window_end,
+        shrinkage_applied=shrinkage_applied,
+        var_horizon_trading_days=21,
+        bootstrap_simulations=1000,
+        bootstrap_seed=99,
     )
 
 
@@ -1267,7 +1304,8 @@ def compute_asset_avg_correlations(session: Session) -> dict[str, float]:
     """Calcula de forma leve a correlação média ponderada de cada ativo RV.
 
     Usada pelo motor de aporte para identificar ativos que descorrelacionam a
-    carteira sem executar simulações bootstrap completas.
+    carteira sem executar simulações bootstrap completas. Possui cache em
+    memória invalidado automaticamente por assinatura de ``Asset`` e ``PricePoint``.
 
     Args:
         session: Sessão ativa do banco de dados.
@@ -1280,6 +1318,37 @@ def compute_asset_avg_correlations(session: Session) -> dict[str, float]:
     variable = [a for a in assets if not a.divisible and a.value > 0]
     if len(variable) < 2:
         return {}
+
+    pp_stats = session.exec(
+        select(func.count(col(PricePoint.id)), func.max(col(PricePoint.ref_date)))
+    ).one()
+    cache_key: tuple[object, ...] = (
+        tuple(
+            sorted(
+                (a.id, a.ticker, round(a.quantity, 6), round(a.current_price, 4))
+                for a in variable
+            )
+        ),
+        int(pp_stats[0] or 0),
+        pp_stats[1],
+    )
+    with _RISK_CACHE_LOCK:
+        cached = _AVG_CORR_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
+
+    result = _compute_asset_avg_correlations(session, variable)
+    with _RISK_CACHE_LOCK:
+        if len(_AVG_CORR_CACHE) >= _RISK_CACHE_MAX_ENTRIES:
+            _AVG_CORR_CACHE.clear()
+        _AVG_CORR_CACHE[cache_key] = dict(result)
+    return result
+
+
+def _compute_asset_avg_correlations(
+    session: Session,
+    variable: list[Asset],
+) -> dict[str, float]:
 
     tickers = [a.ticker for a in variable]
     points = list(
@@ -1450,7 +1519,8 @@ def compute_portfolio_daily_series(
     Usa os retornos das cotas em ``PortfolioSnapshot`` quando houver ao menos
     20 pontos válidos; caso contrário, usa proxy ponderado de RV + RF com
     ``^CDI`` em ``PricePoint`` (ou taxa constante na parcela RF se ``^CDI``
-    ainda não estiver em cache).
+    ainda não estiver em cache). Possui cache em memória invalidado pela
+    assinatura de ``Asset``, ``PortfolioSnapshot`` e ``PricePoint``.
 
     Args:
         session: Sessão ativa do banco de dados.
@@ -1459,6 +1529,53 @@ def compute_portfolio_daily_series(
         Tupla ``(retornos_carteira, retornos_cdi)``. ``retornos_cdi`` vem vazia
         quando ``^CDI`` não possui histórico suficiente no banco.
     """
+    assets = list(session.exec(select(Asset)).all())
+    snap_stats = session.exec(
+        select(
+            func.count(col(PortfolioSnapshot.id)),
+            func.max(col(PortfolioSnapshot.ref_date)),
+            func.coalesce(func.sum(col(PortfolioSnapshot.quota_value)), 0.0),
+        )
+    ).one()
+    pp_stats = session.exec(
+        select(func.count(col(PricePoint.id)), func.max(col(PricePoint.ref_date)))
+    ).one()
+    cache_key: tuple[object, ...] = (
+        tuple(
+            sorted(
+                (
+                    a.id,
+                    a.divisible,
+                    round(a.quantity, 6),
+                    round(a.current_price, 4),
+                    round(a.balance, 2),
+                )
+                for a in assets
+            )
+        ),
+        int(snap_stats[0] or 0),
+        snap_stats[1],
+        round(float(snap_stats[2] or 0.0), 6),
+        int(pp_stats[0] or 0),
+        pp_stats[1],
+    )
+    with _RISK_CACHE_LOCK:
+        cached = _DAILY_SERIES_CACHE.get(cache_key)
+    if cached is not None:
+        return list(cached[0]), list(cached[1])
+
+    result = _compute_portfolio_daily_series(session, assets)
+    with _RISK_CACHE_LOCK:
+        if len(_DAILY_SERIES_CACHE) >= _RISK_CACHE_MAX_ENTRIES:
+            _DAILY_SERIES_CACHE.clear()
+        _DAILY_SERIES_CACHE[cache_key] = (list(result[0]), list(result[1]))
+    return result
+
+
+def _compute_portfolio_daily_series(
+    session: Session,
+    assets: list[Asset],
+) -> tuple[list[float], list[float]]:
     cdi_rates = benchmarks.load_cached_daily_rates(session, benchmarks.CDI_TICKER)
 
     snapshots = list(
@@ -1481,7 +1598,6 @@ def compute_portfolio_daily_series(
         if len(snap_returns) >= 20:
             return snap_returns, _align_cdi_for_dates(snap_dates, cdi_rates)
 
-    assets = list(session.exec(select(Asset)).all())
     variable = [a for a in assets if not a.divisible and a.value > 0]
     rf_value = sum(a.value for a in assets if a.divisible and a.value > 0)
 

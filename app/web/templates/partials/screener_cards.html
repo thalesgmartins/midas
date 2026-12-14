@@ -1,0 +1,72 @@
+{% for item in page_items %}
+{% set rec = item.record %}{% set v = item.valuation %}
+<article class="bg-deep border border-white/[0.08] p-3.5 space-y-2.5">
+  <div class="flex items-start justify-between gap-2">
+    <div class="flex items-start gap-2 min-w-0">
+      <button type="button"
+              onclick="var btn=document.getElementById('wl-btn-{{ rec.id }}');if(btn)btn.click();"
+              title="Alternar na Watchlist"
+              class="pc-tap-target flex items-center justify-center border border-white/[0.08] bg-surface {{ 'text-amber-400' if rec.in_watchlist else 'text-muted hover:text-offwhite' }}">
+        <i class="mdi {{ 'mdi-star' if rec.in_watchlist else 'mdi-star-outline' }}"></i>
+      </button>
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="font-semibold text-sm text-offwhite">{{ rec.ticker }}</span>
+          {% if item.sub_class %}
+            <span class="pc-tag px-1.5 py-0.5 bg-surface border border-white/[0.08] text-muted">{{ item.sub_class }}</span>
+          {% endif %}
+          {% if item.in_portfolio %}
+            <span class="pc-tag px-1.5 py-0.5 bg-sage/15 text-sage">na carteira</span>
+          {% endif %}
+          {% if rec.is_perennial %}
+            <span class="pc-tag px-1.5 py-0.5 bg-marine/20 text-marine">BESST</span>
+          {% endif %}
+        </div>
+        <div class="text-[11px] text-muted truncate mt-0.5">{{ rec.segment or rec.class_name }}</div>
+      </div>
+    </div>
+    <div class="text-right shrink-0">
+      <div class="num text-sm font-semibold {{ 'text-sage' if item.score >= 70 else ('text-marine' if item.score >= 45 else 'text-muted') }}">{{ item.score }}/100</div>
+      <div class="num text-[11px] {{ 'text-sage' if v.margin_of_safety_pct and v.margin_of_safety_pct >= 0 else 'text-rose-400' }}">
+        {{ ('%+.1f%%'|format(v.margin_of_safety_pct)|replace('.', ',')) if v.margin_of_safety_pct is not none else '—' }}
+      </div>
+    </div>
+  </div>
+  {% if item.flags %}
+  <div class="flex flex-wrap gap-1">
+    {% for flag in item.flags %}
+    <span class="pc-tag px-1.5 py-0.5 {{ 'bg-rose-500/15 text-rose-400' if item.flags|length >= 2 else 'bg-amber-400/15 text-amber-400' }}">{{ flag }}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-white/[0.06] text-xs">
+    <div class="flex justify-between gap-2"><span class="text-muted">Atual</span><span class="num text-offwhite">{{ rec.current_price|brl if rec.current_price else '—' }}</span></div>
+    <div class="flex justify-between gap-2"><span class="text-muted">Teto</span><span class="num text-offwhite">{{ v.consensus_ceiling|brl }}</span></div>
+    <div class="flex justify-between gap-2"><span class="text-muted">DY</span><span class="num text-offwhite">{{ v.dy_pct|pct(1) }}</span></div>
+    <div class="flex justify-between gap-2">
+      <span class="text-muted">{{ 'P/VP' if rec.class_name == 'FIIs' else 'ROE' }}</span>
+      <span class="num text-offwhite">
+        {% if rec.class_name == 'FIIs' %}
+          {{ '%.2f'|format(v.pvp)|replace('.', ',') if v.pvp else '—' }}
+        {% else %}
+          {{ v.roe_pct|pct(0) }}
+        {% endif %}
+      </span>
+    </div>
+  </div>
+  {% if item.score_breakdown %}
+  <details class="pc-memory pt-1 border-t border-white/[0.06]">
+    <summary>Decomposição do score</summary>
+    <div class="pc-memory-body space-y-0.5">
+      {% for step in item.score_breakdown %}
+      <div>· {{ step }}</div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</article>
+{% else %}
+{% if page == 1 %}
+<div class="py-8 text-center text-sm text-muted">Nenhum ativo encontrado com os filtros selecionados.</div>
+{% endif %}
+{% endfor %}

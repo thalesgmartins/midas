@@ -21,7 +21,7 @@ def test_bands_bullet_chart_renders_and_escapes() -> None:
     assert res is not None
     assert res.items_count == 3
     assert "<svg " in res.svg
-    assert 'viewBox="0 0 640 ' in res.svg
+    assert 'viewBox="0 0 460 ' in res.svg
     assert "Ações &lt;BR&gt;" in res.svg
     assert "Ações <BR>" not in res.svg
     assert "R$" not in res.svg
@@ -44,6 +44,7 @@ def test_valuation_lollipop_orders_caps_flags_traps_and_limits_top30() -> None:
     assert res is not None
     assert res.items_count == 30
     assert res.clipped_count == 1  # BARATO3 (+85% > +60%); CARO3 fica fora do top 30
+    assert 'viewBox="0 0 480 ' in res.svg
     assert "BARATO3" in res.svg
     assert "TRAP11 !" in res.svg
     assert 'stroke-dasharray="3 2"' in res.svg
@@ -63,6 +64,7 @@ def test_scenario_fan_chart_enforces_p10_p50_p90_and_no_brl_leak() -> None:
     )
     assert res is not None
     assert res.items_count == 3
+    assert 'viewBox="0 0 460 ' in res.svg
     assert "<polygon " in res.svg
     assert "P90" in res.svg
     assert "P50" in res.svg
@@ -82,6 +84,7 @@ def test_risk_scatter_chart_uses_rc_radius() -> None:
     )
     assert res is not None
     assert res.items_count == 2
+    assert 'viewBox="0 0 460 ' in res.svg
     assert "PETR4" in res.svg
     assert "TAEE11" in res.svg
     assert "%RC 42,0%" in res.svg
@@ -107,6 +110,7 @@ def test_base100_comparison_omits_missing_benchmarks_and_rebases() -> None:
     res = charts.render_base100_comparison_chart(port, [cdi, empty_ibov])
     assert res is not None
     assert res.items_count == 5
+    assert 'viewBox="0 0 480 ' in res.svg
     names = [item["name"] for item in res.legend]
     assert names == ["Carteira (TWR)", "CDI"]
     assert "IBOV" not in names

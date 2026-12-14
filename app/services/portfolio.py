@@ -81,6 +81,17 @@ class ValuationSummary:
     last_updated_at: datetime | None
 
 
+@dataclass
+class DashboardBundle:
+    """Agregado único do dashboard carregado com apenas uma leitura do banco."""
+
+    summary: Summary
+    valuation: ValuationSummary
+    engine_classes: list[ClassInput]
+    engine_assets: list[AssetInput]
+    concentration_alerts: list[analytics.ConcentrationAlert]
+
+
 def load(session: Session) -> tuple[list[AssetClass], list[Asset]]:
     """Carrega classes (ordenadas) e ativos.
 
@@ -186,22 +197,17 @@ def _group(asset_class: AssetClass, assets: list[Asset], total: float) -> ClassG
     )
 
 
-def summary(session: Session) -> Summary:
-    """Monta a visão consolidada: totais, classes vs metas, aderência e segmentos.
-
-    Args:
-        session: Sessão do banco de dados.
-
-    Returns:
-        Resumo consolidado da carteira.
-    """
-    classes, assets = load(session)
+def _summary_from_loaded(
+    classes: list[AssetClass],
+    assets: list[Asset],
+) -> Summary:
     total = sum(a.value for a in assets)
     groups = [_group(c, assets, total) for c in classes]
+    class_names = {c.id: c.name for c in classes if c.id is not None}
 
     by_segment: dict[str, dict[str, float]] = {}
     for a in assets:
-        class_name = a.asset_class.name if a.asset_class else "?"
+        class_name = class_names.get(a.asset_class_id, "?")
         seg_name = a.segment or "Sem segmento"
         seg_map = by_segment.setdefault(class_name, {})
         seg_map[seg_name] = seg_map.get(seg_name, 0.0) + a.value
@@ -236,19 +242,26 @@ def summary(session: Session) -> Summary:
     )
 
 
-def valuation_report(session: Session) -> ValuationSummary:
-    """Calcula valuation multi-método e proventos projetados para toda a carteira.
+def summary(session: Session) -> Summary:
+    """Monta a visão consolidada: totais, classes vs metas, aderência e segmentos.
 
     Args:
         session: Sessão do banco de dados.
 
     Returns:
-        Resumo com ativos classificados, renda estimada e oportunidades.
+        Resumo consolidado da carteira.
     """
     classes, assets = load(session)
+    return _summary_from_loaded(classes, assets)
+
+
+def _valuation_report_from_loaded(
+    classes: list[AssetClass],
+    assets: list[Asset],
+    funds: dict[int, AssetFundamentals],
+    watchlist_map: dict[str, WatchlistAsset],
+) -> ValuationSummary:
     names = {c.id: c.name for c in classes}
-    funds = _load_fundamentals_map(session)
-    watchlist_map = _load_watchlist_map(session)
 
     stocks: list[ValuationResult] = []
     fiis: list[ValuationResult] = []
@@ -306,23 +319,29 @@ def valuation_report(session: Session) -> ValuationSummary:
     )
 
 
-def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInput]]:
-    """Converte o estado do banco para as entradas do motor de aporte.
-
-    Quando o ativo não tem preço teto manual, utiliza o preço teto consenso
-    calculado pelos fundamentos (se disponível).
+def valuation_report(session: Session) -> ValuationSummary:
+    """Calcula valuation multi-método e proventos projetados para toda a carteira.
 
     Args:
         session: Sessão do banco de dados.
 
     Returns:
-        Tupla com as metas por classe e os ativos formatados para o motor.
+        Resumo com ativos classificados, renda estimada e oportunidades.
     """
     classes, assets = load(session)
-    names = {c.id: c.name for c in classes}
     funds = _load_fundamentals_map(session)
-    watchlist_by_ticker = _load_watchlist_map(session)
-    avg_corrs = analytics.compute_asset_avg_correlations(session)
+    watchlist_map = _load_watchlist_map(session)
+    return _valuation_report_from_loaded(classes, assets, funds, watchlist_map)
+
+
+def _to_engine_inputs_from_loaded(
+    classes: list[AssetClass],
+    assets: list[Asset],
+    funds: dict[int, AssetFundamentals],
+    watchlist_by_ticker: dict[str, WatchlistAsset],
+    avg_corrs: dict[str, float],
+) -> tuple[list[ClassInput], list[AssetInput]]:
+    names = {c.id: c.name for c in classes}
     engine_assets: list[AssetInput] = []
     for a in assets:
         cname = names[a.asset_class_id]
@@ -360,6 +379,64 @@ def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInpu
         )
         for c in classes
     ], engine_assets
+
+
+def to_engine_inputs(session: Session) -> tuple[list[ClassInput], list[AssetInput]]:
+    """Converte o estado do banco para as entradas do motor de aporte.
+
+    Quando o ativo não tem preço teto manual, utiliza o preço teto consenso
+    calculado pelos fundamentos (se disponível).
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        Tupla com as metas por classe e os ativos formatados para o motor.
+    """
+    classes, assets = load(session)
+    funds = _load_fundamentals_map(session)
+    watchlist_by_ticker = _load_watchlist_map(session)
+    avg_corrs = analytics.compute_asset_avg_correlations(session)
+    return _to_engine_inputs_from_loaded(
+        classes, assets, funds, watchlist_by_ticker, avg_corrs
+    )
+
+
+def dashboard_bundle(session: Session) -> DashboardBundle:
+    """Carrega dados da carteira uma única vez para compor o dashboard.
+
+    Args:
+        session: Sessão do banco de dados.
+
+    Returns:
+        ``DashboardBundle`` com resumo, valuation, entradas do motor e alertas.
+    """
+    classes, assets = load(session)
+    funds = _load_fundamentals_map(session)
+    watchlist_map = _load_watchlist_map(session)
+    avg_corrs = analytics.compute_asset_avg_correlations(session)
+    class_names = {c.id: c.name for c in classes if c.id is not None}
+    conc_inputs = [
+        analytics.ConcentrationInput(
+            ticker=a.ticker,
+            class_name=class_names.get(a.asset_class_id, "Sem classe"),
+            segment=a.segment,
+            value=a.value,
+            divisible=a.divisible,
+        )
+        for a in assets
+        if a.value > 0
+    ]
+    eng_classes, eng_assets = _to_engine_inputs_from_loaded(
+        classes, assets, funds, watchlist_map, avg_corrs
+    )
+    return DashboardBundle(
+        summary=_summary_from_loaded(classes, assets),
+        valuation=_valuation_report_from_loaded(classes, assets, funds, watchlist_map),
+        engine_classes=eng_classes,
+        engine_assets=eng_assets,
+        concentration_alerts=analytics.evaluate_concentration_guardrails(conc_inputs),
+    )
 
 
 def apply_contribution_plan(session: Session, plan: Plan) -> int:

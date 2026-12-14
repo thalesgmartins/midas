@@ -56,9 +56,9 @@
       <label class="block border border-dashed border-white/[0.18] hover:border-marine rounded-xl p-6 bg-deep text-center cursor-pointer transition-colors">
         <span class="block text-sm text-offwhite font-medium mb-1">Selecione o arquivo (.xlsx da B3 ou .csv)</span>
         <span class="block text-xs text-muted mb-3">Reimportar atualiza quantidades, saldos e preços atuais, preservando preço médio, peso, teto, status e segmentos.</span>
-        <input type="file" name="arquivo" accept=".csv,.txt,.xlsx" class="text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
+        <input type="file" name="arquivo" accept=".csv,.txt,.xlsx" class="w-full max-w-full overflow-hidden text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
       </label>
-      <button type="submit" class="w-full pc-btn-primary rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+      <button type="submit" class="w-full pc-btn-primary pc-tap-target rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
         Importar carteira
       </button>
     </form>
@@ -96,7 +96,7 @@
             {{ ledger_summary.snapshots_rebuilt }} snapshots TWR reconstruídos
           </span>
         </div>
-        <div class="grid grid-cols-3 gap-3 text-center">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
           <div class="bg-surface border border-white/[0.08] rounded-lg p-3">
             <div class="pc-kicker mb-1">Transações</div>
             <div class="num text-lg font-semibold text-offwhite">
@@ -128,9 +128,9 @@
       <label class="block border border-dashed border-white/[0.18] hover:border-marine rounded-xl p-6 bg-deep text-center cursor-pointer transition-colors">
         <span class="block text-sm text-offwhite font-medium mb-1">Selecione o extrato de Movimentação ou Negociação B3 (.xlsx / .csv)</span>
         <span class="block text-xs text-muted mb-3">Registra compras, vendas, aportes/resgates de RF, proventos líquidos e reconstrói a curva de cotas TWR.</span>
-        <input type="file" name="arquivo" accept=".xlsx,.csv,.txt" class="text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
+        <input type="file" name="arquivo" accept=".xlsx,.csv,.txt" class="w-full max-w-full overflow-hidden text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
       </label>
-      <button type="submit" class="w-full pc-btn-primary rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+      <button type="submit" class="w-full pc-btn-primary pc-tap-target rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
         Importar extrato para o Ledger
       </button>
     </form>
@@ -188,7 +188,7 @@
             hx-post="/pluggy/sincronizar"
             hx-target="#pluggy-sync-status"
             hx-swap="innerHTML"
-            class="w-full bg-sage/20 hover:bg-sage/30 border border-sage/40 text-sage rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+            class="w-full pc-tap-target bg-sage/20 hover:bg-sage/30 border border-sage/40 text-sage rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
           >
             <i class="mdi mdi-sync"></i>
             <span>Sincronizar carteira e ledger via Pluggy agora</span>
@@ -197,7 +197,7 @@
         <button
           type="button"
           id="pluggy-connect-btn"
-          class="w-full bg-deep hover:bg-hero border border-marine/40 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+          class="w-full pc-tap-target bg-deep hover:bg-hero border border-marine/40 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
         >
           <i class="mdi mdi-bank-transfer text-marine"></i>
           <span>Conectar conta via Pluggy Connect</span>

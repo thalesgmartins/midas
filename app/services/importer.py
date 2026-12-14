@@ -181,13 +181,16 @@ def ensure_classes(session: Session) -> dict[str, AssetClass]:
         Mapeamento ``nome_da_classe -> AssetClass``.
     """
     existing = {c.name: c for c in session.exec(select(AssetClass)).all()}
+    added = False
     for name, target, band, order in DEFAULT_CLASSES:
         if name not in existing:
             existing[name] = AssetClass(
                 name=name, target_pct=target, band_pp=band, sort_order=order
             )
             session.add(existing[name])
-    session.commit()
+            added = True
+    if added:
+        session.commit()
     return existing
 
 
@@ -665,14 +668,6 @@ class _ParsedB3Row:
     notes: str
 
 
-@dataclass(frozen=True)
-class _PluggyDedupIndex:
-    """Índice em memória de lançamentos Pluggy para deduplicação cross-source."""
-
-    tx_amounts: dict[tuple[date, str, TransactionType], list[float]]
-    inc_amounts: dict[tuple[date, str, IncomeType], list[float]]
-
-
 def _find_col_strict(
     headers: list[str],
     candidates: tuple[str, ...],
@@ -1002,6 +997,24 @@ def _classify_b3_ledger_row(
             notes=notes,
         )
 
+    if "grupamento" in mov_folded or "inplit" in mov_folded:
+        qty = round(abs(qty_val), 6)
+        if qty <= 0:
+            return None
+        return _ParsedB3Row(
+            ref_date=ref_date,
+            ticker=ticker,
+            asset_class=asset_class,
+            is_tx=True,
+            tx_type=TransactionType.INPLIT,
+            income_type=None,
+            quantity=qty,
+            unit_price=0.0,
+            amount=0.0,
+            fees=0.0,
+            notes=notes,
+        )
+
     # 3) Renda Fixa -> DEPOSIT / WITHDRAW
     is_credit = "credito" in dir_folded or "entrada" in dir_folded
     is_debit = "debito" in dir_folded or "saida" in dir_folded
@@ -1152,41 +1165,29 @@ def _build_b3_external_id(parsed: _ParsedB3Row, dup_seq: int) -> str:
     return f"b3:{prefix}:{digest}"
 
 
-def _load_pluggy_dedup_index(session: Session) -> _PluggyDedupIndex:
-    tx_amounts: dict[tuple[date, str, TransactionType], list[float]] = defaultdict(list)
-    for tx in session.exec(
-        select(Transaction).where(Transaction.source == "pluggy")
-    ).all():
-        tx_amounts[(tx.trade_date, tx.ticker, tx.tx_type)].append(tx.total_amount)
-
-    inc_amounts: dict[tuple[date, str, IncomeType], list[float]] = defaultdict(list)
-    for inc in session.exec(
-        select(IncomeEvent).where(IncomeEvent.source == "pluggy")
-    ).all():
-        inc_amounts[(inc.pay_date, inc.ticker, inc.income_type)].append(inc.net_amount)
-
-    return _PluggyDedupIndex(tx_amounts=tx_amounts, inc_amounts=inc_amounts)
+def _load_pluggy_dedup_index(session: Session) -> ledger.CrossSourceDedupIndex:
+    return ledger.build_cross_source_dedup_index(session, only_source="pluggy")
 
 
 def _matches_pluggy_record(
     parsed: _ParsedB3Row,
-    pluggy_idx: _PluggyDedupIndex,
+    pluggy_idx: ledger.CrossSourceDedupIndex,
 ) -> bool:
     if parsed.is_tx and parsed.tx_type is not None:
-        amounts = pluggy_idx.tx_amounts.get(
-            (parsed.ref_date, parsed.ticker, parsed.tx_type), ()
-        )
-        return any(
-            abs(parsed.amount - existing) <= _PLUGGY_DEDUP_TOLERANCE_BRL
-            for existing in amounts
+        return pluggy_idx.consume_tx(
+            parsed.ref_date,
+            parsed.ticker,
+            parsed.tx_type,
+            parsed.amount,
+            tolerance=_PLUGGY_DEDUP_TOLERANCE_BRL,
         )
     if not parsed.is_tx and parsed.income_type is not None:
-        amounts = pluggy_idx.inc_amounts.get(
-            (parsed.ref_date, parsed.ticker, parsed.income_type), ()
-        )
-        return any(
-            abs(parsed.amount - existing) <= _PLUGGY_DEDUP_TOLERANCE_BRL
-            for existing in amounts
+        return pluggy_idx.consume_income(
+            parsed.ref_date,
+            parsed.ticker,
+            parsed.income_type,
+            parsed.amount,
+            tolerance=_PLUGGY_DEDUP_TOLERANCE_BRL,
         )
     return False
 
@@ -1345,6 +1346,10 @@ def import_b3_ledger_file(
 
     if tx_added or inc_added:
         session.commit()
+        from app.services import analytics, performance
+
+        analytics.clear_risk_cache()
+        performance.clear_performance_cache()
 
     has_snapshots = session.exec(select(PortfolioSnapshot).limit(1)).first() is not None
     snapshots_rebuilt = 0

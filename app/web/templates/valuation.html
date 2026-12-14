@@ -2,7 +2,7 @@
 {% block title %}Valuation & Proventos — Midas{% endblock %}
 {% block content %}
   <!-- Cabeçalho + Ação de Coleta -->
-  <section class="flex flex-wrap items-end justify-between gap-4 mb-6 pb-5 border-b border-white/[0.08]">
+  <section class="flex flex-wrap items-end justify-between gap-4 mb-4 pb-5 border-b border-white/[0.08]">
     <div>
       <h1 class="text-3xl font-bold text-offwhite leading-none">
         Valuation Multi-Método &amp; Proventos
@@ -19,12 +19,30 @@
         {% endif %}
       </div>
       <button hx-post="/valuation/atualizar" hx-target="#fund-msg" hx-indicator="#fund-spin"
-              class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
+              class="pc-tap-target inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
         <i class="mdi mdi-cloud-download-outline text-base leading-none"></i>
         <span>Atualizar fundamentos</span>
       </button>
     </div>
   </section>
+
+  <!-- Proveniência Ward Valuation -->
+  <div class="pc-provenance mb-2">
+    <span><span class="pc-dot mr-1.5" style="background-color: {{ '#f59e0b' if valuation_stale else '#22c55e' }};"></span>Data-base fundamentos: <strong class="text-offwhite">{{ v.last_updated_at|brt if v.last_updated_at else 'Sem coleta recente' }}</strong>{% if valuation_stale %} <span class="text-amber-300">(desatualizado &gt;7d)</span>{% endif %}</span>
+    <span>Bazin 6%: <strong class="text-offwhite">min(DPA 12m, média 5a)</strong></span>
+    <span>Graham: <strong class="text-offwhite">√(22,5 × LPA × VPA)</strong> (excluído em asset light)</span>
+  </div>
+  <details class="pc-memory mb-6">
+    <summary class="px-3 py-2 text-xs text-muted hover:text-offwhite cursor-pointer flex items-center justify-between list-none">
+      <span><span class="pc-kicker mr-2">PROVENIÊNCIA WARD</span>Critérios conservadores Bazin, exclusões Graham (asset light) e armadilhas</span>
+      <i class="mdi mdi-chevron-down"></i>
+    </summary>
+    <div class="px-3 pb-3 pt-2 border-t border-white/[0.06] grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-muted">
+      <div><strong class="text-offwhite">Regra Bazin conservadora:</strong> seleciona automaticamente o menor provento positivo entre 12 meses (<code class="num text-offwhite">div_12m</code>) e média de 5 anos (<code class="num text-offwhite">div_avg_5y</code>), evitando tetos inflados por dividendos extraordinários.</div>
+      <div><strong class="text-offwhite">Regra Graham em Asset Light:</strong> seguradoras e corretoras operam com patrimônio líquido enxuto e ROE elevado; Graham é suprimido (<code class="num text-offwhite">asset_light</code>) para não distorcer o consenso.</div>
+      <div><strong class="text-offwhite">Sinalizador Value Trap:</strong> ativos com 2+ alertas estruturais recebem status <strong class="text-rose-400">Alerta (trap)</strong> mesmo com múltiplo aparentemente descontado.</div>
+    </div>
+  </details>
 
   <!-- 4 KPIs de Renda e Margem -->
   <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-6">
@@ -101,24 +119,24 @@
   <!-- Filtro rápido client-side -->
   {% if v.stocks or v.fiis %}
   <section class="pc-frame p-4 mb-5 flex flex-wrap items-end gap-3" data-quick-bar="valuation">
-    <label class="block">
+    <label class="block w-full sm:w-auto">
       <span class="pc-kicker block mb-1">Buscar ticker</span>
       <input type="search" data-quick-text="valuation" placeholder="Ex: BBAS3, HGLG11..."
-             class="w-48 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+             class="w-full sm:w-48 pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
     </label>
-    <label class="block">
+    <label class="block flex-1 sm:flex-none">
       <span class="pc-kicker block mb-1">Classe</span>
       <select data-quick-class="valuation"
-              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+              class="w-full sm:w-auto pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
         <option value="">Todas</option>
         <option value="Ações">Ações</option>
         <option value="FIIs">FIIs</option>
       </select>
     </label>
-    <label class="block">
+    <label class="block flex-1 sm:flex-none">
       <span class="pc-kicker block mb-1">Sinal</span>
       <select data-quick-status="valuation"
-              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
+              class="w-full sm:w-auto pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-1.5 text-xs text-offwhite">
         <option value="">Todos</option>
         <option value="barato">Barato</option>
         <option value="justo">Justo</option>
@@ -133,7 +151,7 @@
 
   <!-- Tabela de Ações: Graham, Bazin, Lynch/PEG -->
   {% if v.stocks %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto" data-quick-group="valuation" data-group-class="Ações">
+  <section class="bg-surface border border-white/[0.08] rounded-2xl p-4 sm:p-6 mb-6 min-w-0" data-quick-group="valuation" data-group-class="Ações">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-domain text-marine"></i>
@@ -141,6 +159,7 @@
       </h2>
       <span class="text-[11px] text-muted">Bazin usa o menor dividendo entre 12m e média 5a</span>
     </div>
+    <div class="pc-desktop-only w-full overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
         <tr>
@@ -159,7 +178,7 @@
       </thead>
       <tbody class="divide-y divide-white/[0.06]">
         {% for r in v.stocks %}
-        <tr data-filter-row="valuation" data-search="{{ r.ticker|lower }}" data-class="Ações" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
+        <tr data-filter-row="valuation" data-filter-key="{{ r.ticker }}" data-search="{{ r.ticker|lower }}" data-class="Ações" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
@@ -185,6 +204,10 @@
                 <div>DPA 12m={{ r.div_12m|brl if r.div_12m is not none else '—' }} · 5a={{ r.div_avg_5y|brl if r.div_avg_5y is not none else '—' }}</div>
                 <div>P/L={{ '%.2f'|format(r.pl)|replace('.', ',') if r.pl is not none else '—' }} · ROE={{ r.roe_pct|pct(1) }} · Payout={{ (r.payout * 100)|pct(1) if r.payout is not none else '—' }}</div>
                 <div>PEGY={{ '%.2f'|format(r.pegy)|replace('.', ',') if r.pegy is not none else '—' }} · G={{ r.graham|brl }} · B={{ r.bazin|brl }} · L={{ r.lynch|brl }}</div>
+                <div>Bazin vencedor: {{ '12m' if r.bazin_div_source == 'div_12m' else ('Média 5a' if r.bazin_div_source == 'div_avg_5y' else '—') }}{% if r.bazin_div_brl is not none %} ({{ r.bazin_div_brl|brl }}){% endif %} · Métodos: {{ r.methods_used|join(', ') if r.methods_used else '—' }}</div>
+                {% if r.graham_excluded_reason %}
+                <div class="text-amber-300">Graham excluído: {{ r.graham_excluded_reason }}</div>
+                {% endif %}
                 {% if r.risk_flags %}
                 <div class="pt-1 mt-1 border-t border-white/[0.06] {{ 'text-rose-400' if r.risk_flags|length >= 2 else 'text-amber-400' }}">
                   {% for flag in r.risk_flags %}
@@ -220,18 +243,74 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
+    <div class="pc-mobile-only space-y-3">
+      {% for r in v.stocks %}
+      <article data-filter-row="valuation" data-filter-key="{{ r.ticker }}" data-search="{{ r.ticker|lower }}" data-class="Ações" data-status="{{ r.status }}"
+               class="bg-deep border border-white/[0.08] p-3.5 space-y-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-semibold text-sm text-offwhite">{{ r.ticker }}</span>
+              {% if r.using_manual_ceiling %}
+                <span class="pc-tag px-1.5 py-0.5 bg-marine/20 text-marine">manual</span>
+              {% endif %}
+              {% if r.risk_flags|length >= 2 %}
+                <span class="pc-tag px-1.5 py-0.5 bg-rose-500/15 text-rose-400">{{ r.risk_flags|length }} alertas · trap</span>
+              {% elif r.risk_flags|length == 1 %}
+                <span class="pc-tag px-1.5 py-0.5 bg-amber-400/15 text-amber-400">1 alerta</span>
+              {% endif %}
+            </div>
+            <div class="text-[11px] text-muted mt-0.5">
+              Atual <span class="num text-offwhite">{{ r.current_price|brl }}</span> · Teto <span class="num text-offwhite">{{ r.effective_ceiling|brl }}</span>
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="num text-sm font-semibold {{ 'text-sage' if r.margin_of_safety_pct and r.margin_of_safety_pct >= 0 else 'text-rose-400' }}">
+              {{ ('%+.1f%%'|format(r.margin_of_safety_pct)|replace('.', ',')) if r.margin_of_safety_pct is not none else '—' }}
+            </div>
+            <div class="text-[10px] mt-0.5">
+              {% if r.status == 'barato' %}<span class="text-sage">Barato</span>
+              {% elif r.status == 'justo' %}<span class="text-marine">Justo</span>
+              {% elif r.status == 'alerta' %}<span class="text-rose-400">Alerta (trap)</span>
+              {% elif r.status == 'caro' %}<span class="text-rose-400">Acima do teto</span>
+              {% else %}<span class="text-muted">Sem dados</span>{% endif %}
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-white/[0.06] text-xs">
+          <div class="flex justify-between gap-2"><span class="text-muted">Graham</span><span class="num text-offwhite">{{ r.graham|brl }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">Bazin</span><span class="num text-offwhite">{{ r.bazin|brl }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">Lynch</span><span class="num text-offwhite">{{ r.lynch|brl }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">PEG</span><span class="num {{ 'text-sage' if r.peg and r.peg <= 1 else 'text-offwhite' }}">{{ '%.2f'|format(r.peg)|replace('.', ',') if r.peg else '—' }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">DY / YoC</span><span class="num text-offwhite">{{ r.dy_pct|pct(1) }} / {{ r.yoc_pct|pct(1) }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">Renda/mês</span><span class="num text-sage" data-sensitive>{{ r.est_monthly_income|brl }}</span></div>
+        </div>
+        <details class="pc-memory pt-1 border-t border-white/[0.06]">
+          <summary>{{ ('Memória · ' ~ r.risk_flags|length ~ (' alerta' if r.risk_flags|length == 1 else ' alertas')) if r.risk_flags else 'Memória de cálculo' }}</summary>
+          <div class="pc-memory-body space-y-0.5">
+            <div>Bazin base: {{ '12m' if r.bazin_div_source == 'div_12m' else ('Média 5a' if r.bazin_div_source == 'div_avg_5y' else '—') }}{% if r.bazin_div_brl is not none %} ({{ r.bazin_div_brl|brl }}){% endif %} · Métodos: {{ r.methods_used|join(', ') if r.methods_used else '—' }}</div>
+            {% if r.graham_excluded_reason %}<div class="text-amber-300">Graham excluído: {{ r.graham_excluded_reason }}</div>{% endif %}
+            <div>LPA={{ r.lpa|brl if r.lpa is not none else '—' }} · VPA={{ r.vpa|brl if r.vpa is not none else '—' }} · ROE={{ r.roe_pct|pct(1) }}</div>
+            {% for flag in r.risk_flags %}<div class="text-amber-300">! {{ flag }}</div>{% endfor %}
+          </div>
+        </details>
+      </article>
+      {% endfor %}
+    </div>
   </section>
   {% endif %}
 
   <!-- Tabela de FIIs: P/VP + Yield Alvo -->
   {% if v.fiis %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-6 mb-6 overflow-x-auto" data-quick-group="valuation" data-group-class="FIIs">
+  <section class="bg-surface border border-white/[0.08] rounded-2xl p-4 sm:p-6 mb-6 min-w-0" data-quick-group="valuation" data-group-class="FIIs">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-office-building-outline text-sage"></i>
         <span>FIIs — Valor Patrimonial (P/VP = 1) · Yield Alvo (Tijolo 10% · Papel 12,5%)</span>
       </h2>
     </div>
+    <div class="pc-desktop-only w-full overflow-x-auto">
     <table class="w-full text-sm">
       <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
         <tr>
@@ -249,7 +328,7 @@
       </thead>
       <tbody class="divide-y divide-white/[0.06]">
         {% for r in v.fiis %}
-        <tr data-filter-row="valuation" data-search="{{ r.ticker|lower }}" data-class="FIIs" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
+        <tr data-filter-row="valuation" data-filter-key="{{ r.ticker }}" data-search="{{ r.ticker|lower }}" data-class="FIIs" data-status="{{ r.status }}" class="hover:bg-white/[0.03] transition-colors">
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
@@ -307,6 +386,38 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
+    <div class="pc-mobile-only space-y-3">
+      {% for r in v.fiis %}
+      <article data-filter-row="valuation" data-filter-key="{{ r.ticker }}" data-search="{{ r.ticker|lower }}" data-class="FIIs" data-status="{{ r.status }}"
+               class="bg-deep border border-white/[0.08] p-3.5 space-y-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="font-semibold text-sm text-offwhite">{{ r.ticker }}</span>
+            {% if r.using_manual_ceiling %}
+              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-marine/20 text-marine">manual</span>
+            {% endif %}
+            <div class="text-[11px] text-muted mt-0.5">
+              Atual <span class="num text-offwhite">{{ r.current_price|brl }}</span> · Teto <span class="num text-offwhite">{{ r.effective_ceiling|brl }}</span>
+            </div>
+          </div>
+          <div class="text-right">
+            <div class="num text-sm font-semibold {{ 'text-sage' if r.margin_of_safety_pct and r.margin_of_safety_pct >= 0 else 'text-rose-400' }}">
+              {{ ('%+.1f%%'|format(r.margin_of_safety_pct)|replace('.', ',')) if r.margin_of_safety_pct is not none else '—' }}
+            </div>
+            <div class="text-[10px] mt-0.5 text-muted">{{ r.status|upper }}</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-white/[0.06] text-xs">
+          <div class="flex justify-between gap-2"><span class="text-muted">P/VP</span><span class="num {{ 'text-sage' if r.pvp and r.pvp <= 1 else 'text-amber-400' }}">{{ '%.2f'|format(r.pvp)|replace('.', ',') if r.pvp else '—' }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">Patrimonial</span><span class="num text-offwhite">{{ r.fii_pvp_fair|brl }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">Teto Yield</span><span class="num text-offwhite">{{ r.fii_yield_ceiling|brl }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">DY / YoC</span><span class="num text-offwhite">{{ r.dy_pct|pct(1) }} / {{ r.yoc_pct|pct(1) }}</span></div>
+          <div class="flex justify-between gap-2"><span class="text-muted">Renda/mês</span><span class="num text-sage" data-sensitive>{{ r.est_monthly_income|brl }}</span></div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
   </section>
   {% endif %}
 {% endblock %}
