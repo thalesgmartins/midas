@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.16.0](https://github.com/thalesgmartins/midas/compare/v0.15.1...v0.16.0) (2026-12-14)
+
+
+### Features
+
+* **sprint-5:** performance web, auditabilidade Ward, mobile 390px, C… ([e55f244](https://github.com/thalesgmartins/midas/commit/e55f244a80c7f2fa811e28fbaf3fc11f19e114a9))
+* **sprint-5:** performance web, auditabilidade Ward, mobile 390px, CRUD Ledger e blindagem MCP/v1 ([9c5fefb](https://github.com/thalesgmartins/midas/commit/9c5fefbb79c152a2514614b74e6f8be7344c89c8))
+
 ## [0.15.1](https://github.com/thalesgmartins/midas/compare/v0.15.0...v0.15.1) (2026-12-07)
 
 
