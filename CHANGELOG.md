@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.17.2](https://github.com/thalesgmartins/midas/compare/v0.17.1...v0.17.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **eventos:** servir documentos CVM inline com Content-Type corrigido (PDF/ZIP/XML) ([becd665](https://github.com/thalesgmartins/midas/commit/becd665b0f0bdc48cc00ed630a86f760c717b4d5))
+* **eventos:** servir documentos CVM inline com Content-Type corrigido… ([37a79ec](https://github.com/thalesgmartins/midas/commit/37a79ec474f32458b8f55590dea850ae4bccb055))
+
 ## [0.17.1](https://github.com/thalesgmartins/midas/compare/v0.17.0...v0.17.1) (2026-12-16)
 
 
