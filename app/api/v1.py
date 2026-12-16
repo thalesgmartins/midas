@@ -942,18 +942,21 @@ def api_pluggy_investments(
 
 @router.get("/portfolio/performance")
 def api_portfolio_performance(session: SessionDep) -> Response:
-    """Retorna performance estilo Ward (XIRR real, TWR cotas e proventos).
+    """Retorna performance estilo Ward (XIRR real, TWR cotas, proventos e encerradas).
 
     Args:
         session: Sessão ativa do banco de dados.
 
     Returns:
-        Resposta JSON com auditorias XIRR/TWR/Drawdown, curva de cotas e renda.
+        Resposta JSON com auditorias XIRR/TWR/Drawdown, curva de cotas, renda e
+        posições encerradas.
     """
     report = performance.build_performance_report(session)
+    closed_report = ledger.build_closed_positions_report(session)
     payload: dict[str, object] = {
         "metadata": _base_metadata(),
         **report,
+        "closed_positions": closed_report.to_dict(),
     }
     return _json_response(payload)
 

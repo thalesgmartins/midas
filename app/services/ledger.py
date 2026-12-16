@@ -6,9 +6,10 @@ import logging
 import math
 import unicodedata
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -114,6 +115,133 @@ class PluggyNormalizedIncome:
     pay_date: date
     net_amount: float
     notes: str = ""
+
+
+@dataclass(frozen=True)
+class LedgerIncome:
+    """Entrada mínima de provento líquido para cálculo de retorno encerrado."""
+
+    pay_date: date
+    income_type: IncomeType
+    net_amount: float
+
+
+class IncomeLike(Protocol):
+    """Protocolo de provento compatível com ``LedgerIncome`` e ``IncomeEvent``."""
+
+    @property
+    def pay_date(self) -> date: ...
+
+    @property
+    def income_type(self) -> IncomeType: ...
+
+    @property
+    def net_amount(self) -> float: ...
+
+
+@dataclass(frozen=True)
+class ClosedPositionMeta:
+    """Metadados opcionais de classificação e custódia de um ticker."""
+
+    asset_type: str = ""
+    asset_class: str = ""
+    divisible: bool = False
+    custody_active: bool | None = None
+
+
+@dataclass(frozen=True)
+class ClosedPosition:
+    """Resumo auditável estilo Ward de uma posição encerrada (1 ou mais ciclos)."""
+
+    ticker: str
+    asset_type: str
+    asset_class: str
+    divisible: bool
+    opened_at: date
+    closed_at: date
+    holding_days: int
+    qty_sold: float
+    avg_buy_price: float
+    avg_sell_price: float
+    cost_sold_brl: float
+    proceeds_brl: float
+    fees_brl: float
+    capital_gain_brl: float
+    capital_gain_pct: float
+    dividends_brl: float
+    other_income_brl: float
+    total_return_brl: float
+    total_return_pct: float
+
+    def to_dict(self) -> dict[str, object]:
+        """Serializa a posição encerrada para JSON estrito."""
+        return {
+            "ticker": self.ticker,
+            "asset_type": self.asset_type,
+            "asset_class": self.asset_class,
+            "divisible": self.divisible,
+            "opened_at": self.opened_at.isoformat(),
+            "closed_at": self.closed_at.isoformat(),
+            "holding_days": self.holding_days,
+            "qty_sold": self.qty_sold,
+            "avg_buy_price": self.avg_buy_price,
+            "avg_sell_price": self.avg_sell_price,
+            "cost_sold_brl": self.cost_sold_brl,
+            "proceeds_brl": self.proceeds_brl,
+            "fees_brl": self.fees_brl,
+            "capital_gain_brl": self.capital_gain_brl,
+            "capital_gain_pct": self.capital_gain_pct,
+            "dividends_brl": self.dividends_brl,
+            "other_income_brl": self.other_income_brl,
+            "total_return_brl": self.total_return_brl,
+            "total_return_pct": self.total_return_pct,
+        }
+
+
+@dataclass(frozen=True)
+class ClosedPositionsSummary:
+    """Agregado consolidado de todas as posições encerradas."""
+
+    assets_count: int
+    total_cost_sold_brl: float
+    total_proceeds_brl: float
+    total_fees_brl: float
+    total_capital_gain_brl: float
+    total_capital_gain_pct: float
+    total_dividends_brl: float
+    total_other_income_brl: float
+    total_return_brl: float
+    total_return_pct: float
+
+    def to_dict(self) -> dict[str, object]:
+        """Serializa o resumo agregado para JSON estrito."""
+        return {
+            "assets_count": self.assets_count,
+            "total_cost_sold_brl": self.total_cost_sold_brl,
+            "total_proceeds_brl": self.total_proceeds_brl,
+            "total_fees_brl": self.total_fees_brl,
+            "total_capital_gain_brl": self.total_capital_gain_brl,
+            "total_capital_gain_pct": self.total_capital_gain_pct,
+            "total_dividends_brl": self.total_dividends_brl,
+            "total_other_income_brl": self.total_other_income_brl,
+            "total_return_brl": self.total_return_brl,
+            "total_return_pct": self.total_return_pct,
+        }
+
+
+@dataclass(frozen=True)
+class ClosedPositionsReport:
+    """Relatório completo de posições encerradas (resumo + itens)."""
+
+    summary: ClosedPositionsSummary
+    items: tuple[ClosedPosition, ...]
+
+    def to_dict(self) -> dict[str, object]:
+        """Serializa o relatório completo para API v1 e UI."""
+        return {
+            "summary": self.summary.to_dict(),
+            "items": [item.to_dict() for item in self.items],
+        }
 
 
 def _fold(text: str) -> str:
@@ -1198,3 +1326,491 @@ def record_decision_snapshot(
             exc,
         )
         return None
+
+
+def _extract_closed_meta(
+    raw_meta: ClosedPositionMeta | Mapping[str, object] | None,
+    entries: Sequence[LedgerEntry],
+) -> ClosedPositionMeta:
+    inferred_div = any(
+        e.tx_type in (TransactionType.DEPOSIT, TransactionType.WITHDRAW)
+        for e in entries
+    )
+    if raw_meta is None:
+        return ClosedPositionMeta(divisible=inferred_div)
+    if isinstance(raw_meta, ClosedPositionMeta):
+        return ClosedPositionMeta(
+            asset_type=raw_meta.asset_type,
+            asset_class=raw_meta.asset_class,
+            divisible=raw_meta.divisible or inferred_div,
+            custody_active=raw_meta.custody_active,
+        )
+    raw_active = raw_meta.get("custody_active")
+    custody_active = raw_active if isinstance(raw_active, bool) else None
+    raw_div = raw_meta.get("divisible")
+    divisible = bool(raw_div) if isinstance(raw_div, bool) else inferred_div
+    return ClosedPositionMeta(
+        asset_type=str(raw_meta.get("asset_type") or ""),
+        asset_class=str(raw_meta.get("asset_class") or ""),
+        divisible=divisible or inferred_div,
+        custody_active=custody_active,
+    )
+
+
+def _simulate_rv_closed(
+    entries: Sequence[LedgerEntry],
+) -> tuple[date, date, int, float, float, float, float, float] | None:
+    ordered = [
+        entry
+        for _, entry in sorted(
+            enumerate(entries), key=lambda pair: (pair[1].trade_date, pair[0])
+        )
+    ]
+    qty = 0.0
+    total_cost = 0.0
+    avg_price = 0.0
+    qty_sold = 0.0
+    cost_sold_brl = 0.0
+    proceeds_brl = 0.0
+    fees_brl = 0.0
+    excess_amort_brl = 0.0
+    has_exit = False
+    opened_at: date | None = None
+    cycle_open_date: date | None = None
+    closed_at: date | None = None
+    holding_days = 0
+
+    for entry in ordered:
+        fees = max(0.0, entry.fees)
+        if entry.tx_type == TransactionType.BUY:
+            if entry.quantity <= 0:
+                continue
+            gross = (
+                entry.quantity * entry.unit_price
+                if entry.unit_price > 0
+                else entry.total_amount
+            )
+            if qty <= RECONCILIATION_RV_QTY_TOL:
+                cycle_open_date = entry.trade_date
+            if opened_at is None:
+                opened_at = entry.trade_date
+            total_cost += max(0.0, gross) + fees
+            fees_brl += fees
+            qty += entry.quantity
+            avg_price = total_cost / qty if qty > 0 else 0.0
+        elif entry.tx_type == TransactionType.SELL:
+            if entry.quantity <= 0 or qty <= 0:
+                continue
+            has_exit = True
+            sold = min(entry.quantity, qty)
+            if entry.unit_price > 0:
+                gross_proceeds = sold * entry.unit_price
+            elif entry.quantity > 0 and sold < entry.quantity:
+                gross_proceeds = entry.total_amount * (sold / entry.quantity)
+            else:
+                gross_proceeds = entry.total_amount
+            cost_sold_brl += sold * avg_price
+            proceeds_brl += max(0.0, gross_proceeds) - fees
+            fees_brl += fees
+            qty_sold += sold
+            qty = max(0.0, qty - sold)
+            if qty <= RECONCILIATION_RV_QTY_TOL:
+                if cycle_open_date is not None:
+                    holding_days += max(0, (entry.trade_date - cycle_open_date).days)
+                    cycle_open_date = None
+                closed_at = entry.trade_date
+                if qty <= 1e-8:
+                    qty = 0.0
+                    total_cost = 0.0
+                    avg_price = 0.0
+                else:
+                    total_cost = qty * avg_price
+            else:
+                total_cost = qty * avg_price
+        elif entry.tx_type == TransactionType.BONUS:
+            if entry.quantity <= 0:
+                continue
+            if qty <= RECONCILIATION_RV_QTY_TOL:
+                cycle_open_date = entry.trade_date
+            if opened_at is None:
+                opened_at = entry.trade_date
+            qty += entry.quantity
+            total_cost += max(0.0, entry.total_amount)
+            avg_price = total_cost / qty if qty > 0 else 0.0
+        elif entry.tx_type == TransactionType.SPLIT:
+            if entry.unit_price > 1.0 and entry.total_amount == 0.0 and qty > 0:
+                qty *= entry.unit_price
+                avg_price = total_cost / qty
+            elif entry.quantity > 0:
+                qty += entry.quantity
+                avg_price = total_cost / qty if qty > 0 else 0.0
+        elif entry.tx_type == TransactionType.INPLIT:
+            if entry.unit_price > 1.0 and qty > 0:
+                qty /= entry.unit_price
+            elif 0.0 < entry.quantity < qty:
+                qty -= entry.quantity
+            elif entry.quantity >= qty and entry.quantity > 0:
+                qty = 0.0
+            if qty <= 1e-8:
+                qty = 0.0
+                total_cost = 0.0
+                avg_price = 0.0
+                cycle_open_date = None
+            else:
+                avg_price = total_cost / qty
+        elif entry.tx_type == TransactionType.AMORTIZATION:
+            amort = (
+                entry.total_amount
+                if entry.total_amount > 0
+                else qty * max(0.0, entry.unit_price)
+            )
+            if amort > 0 and qty > 0:
+                excess_amort_brl += max(0.0, amort - total_cost)
+                total_cost = max(0.0, total_cost - amort)
+                avg_price = total_cost / qty
+
+    if (
+        not has_exit
+        or qty > RECONCILIATION_RV_QTY_TOL
+        or opened_at is None
+        or closed_at is None
+        or qty_sold <= 0
+    ):
+        return None
+
+    return (
+        opened_at,
+        closed_at,
+        holding_days,
+        qty_sold,
+        cost_sold_brl,
+        proceeds_brl,
+        fees_brl,
+        excess_amort_brl,
+    )
+
+
+def _simulate_rf_closed(
+    entries: Sequence[LedgerEntry],
+) -> tuple[date, date, int, float, float, float] | None:
+    ordered = [
+        entry
+        for _, entry in sorted(
+            enumerate(entries), key=lambda pair: (pair[1].trade_date, pair[0])
+        )
+    ]
+    rf_principal = 0.0
+    total_deposited = 0.0
+    proceeds_brl = 0.0
+    fees_brl = 0.0
+    has_exit = False
+    opened_at: date | None = None
+    cycle_open_date: date | None = None
+    closed_at: date | None = None
+    holding_days = 0
+
+    for entry in ordered:
+        fees = max(0.0, entry.fees)
+        if entry.tx_type in (TransactionType.DEPOSIT, TransactionType.BUY):
+            dep = (
+                entry.total_amount
+                if entry.total_amount > 0
+                else entry.quantity * max(0.0, entry.unit_price)
+            )
+            if dep <= 0:
+                continue
+            if rf_principal <= 0.01:
+                cycle_open_date = entry.trade_date
+            if opened_at is None:
+                opened_at = entry.trade_date
+            rf_principal += dep + fees
+            total_deposited += dep + fees
+            fees_brl += fees
+        elif entry.tx_type in (TransactionType.WITHDRAW, TransactionType.SELL):
+            gross = (
+                entry.total_amount
+                if entry.total_amount > 0
+                else entry.quantity * max(0.0, entry.unit_price)
+            )
+            if gross <= 0:
+                continue
+            has_exit = True
+            proceeds_brl += max(0.0, gross) - fees
+            fees_brl += fees
+            rf_principal = max(0.0, rf_principal - gross)
+            if rf_principal <= 0.01:
+                if cycle_open_date is not None:
+                    holding_days += max(0, (entry.trade_date - cycle_open_date).days)
+                    cycle_open_date = None
+                closed_at = entry.trade_date
+
+    if not has_exit or rf_principal > 0.01 or opened_at is None or closed_at is None:
+        return None
+
+    return (
+        opened_at,
+        closed_at,
+        holding_days,
+        total_deposited,
+        proceeds_brl,
+        fees_brl,
+    )
+
+
+def compute_closed_positions(
+    entries_by_ticker: Mapping[str, Sequence[LedgerEntry]],
+    incomes_by_ticker: Mapping[str, Sequence[IncomeLike]] | None = None,
+    meta_by_ticker: Mapping[str, ClosedPositionMeta | Mapping[str, object]]
+    | None = None,
+) -> ClosedPositionsReport:
+    """Apura posições encerradas estilo Ward a partir do histórico puro do ledger.
+
+    Um ticker entra em ``items`` se, e somente se:
+    - Teve ao menos uma saída (``SELL`` em RV ou ``WITHDRAW`` em RF);
+    - Sua posição final está zerada (``qty <= 1e-4`` em RV ou saldo líquido
+      ``<= 0.01`` em RF) e ``custody_active`` não indica posição aberta.
+
+    Suporta múltiplos ciclos (compra -> zera -> recompra -> zera), acumulando
+    custo vendido, valor vendido líquido, taxas, dias posicionados e proventos.
+
+    Args:
+        entries_by_ticker: Mapa ``ticker -> sequência de LedgerEntry``.
+        incomes_by_ticker: Mapa opcional ``ticker -> sequência de proventos``.
+        meta_by_ticker: Metadados opcionais (``asset_type``, ``asset_class``,
+            ``divisible`` e ``custody_active``).
+
+    Returns:
+        ``ClosedPositionsReport`` ordenado por ``closed_at`` decrescente.
+    """
+    incomes_map = incomes_by_ticker or {}
+    meta_map = meta_by_ticker or {}
+    items: list[ClosedPosition] = []
+
+    for ticker, entries in entries_by_ticker.items():
+        if not entries:
+            continue
+        meta = _extract_closed_meta(meta_map.get(ticker), entries)
+        if meta.custody_active is True:
+            continue
+
+        excess_amort_brl = 0.0
+        if meta.divisible:
+            rf_sim = _simulate_rf_closed(entries)
+            if rf_sim is None:
+                continue
+            (
+                opened_at,
+                closed_at,
+                holding_days,
+                cost_sold_brl,
+                proceeds_brl,
+                fees_brl,
+            ) = rf_sim
+            qty_sold = 0.0
+            avg_buy_price = 0.0
+            avg_sell_price = 0.0
+        else:
+            rv_sim = _simulate_rv_closed(entries)
+            if rv_sim is None:
+                continue
+            (
+                opened_at,
+                closed_at,
+                holding_days,
+                qty_sold,
+                cost_sold_brl,
+                proceeds_brl,
+                fees_brl,
+                excess_amort_brl,
+            ) = rv_sim
+            avg_buy_price = cost_sold_brl / qty_sold if qty_sold > 0 else 0.0
+            avg_sell_price = proceeds_brl / qty_sold if qty_sold > 0 else 0.0
+
+        dividends_brl = 0.0
+        other_income_brl = excess_amort_brl
+        for inc in incomes_map.get(ticker, ()):
+            amt = max(0.0, float(inc.net_amount))
+            if amt <= 0:
+                continue
+            if inc.income_type in (
+                IncomeType.DIVIDENDO,
+                IncomeType.JCP,
+                IncomeType.RENDIMENTO_FII,
+            ):
+                dividends_brl += amt
+            else:
+                other_income_brl += amt
+
+        capital_gain_brl = proceeds_brl - cost_sold_brl
+        capital_gain_pct = (
+            (capital_gain_brl / cost_sold_brl) * 100.0 if cost_sold_brl > 0 else 0.0
+        )
+        total_return_brl = capital_gain_brl + dividends_brl + other_income_brl
+        total_return_pct = (
+            (total_return_brl / cost_sold_brl) * 100.0 if cost_sold_brl > 0 else 0.0
+        )
+
+        items.append(
+            ClosedPosition(
+                ticker=ticker,
+                asset_type=meta.asset_type
+                or ("rf_titulo" if meta.divisible else "acao"),
+                asset_class=meta.asset_class,
+                divisible=meta.divisible,
+                opened_at=opened_at,
+                closed_at=closed_at,
+                holding_days=max(0, holding_days),
+                qty_sold=round(qty_sold, 6),
+                avg_buy_price=round(avg_buy_price, 4),
+                avg_sell_price=round(avg_sell_price, 4),
+                cost_sold_brl=round(cost_sold_brl, 2),
+                proceeds_brl=round(proceeds_brl, 2),
+                fees_brl=round(fees_brl, 2),
+                capital_gain_brl=round(capital_gain_brl, 2),
+                capital_gain_pct=round(capital_gain_pct, 2),
+                dividends_brl=round(dividends_brl, 2),
+                other_income_brl=round(other_income_brl, 2),
+                total_return_brl=round(total_return_brl, 2),
+                total_return_pct=round(total_return_pct, 2),
+            )
+        )
+
+    items.sort(key=lambda pos: (pos.closed_at, pos.ticker), reverse=True)
+
+    total_cost = round(sum(p.cost_sold_brl for p in items), 2)
+    total_proc = round(sum(p.proceeds_brl for p in items), 2)
+    total_fees = round(sum(p.fees_brl for p in items), 2)
+    total_gain = round(sum(p.capital_gain_brl for p in items), 2)
+    total_divs = round(sum(p.dividends_brl for p in items), 2)
+    total_other = round(sum(p.other_income_brl for p in items), 2)
+    total_ret = round(sum(p.total_return_brl for p in items), 2)
+    total_gain_pct = (
+        round((total_gain / total_cost) * 100.0, 2) if total_cost > 0 else 0.0
+    )
+    total_ret_pct = (
+        round((total_ret / total_cost) * 100.0, 2) if total_cost > 0 else 0.0
+    )
+
+    summary = ClosedPositionsSummary(
+        assets_count=len(items),
+        total_cost_sold_brl=total_cost,
+        total_proceeds_brl=total_proc,
+        total_fees_brl=total_fees,
+        total_capital_gain_brl=total_gain,
+        total_capital_gain_pct=total_gain_pct,
+        total_dividends_brl=total_divs,
+        total_other_income_brl=total_other,
+        total_return_brl=total_ret,
+        total_return_pct=total_ret_pct,
+    )
+    return ClosedPositionsReport(summary=summary, items=tuple(items))
+
+
+def build_closed_positions_report(session: Session) -> ClosedPositionsReport:
+    """Carrega ledger e custódia do banco e gera ``ClosedPositionsReport``.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        ``ClosedPositionsReport`` pronto para API v1 e templates.
+    """
+    from app.services.valuation import infer_asset_type
+
+    classes = {
+        c.id: c.name for c in session.exec(select(AssetClass)).all() if c.id is not None
+    }
+    assets = list(session.exec(select(Asset)).all())
+    asset_by_upper = {a.ticker.strip().upper(): a for a in assets}
+
+    txs = list(
+        session.exec(
+            select(Transaction).order_by(
+                col(Transaction.trade_date), col(Transaction.id)
+            )
+        ).all()
+    )
+    incomes = list(
+        session.exec(
+            select(IncomeEvent).order_by(col(IncomeEvent.pay_date), col(IncomeEvent.id))
+        ).all()
+    )
+
+    entries_by_ticker: dict[str, list[LedgerEntry]] = defaultdict(list)
+    tx_class_by_ticker: dict[str, str] = {}
+    for tx in txs:
+        upper_key = tx.ticker.strip().upper()
+        matched = asset_by_upper.get(upper_key)
+        canonical = matched.ticker if matched is not None else tx.ticker.strip()
+        if not canonical:
+            continue
+        entries_by_ticker[canonical].append(
+            LedgerEntry(
+                trade_date=tx.trade_date,
+                tx_type=tx.tx_type,
+                quantity=tx.quantity,
+                unit_price=tx.unit_price,
+                total_amount=tx.total_amount,
+                fees=tx.fees,
+            )
+        )
+        if tx.asset_class.strip() and canonical not in tx_class_by_ticker:
+            tx_class_by_ticker[canonical] = tx.asset_class.strip()
+
+    incomes_by_ticker: dict[str, list[LedgerIncome]] = defaultdict(list)
+    for inc in incomes:
+        upper_key = inc.ticker.strip().upper()
+        matched = asset_by_upper.get(upper_key)
+        canonical = matched.ticker if matched is not None else inc.ticker.strip()
+        if not canonical:
+            continue
+        incomes_by_ticker[canonical].append(
+            LedgerIncome(
+                pay_date=inc.pay_date,
+                income_type=inc.income_type,
+                net_amount=inc.net_amount,
+            )
+        )
+
+    meta_by_ticker: dict[str, ClosedPositionMeta] = {}
+    for canonical, entries in entries_by_ticker.items():
+        asset = asset_by_upper.get(canonical.upper())
+        if asset is not None:
+            cls_name = classes.get(asset.asset_class_id, "") or tx_class_by_ticker.get(
+                canonical, ""
+            )
+            atype = (
+                asset.asset_type.value
+                if asset.asset_type is not None
+                else infer_asset_type(canonical, asset.divisible, cls_name)
+            )
+            custody_active = (
+                asset.balance > 0.01
+                if asset.divisible
+                else asset.quantity > RECONCILIATION_RV_QTY_TOL
+            )
+            meta_by_ticker[canonical] = ClosedPositionMeta(
+                asset_type=atype,
+                asset_class=cls_name,
+                divisible=asset.divisible,
+                custody_active=custody_active,
+            )
+        else:
+            cls_name = tx_class_by_ticker.get(canonical, "")
+            is_div = any(
+                e.tx_type in (TransactionType.DEPOSIT, TransactionType.WITHDRAW)
+                for e in entries
+            )
+            atype = infer_asset_type(canonical, is_div, cls_name)
+            meta_by_ticker[canonical] = ClosedPositionMeta(
+                asset_type=atype,
+                asset_class=cls_name,
+                divisible=is_div,
+                custody_active=None,
+            )
+
+    return compute_closed_positions(
+        entries_by_ticker,
+        incomes_by_ticker,
+        meta_by_ticker,
+    )

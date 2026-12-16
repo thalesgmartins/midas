@@ -339,7 +339,7 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert login.status_code == 200
         assert "midas-logo.svg?v=2" in login.text
         assert "favicon.svg?v=2" in login.text
-        assert "midas.css?v=9" in login.text
+        assert "midas.css?v=10" in login.text
 
         # Importa carteira de exemplo para popular / e /estatisticas
         with SAMPLE_CSV.open("rb") as fh:
@@ -354,10 +354,10 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
         assert dash.status_code == 200
         assert "midas-logo.svg?v=2" in dash.text
         assert "favicon.svg?v=2" in dash.text
-        assert "midas.css?v=9" in dash.text
+        assert "midas.css?v=10" in dash.text
         assert "midas.js?v=7" in dash.text
         # Script anti-FOUC aparece antes de midas.css
-        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=9")
+        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=10")
         assert 'id="privacy-toggle"' in dash.text
         assert 'aria-pressed="false"' in dash.text
         assert "mdi-eye-outline" in dash.text
@@ -1156,3 +1156,120 @@ def test_sprint6_sidebar_subtabs_readonly_estatisticas_drawer_and_metas_tree() -
         end_idx = risco.text.index("</section>", start_idx)
         sharpe_block = risco.text[start_idx:end_idx]
         assert not re.search(r"R\$\s*\d", sharpe_block)
+
+
+def test_estatisticas_hides_zeroed_and_renders_closed_positions_ward() -> None:
+    """Oculta zerados de /estatisticas ativas e renderiza #posicoes-encerradas Ward."""
+    from datetime import UTC, date, datetime
+
+    from sqlmodel import Session
+
+    from app.database.models import (
+        Asset,
+        AssetClass,
+        AssetType,
+        IncomeEvent,
+        IncomeType,
+        Transaction,
+        TransactionType,
+    )
+    from app.database.session import engine
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+
+        session.add_all(
+            [
+                Asset(
+                    ticker="ITUB4",
+                    asset_class_id=cls.id,
+                    asset_type=AssetType.ACAO,
+                    segment="Bancos",
+                    quantity=20.0,
+                    avg_price=30.0,
+                    current_price=35.0,
+                    weight=1.0,
+                ),
+                Asset(
+                    ticker="MGLU3",
+                    asset_class_id=cls.id,
+                    asset_type=AssetType.ACAO,
+                    segment="Varejo",
+                    quantity=0.0,
+                    avg_price=0.0,
+                    current_price=10.0,
+                    weight=1.0,
+                ),
+            ]
+        )
+        session.add_all(
+            [
+                Transaction(
+                    external_id="web-cp-buy",
+                    ticker="MGLU3",
+                    asset_class="Ações",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 1, 2),
+                    quantity=100.0,
+                    unit_price=10.0,
+                    total_amount=1000.0,
+                    fees=0.0,
+                    source="manual",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="web-cp-sell",
+                    ticker="MGLU3",
+                    asset_class="Ações",
+                    tx_type=TransactionType.SELL,
+                    trade_date=date(2026, 3, 2),
+                    quantity=100.0,
+                    unit_price=12.0,
+                    total_amount=1200.0,
+                    fees=0.0,
+                    source="manual",
+                    created_at=now,
+                ),
+                IncomeEvent(
+                    external_id="web-cp-div",
+                    ticker="MGLU3",
+                    income_type=IncomeType.DIVIDENDO,
+                    pay_date=date(2026, 2, 1),
+                    net_amount=50.0,
+                    source="manual",
+                    created_at=now,
+                ),
+            ]
+        )
+        session.commit()
+
+    with TestClient(app) as client:
+        est = client.get("/estatisticas")
+        assert est.status_code == 200
+        # MGLU3 zerado NÃO aparece na tabela/cards de posições ativas
+        assert 'data-filter-key="ITUB4"' in est.text
+        assert 'data-filter-key="MGLU3"' not in est.text
+
+        # Seção Posições Encerradas presente, fechada por padrão e com cards/tabela Ward
+        assert 'id="posicoes-encerradas"' in est.text
+        sec_idx = est.text.index('id="posicoes-encerradas"')
+        sec_html = est.text[sec_idx:]
+        assert '<details class="group">' in sec_html
+        assert "POSIÇÕES ENCERRADAS" in sec_html
+        assert "1 ativo encerrado" in sec_html
+        assert "xl:grid-cols-6" in sec_html
+        assert "MGLU3" in sec_html
+        assert "02/03/2026" in sec_html
+        assert "+25,0%" in sec_html
+        assert "MEMÓRIA DE CÁLCULO WARD" in sec_html
+        assert "Fonte: Ledger" in sec_html
+
+        # MGLU3 continua editável/reativável em /metas?aba=ativos
+        metas_ativos = client.get("/metas?aba=ativos")
+        assert metas_ativos.status_code == 200
+        assert "MGLU3" in metas_ativos.text

@@ -453,6 +453,7 @@ def estatisticas_page(
         if row.asset.divisible and row.asset.id is not None
     }
     pulv_alerts, tail_tickers, acao_count = _pulverization_for_summary(summary)
+    closed_positions = ledger.build_closed_positions_report(session)
     ctx = _base_context(request, session, "estatisticas", summary=summary)
     ctx.update(
         {
@@ -465,6 +466,7 @@ def estatisticas_page(
             "pulverization_alerts": pulv_alerts,
             "tail_tickers": tail_tickers,
             "acao_count": acao_count,
+            "closed_positions": closed_positions,
         }
     )
     return templates.TemplateResponse(request, "estatisticas.html", ctx)

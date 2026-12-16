@@ -279,10 +279,25 @@ def _group(
     )
 
 
+def _is_active_asset(asset: Asset) -> bool:
+    """Indica se um ativo possui posição ativa em custódia (não zerada).
+
+    Args:
+        asset: Instância persistida de ``Asset``.
+
+    Returns:
+        ``True`` quando o saldo RF > 0,01 ou a quantidade RV > 1e-4.
+    """
+    if asset.divisible:
+        return asset.balance > 0.01
+    return asset.quantity > 1e-4
+
+
 def _summary_from_loaded(
     classes: list[AssetClass],
     assets: list[Asset],
 ) -> Summary:
+    assets = [a for a in assets if _is_active_asset(a)]
     total = sum(a.value for a in assets)
     by_id, children, eff_targets, paths = _compute_class_hierarchy(classes)
     direct_vals: dict[int, float] = {}
@@ -384,6 +399,7 @@ def _valuation_report_from_loaded(
     funds: dict[int, AssetFundamentals],
     watchlist_map: dict[str, WatchlistAsset],
 ) -> ValuationSummary:
+    assets = [a for a in assets if _is_active_asset(a)]
     names = {c.id: c.name for c in classes}
 
     stocks: list[ValuationResult] = []
@@ -467,6 +483,7 @@ def _to_engine_inputs_from_loaded(
     watchlist_by_ticker: dict[str, WatchlistAsset],
     avg_corrs: dict[str, float],
 ) -> tuple[list[ClassInput], list[AssetInput]]:
+    assets = [a for a in assets if _is_active_asset(a)]
     names = {c.id: c.name for c in classes}
     engine_assets: list[AssetInput] = []
     for a in assets:
@@ -555,7 +572,7 @@ def dashboard_bundle(session: Session) -> DashboardBundle:
             divisible=a.divisible,
         )
         for a in assets
-        if a.value > 0
+        if _is_active_asset(a) and a.value > 0
     ]
     eng_classes, eng_assets = _to_engine_inputs_from_loaded(
         classes, assets, funds, watchlist_map, avg_corrs
