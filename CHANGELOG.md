@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.17.3](https://github.com/thalesgmartins/midas/compare/v0.17.2...v0.17.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **importer:** reset_dimensions em .xlsx B3, filtrar empréstimo sem p… ([6fcf274](https://github.com/thalesgmartins/midas/commit/6fcf274561c8442bd9dad7ea19bfec1df6ed3763))
+* **importer:** reset_dimensions em .xlsx B3, filtrar empréstimo sem preço e criar/reconciliar Asset RV ([675f247](https://github.com/thalesgmartins/midas/commit/675f2472c3d5f516e5bd3f2d93ed4c9d73176302))
+
 ## [0.17.2](https://github.com/thalesgmartins/midas/compare/v0.17.1...v0.17.2) (2026-12-16)
 
 
