@@ -1,16 +1,20 @@
 """Monitor de Fatos Relevantes da CVM (IPE), alertas Telegram e resumo por IA."""
 
 import csv
+import html as html_lib
 import io
 import logging
+import re
+import xml.etree.ElementTree as ET
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from urllib.error import URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
+import httpx
 import orjson
 from sqlalchemy import func
 from sqlmodel import Session, col, select
@@ -26,6 +30,10 @@ from app.database.models import Asset, MarketEvent, WatchlistAsset
 logger = logging.getLogger(__name__)
 
 CVM_IPE_BASE_URL = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/IPE/DADOS"
+ALLOWED_DOCUMENT_HOSTS = frozenset(
+    {"rad.cvm.gov.br", "www.rad.cvm.gov.br", "fnet.bmfbovespa.com.br"}
+)
+CVM_DOCUMENT_HOSTS = frozenset({"rad.cvm.gov.br", "www.rad.cvm.gov.br"})
 FNET_SEARCH_URL = (
     "https://fnet.bmfbovespa.com.br/fnet/publico/pesquisarGerenciadorDocumentosDados"
 )
@@ -577,3 +585,163 @@ def summarize_by_id(session: Session, event_id: int) -> MarketEvent | None:
             session.commit()
             session.refresh(ev)
     return ev
+
+
+def is_cvm_document_url(document_url: str) -> bool:
+    """Verifica se a URL pertence ao portal oficial da CVM (RAD/ENET).
+
+    Args:
+        document_url: URL completa do documento do evento.
+
+    Returns:
+        ``True`` quando o host é ``rad.cvm.gov.br`` ou ``www.rad.cvm.gov.br``.
+    """
+    parsed = urlparse((document_url or "").strip())
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme in ("http", "https") and host in CVM_DOCUMENT_HOSTS
+
+
+def fetch_event_document(document_url: str, timeout: float = 20.0) -> bytes:
+    """Baixa os bytes de um documento oficial da CVM/FNet com allowlist anti-SSRF.
+
+    Args:
+        document_url: URL oficial persistida no evento.
+        timeout: Tempo limite da requisição HTTP em segundos.
+
+    Returns:
+        Conteúdo binário bruto retornado pelo servidor oficial.
+
+    Raises:
+        ValueError: Se o esquema ou domínio estiver fora da allowlist oficial.
+        httpx.HTTPError: Em falha de rede ou resposta HTTP de erro.
+    """
+    parsed = urlparse((document_url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or host not in ALLOWED_DOCUMENT_HOSTS:
+        raise ValueError("Domínio de documento não autorizado.")
+
+    with httpx.Client(
+        timeout=timeout,
+        follow_redirects=True,
+        headers={"User-Agent": "Midas/1.0"},
+    ) as client:
+        resp = client.get(document_url)
+        resp.raise_for_status()
+        return resp.content
+
+
+def _safe_filename_stem(raw_hint: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (raw_hint or "").strip()).strip("._")
+    return cleaned[:80] or "documento_cvm"
+
+
+def _render_xml_as_html(raw: bytes, title: str) -> bytes:
+    """Converte um XML da CVM em página HTML legível no tema Precision Chiaroscuro."""
+    text = raw.decode("utf-8", errors="replace")
+    rows: list[str] = []
+    try:
+        root = ET.fromstring(text)
+        for elem in root.iter():
+            val = (elem.text or "").strip()
+            if not val:
+                continue
+            tag = elem.tag.split("}")[-1]
+            rows.append(
+                f"<tr><th>{html_lib.escape(tag)}</th>"
+                f"<td>{html_lib.escape(val)}</td></tr>"
+            )
+    except ET.ParseError:
+        rows = []
+
+    if rows:
+        body = f"<table><tbody>{''.join(rows)}</tbody></table>"
+    else:
+        body = f"<pre>{html_lib.escape(text[:200_000])}</pre>"
+
+    safe_title = html_lib.escape(title)
+    page = (
+        "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{safe_title}</title>"
+        "<style>"
+        "body{background:#050505;color:#f5f5f7;font-family:system-ui,sans-serif;"
+        "margin:0;padding:24px;line-height:1.5}"
+        "main{max-width:960px;margin:0 auto}"
+        "h1{font-size:18px;margin:0 0 16px;color:#fff}"
+        "table{width:100%;border-collapse:collapse;background:#0e0e10;"
+        "border:1px solid #232328}"
+        "th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #232328;"
+        "font-size:13px;vertical-align:top;word-break:break-word}"
+        "th{width:28%;color:#a8a8b2;font-family:ui-monospace,monospace}"
+        "pre{background:#0e0e10;border:1px solid #232328;padding:16px;"
+        "overflow:auto;font-size:12px;white-space:pre-wrap}"
+        "</style></head><body><main>"
+        f"<h1>{safe_title}</h1>{body}</main></body></html>"
+    )
+    return page.encode("utf-8")
+
+
+def prepare_event_document_response(
+    raw: bytes,
+    filename_hint: str,
+    title: str = "Documento CVM",
+) -> tuple[bytes, str, str]:
+    """Detecta o formato real pelos magic bytes e corrige o Content-Type da CVM.
+
+    A CVM frequentemente serve arquivos PDF válidos com ``Content-Type: text/html``
+    e ``Content-Disposition: attachment``, fazendo browsers exibirem texto/XML
+    ilegível. Esta função normaliza PDFs, ZIPs contendo PDF/HTML e XMLs crus.
+
+    Args:
+        raw: Bytes brutos do documento baixado.
+        filename_hint: Prefixo sugerido para o nome do arquivo.
+        title: Título exibido quando um XML é convertido para HTML legível.
+
+    Returns:
+        Tupla ``(payload, media_type, filename)`` pronta para resposta inline.
+    """
+    stem = _safe_filename_stem(filename_hint)
+    stripped = raw.lstrip()
+
+    if stripped.startswith(b"%PDF"):
+        return raw, "application/pdf", f"{stem}.pdf"
+
+    if raw.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                names = [n for n in zf.namelist() if not n.endswith("/")]
+                for ext, mime in (
+                    (".pdf", "application/pdf"),
+                    (".html", "text/html; charset=utf-8"),
+                    (".htm", "text/html; charset=utf-8"),
+                ):
+                    match = next((n for n in names if n.lower().endswith(ext)), None)
+                    if match is not None:
+                        inner = zf.read(match)
+                        if ext == ".pdf" or inner.lstrip().startswith(b"%PDF"):
+                            return inner, "application/pdf", f"{stem}.pdf"
+                        return inner, mime, f"{stem}{ext}"
+                xml_match = next((n for n in names if n.lower().endswith(".xml")), None)
+                if xml_match is not None:
+                    inner = zf.read(xml_match)
+                    return (
+                        _render_xml_as_html(inner, title),
+                        "text/html; charset=utf-8",
+                        f"{stem}.html",
+                    )
+        except zipfile.BadZipFile:
+            logger.warning("Arquivo ZIP inválido ao preparar documento CVM %s.", stem)
+        return raw, "application/zip", f"{stem}.zip"
+
+    lower_head = stripped[:200].lower()
+    if lower_head.startswith((b"<!doctype html", b"<html")):
+        return raw, "text/html; charset=utf-8", f"{stem}.html"
+
+    if stripped.startswith((b"<?xml", b"<")):
+        return (
+            _render_xml_as_html(raw, title),
+            "text/html; charset=utf-8",
+            f"{stem}.html",
+        )
+
+    return raw, "application/octet-stream", f"{stem}.bin"

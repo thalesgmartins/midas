@@ -34,7 +34,7 @@
     </div>
 
     <div class="flex items-center gap-2 shrink-0">
-      <a href="{{ item.document_url }}" target="_blank" rel="noopener noreferrer"
+      <a href="{{ '/eventos/' ~ item.id ~ '/documento' if 'rad.cvm.gov.br' in item.document_url else item.document_url }}" target="_blank" rel="noopener noreferrer"
          class="inline-flex items-center gap-1.5 bg-deep hover:bg-hero border border-white/[0.10] text-offwhite px-3 py-1.5 text-xs transition-colors">
         <i class="mdi mdi-file-pdf-box text-rose-400 text-sm"></i>
         <span>Documento CVM</span>
