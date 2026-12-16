@@ -488,6 +488,7 @@ def import_b3_position_xlsx(session: Session, raw_bytes: bytes) -> int:
             if meta is None:
                 continue
             sheet = wb[name]
+            sheet.reset_dimensions()
             rows = list(sheet.iter_rows(values_only=True))
             _collect_b3_sheet_rows(rows, meta, agg)
     finally:
@@ -1097,6 +1098,8 @@ def _classify_b3_ledger_row(
         return None
     price = abs(price_val)
     amount = abs(total_val)
+    if price <= 0 and amount <= 0 and "liquidacao" in mov_folded:
+        return None
     if amount <= 0 and price > 0:
         amount = round(qty * price, 2)
     if price <= 0 and amount > 0:
@@ -1128,7 +1131,9 @@ def _read_b3_ledger_tables_xlsx(
     tables: list[tuple[_B3LedgerCols, list[tuple[object, ...]]]] = []
     try:
         for name in wb.sheetnames:
-            rows = list(wb[name].iter_rows(values_only=True))
+            sheet = wb[name]
+            sheet.reset_dimensions()
+            rows = list(sheet.iter_rows(values_only=True))
             for idx, header_row in enumerate(rows[:5]):
                 cols = _detect_b3_ledger_cols(header_row)
                 if cols is not None:
@@ -1363,6 +1368,7 @@ def import_b3_ledger_file(
     if tx_added or inc_added:
         if added_txs:
             session.flush()
+            _reconcile_rv_assets_from_b3_txs(session, added_txs, now)
             for tx_obj in added_txs:
                 ledger.record_decision_snapshot(session, tx_obj, "b3")
         session.commit()
@@ -1383,3 +1389,92 @@ def import_b3_ledger_file(
         snapshots_rebuilt=snapshots_rebuilt,
         source_label=source_label,
     )
+
+
+def _reconcile_rv_assets_from_b3_txs(
+    session: Session,
+    added_txs: list[Transaction],
+    now: datetime,
+) -> None:
+    """Cria ou atualiza posições RV em ``Asset`` após importar transações B3."""
+    rv_txs_by_ticker: dict[str, list[Transaction]] = defaultdict(list)
+    for tx in added_txs:
+        if tx.tx_type in (TransactionType.DEPOSIT, TransactionType.WITHDRAW):
+            continue
+        rv_txs_by_ticker[tx.ticker].append(tx)
+    if not rv_txs_by_ticker:
+        return
+
+    classes = ensure_classes(session)
+    existing_by_ticker: dict[str, Asset] = {
+        a.ticker: a for a in session.exec(select(Asset)).all()
+    }
+
+    for ticker, new_list in rv_txs_by_ticker.items():
+        all_txs = list(
+            session.exec(
+                select(Transaction)
+                .where(Transaction.ticker == ticker)
+                .order_by(Transaction.trade_date, Transaction.id)  # type: ignore[arg-type]
+            ).all()
+        )
+        entries = [
+            ledger.LedgerEntry(
+                trade_date=t.trade_date,
+                tx_type=t.tx_type,
+                quantity=t.quantity,
+                unit_price=t.unit_price,
+                total_amount=t.total_amount,
+                fees=t.fees,
+            )
+            for t in all_txs
+        ]
+        pos = ledger.compute_position_from_ledger(entries)
+        existing = existing_by_ticker.get(ticker)
+
+        if existing is not None:
+            if existing.divisible:
+                continue
+            existing.quantity = pos.quantity
+            if pos.quantity > 0 and pos.avg_price > 0:
+                existing.avg_price = pos.avg_price
+            existing.price_updated_at = now
+            session.add(existing)
+            continue
+
+        if pos.quantity <= 0:
+            continue
+        cls_name = new_list[-1].asset_class or "Ações"
+        cls = classes.get(cls_name)
+        if cls is None:
+            cls = AssetClass(
+                name=cls_name,
+                target_pct=0.0,
+                band_pp=5.0,
+                sort_order=len(classes) + 1,
+            )
+            session.add(cls)
+            session.flush()
+            classes[cls_name] = cls
+        assert cls.id is not None
+
+        last_px = next(
+            (t.unit_price for t in reversed(new_list) if t.unit_price > 0),
+            pos.avg_price,
+        )
+        asset = Asset(
+            ticker=ticker,
+            asset_class_id=cls.id,
+            asset_type=AssetType(
+                infer_asset_type(ticker, divisible=False, class_name=cls_name)
+            ),
+            segment=DEFAULT_SEGMENTS.get(ticker, ""),
+            divisible=False,
+            quantity=pos.quantity,
+            avg_price=pos.avg_price,
+            current_price=last_px,
+            weight=1.0,
+            price_updated_at=now,
+        )
+        session.add(asset)
+        existing_by_ticker[ticker] = asset
