@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.17.1](https://github.com/thalesgmartins/midas/compare/v0.17.0...v0.17.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **css:** recompilar tailwind.min.css para Sprints 5-6 e bumpar cache-bust ?v=3 ([459507f](https://github.com/thalesgmartins/midas/commit/459507f3c928cde2f3a3f28d60de741dd1d1a265))
+* **css:** recompilar tailwind.min.css para Sprints 5-6 e bumpar cache… ([b0f40fe](https://github.com/thalesgmartins/midas/commit/b0f40feef12e332bfe86938fd56628fbfd16a16c))
+
 ## [0.17.0](https://github.com/thalesgmartins/midas/compare/v0.16.0...v0.17.0) (2026-12-14)
 
 
