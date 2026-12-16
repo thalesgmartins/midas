@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated
 
+import httpx
 import orjson
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -1516,6 +1517,53 @@ def eventos_resumir(event_id: int, session: SessionDep) -> Response:
     if events.summarize_by_id(session, event_id) is None:
         raise HTTPException(status_code=404, detail="Evento não encontrado")
     return Response(headers={"HX-Refresh": "true"})
+
+
+@router.get("/eventos/{event_id}/documento")
+def eventos_documento(event_id: int, session: SessionDep) -> Response:
+    """Serve o documento CVM inline com Content-Type corrigido (PDF/ZIP/XML).
+
+    A CVM frequentemente responde ``Content-Type: text/html`` para PDFs reais,
+    fazendo navegadores abrirem texto/XML ilegível. Documentos do Fundos.NET
+    (FIIs) já são servidos corretamente e seguem via redirect direto.
+
+    Args:
+        event_id: Identificador único do evento no banco.
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Resposta HTTP inline (``application/pdf`` ou HTML legível) ou redirect.
+    """
+    ev = session.get(MarketEvent, event_id)
+    if ev is None or not ev.document_url:
+        raise HTTPException(status_code=404, detail="Documento não encontrado")
+
+    if not events.is_cvm_document_url(ev.document_url):
+        return RedirectResponse(url=ev.document_url, status_code=302)
+
+    try:
+        raw = events.fetch_event_document(ev.document_url)
+    except (httpx.HTTPError, ValueError, OSError):
+        logger.warning(
+            "Falha ao baixar documento CVM %s (evento %d); redirecionando.",
+            ev.ticker,
+            event_id,
+        )
+        return RedirectResponse(url=ev.document_url, status_code=302)
+
+    payload, media_type, filename = events.prepare_event_document_response(
+        raw,
+        filename_hint=f"{ev.ticker}_{ev.protocol}",
+        title=f"{ev.ticker} — {ev.subject}",
+    )
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/aporte", response_class=HTMLResponse)
