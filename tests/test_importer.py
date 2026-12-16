@@ -663,3 +663,93 @@ def test_import_b3_ledger_rejeita_arquivos_invalidos() -> None:
             import_b3_ledger_file(session, b"nao-zip", "extrato.xlsx")
         with pytest.raises(ValueError, match="Cabeçalho"):
             import_b3_ledger_file(session, b"colA;colB\n1;2\n", "extrato.csv")
+
+
+def test_import_b3_xlsx_dimension_a1_cria_asset_e_ignora_emprestimo_sem_preco() -> None:
+    """Garante leitura .xlsx B3 com dimension A1:A1, criação de Asset e filtro BTC."""
+    import io
+    import zipfile
+
+    from openpyxl import Workbook
+
+    from app.services.importer import import_b3_ledger_file
+
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Movimentação"
+    ws.append(
+        [
+            "Entrada/Saída",
+            "Data",
+            "Movimentação",
+            "Produto",
+            "Instituição",
+            "Quantidade",
+            "Preço unitário",
+            "Valor da Operação",
+        ]
+    )
+    ws.append(
+        [
+            "Credito",
+            "09/12/2026",
+            "Transferência - Liquidação",
+            "PETR4 - PETROLEO BRASILEIRO S/A PETROBRAS",
+            "INTER",
+            1,
+            42.43,
+            42.43,
+        ]
+    )
+    # Liquidação de empréstimo/aluguel sem preço deve ser ignorada
+    ws.append(
+        [
+            "Debito",
+            "15/12/2026",
+            "Transferência - Liquidação",
+            "BBSE3 - BB SEGURIDADE",
+            "INTER",
+            3,
+            "-",
+            "-",
+        ]
+    )
+    raw_buf = io.BytesIO()
+    wb.save(raw_buf)
+    wb.close()
+
+    # Simula bug real da B3: <dimension ref="A1:A1"/> no XML da planilha
+    broken_buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(raw_buf.getvalue()), "r") as zin,
+        zipfile.ZipFile(broken_buf, "w", zipfile.ZIP_DEFLATED) as zout,
+    ):
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                xml_str = data.decode("utf-8")
+                start = xml_str.find("<dimension ")
+                end = xml_str.find("/>", start)
+                if start != -1 and end != -1:
+                    xml_str = (
+                        xml_str[:start]
+                        + '<dimension ref="A1:A1"/>'
+                        + xml_str[end + 2 :]
+                    )
+                data = xml_str.encode("utf-8")
+            zout.writestr(item, data)
+
+    with Session(engine) as session:
+        res = import_b3_ledger_file(
+            session, broken_buf.getvalue(), "movimentacao-b3.xlsx"
+        )
+        assert res.transactions_added == 1
+        assert res.skipped_count == 1
+        petr = session.exec(select(Asset).where(Asset.ticker == "PETR4")).first()
+        assert petr is not None
+        assert petr.quantity == pytest.approx(1.0)
+        assert petr.avg_price == pytest.approx(42.43)
+        assert (
+            session.exec(select(Asset).where(Asset.ticker == "BBSE3")).first() is None
+        )
