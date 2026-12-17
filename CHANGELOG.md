@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.18.1](https://github.com/thalesgmartins/midas/compare/v0.18.0...v0.18.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **pluggy:** respeitar saldo do Ledger em RV quando Pluggy envia TOTA… ([7bbaf8e](https://github.com/thalesgmartins/midas/commit/7bbaf8e4e070291232219123cc9e690f3d3c132d))
+* **pluggy:** respeitar saldo do Ledger em RV quando Pluggy envia TOTAL_WITHDRAWAL ([54f53e9](https://github.com/thalesgmartins/midas/commit/54f53e98e7f21c648d2d4d05e5f8279cbd5cc02b))
+
 ## [0.18.0](https://github.com/thalesgmartins/midas/compare/v0.17.3...v0.18.0) (2026-12-17)
 
 
