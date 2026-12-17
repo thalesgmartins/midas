@@ -1718,3 +1718,142 @@ def test_compute_closed_positions_multi_cycle_split_amort_and_rf() -> None:
     assert report.summary.total_dividends_brl == pytest.approx(30.0)
     assert report.summary.total_other_income_brl == pytest.approx(70.0)
     assert report.summary.total_return_brl == pytest.approx(1368.0)
+
+
+def test_pluggy_total_withdrawal_preserva_e_restaura_rv_do_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TOTAL_WITHDRAWAL da Pluggy não deve zerar RV quando o Ledger tem saldo ativo."""
+    from datetime import UTC, datetime
+
+    from app.services import pluggy, pluggy_sync
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0, band_pp=5.0, sort_order=1)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+
+        # PETR4 já zerada por um sync anterior, mas com 2 compras reais no Ledger
+        petr = Asset(
+            ticker="PETR4",
+            asset_class_id=cls.id,
+            divisible=False,
+            quantity=0.0,
+            avg_price=41.095,
+            current_price=39.79,
+        )
+        # XPCA11 realmente encerrada no Ledger (compra 10, venda 10)
+        xpca = Asset(
+            ticker="XPCA11",
+            asset_class_id=cls.id,
+            divisible=False,
+            quantity=10.0,
+            avg_price=7.56,
+            current_price=6.29,
+        )
+        session.add(petr)
+        session.add(xpca)
+        session.add_all(
+            [
+                Transaction(
+                    external_id="b3:tx:petr1",
+                    ticker="PETR4",
+                    asset_class="Ações",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 12, 7),
+                    quantity=1.0,
+                    unit_price=42.43,
+                    total_amount=42.43,
+                    fees=0.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="b3:tx:petr2",
+                    ticker="PETR4",
+                    asset_class="Ações",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 12, 14),
+                    quantity=1.0,
+                    unit_price=39.76,
+                    total_amount=39.76,
+                    fees=0.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="b3:tx:xpca_buy",
+                    ticker="XPCA11",
+                    asset_class="Ações",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 11, 1),
+                    quantity=10.0,
+                    unit_price=7.56,
+                    total_amount=75.60,
+                    fees=0.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="b3:tx:xpca_sell",
+                    ticker="XPCA11",
+                    asset_class="Ações",
+                    tx_type=TransactionType.SELL,
+                    trade_date=date(2026, 12, 10),
+                    quantity=10.0,
+                    unit_price=6.30,
+                    total_amount=63.00,
+                    fees=0.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+            ]
+        )
+        session.commit()
+
+        fake_invs = [
+            {
+                "id": "inv-petr4",
+                "code": "PETR4",
+                "name": "PETR4",
+                "type": "EQUITY",
+                "subtype": "STOCK",
+                "status": "TOTAL_WITHDRAWAL",
+                "quantity": 0,
+                "balance": 0,
+                "transactions": [],
+            },
+            {
+                "id": "inv-xpca11",
+                "code": "XPCA11",
+                "name": "XPCA11",
+                "type": "EQUITY",
+                "subtype": "REAL_ESTATE_FUND",
+                "status": "TOTAL_WITHDRAWAL",
+                "quantity": 0,
+                "balance": 0,
+                "transactions": [],
+            },
+        ]
+        monkeypatch.setattr(
+            pluggy, "resolve_item_id", lambda explicit=None: "item-test"
+        )
+        monkeypatch.setattr(
+            pluggy,
+            "fetch_investments",
+            lambda *args, **kwargs: fake_invs,
+        )
+
+        pluggy_sync.sync_from_pluggy(session)
+
+        petr_after = session.exec(select(Asset).where(Asset.ticker == "PETR4")).first()
+        xpca_after = session.exec(select(Asset).where(Asset.ticker == "XPCA11")).first()
+        assert petr_after is not None
+        assert petr_after.quantity == pytest.approx(2.0)
+        assert petr_after.avg_price == pytest.approx(41.095)
+        assert xpca_after is not None
+        assert xpca_after.quantity == pytest.approx(0.0)
+        assert xpca_after.avg_price == pytest.approx(0.0)

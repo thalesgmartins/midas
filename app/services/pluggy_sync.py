@@ -308,6 +308,11 @@ def _reconcile_rv_position(
             asset.avg_price = calc.avg_price
         return
 
+    if pluggy_qty <= 0:
+        asset.quantity = 0.0
+        asset.avg_price = 0.0
+        return
+
     logger.warning(
         "Ledger zerado para %s enquanto Pluggy reporta %s cotas ativas; "
         "mantendo quantidade da Pluggy como fallback.",
@@ -598,14 +603,16 @@ def sync_from_pluggy(
 
     for closed_ticker in seen_closed_rv - set(active_rv.keys()):
         existing_closed = by_ticker.get(closed_ticker)
-        if (
-            existing_closed is not None
-            and not existing_closed.divisible
-            and existing_closed.quantity > 0
-        ):
-            existing_closed.quantity = 0.0
-            session.add(existing_closed)
-            assets_updated += 1
+        if existing_closed is not None and not existing_closed.divisible:
+            prev_qty = existing_closed.quantity
+            prev_avg = existing_closed.avg_price
+            _reconcile_rv_position(session, existing_closed, 0.0)
+            if (
+                existing_closed.quantity != prev_qty
+                or existing_closed.avg_price != prev_avg
+            ):
+                session.add(existing_closed)
+                assets_updated += 1
 
     for ticker, (meta, total_bal) in active_rf.items():
         cls_id = _ensure_class(session, classes, meta.class_name)
