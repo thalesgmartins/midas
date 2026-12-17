@@ -6,7 +6,7 @@
     <div class="space-y-1.5 min-w-0 flex-1">
       <div class="flex items-center gap-2 flex-wrap">
         <span class="num font-semibold text-sm text-offwhite">{{ item.ticker }}</span>
-        <span class="pc-tag px-2.5 py-0.5 font-medium {{ 'bg-rose-500/15 text-rose-400' if is_fr else ('bg-sage/15 text-sage' if is_aviso else 'bg-marine/20 text-marine') }}">
+        <span class="pc-tag px-2.5 py-0.5 font-medium {{ 'bg-rose-500/15 text-rose-400' if is_fr else ('bg-sage/15 text-sage' if is_aviso else 'bg-deep border border-white/[0.12] text-offwhite') }}">
           {{ item.category }}
         </span>
         <span class="num text-xs text-muted">{{ item.published_at.strftime('%d/%m/%Y') }}</span>
@@ -33,21 +33,21 @@
       {% endif %}
     </div>
 
-    <div class="flex items-center gap-2 shrink-0">
+    <div class="flex flex-wrap items-center gap-2 shrink-0">
       <a href="{{ '/eventos/' ~ item.id ~ '/documento' if 'rad.cvm.gov.br' in item.document_url else item.document_url }}" target="_blank" rel="noopener noreferrer"
-         class="inline-flex items-center gap-1.5 bg-deep hover:bg-hero border border-white/[0.10] text-offwhite px-3 py-1.5 text-xs transition-colors">
+         class="pc-tap-target inline-flex items-center gap-1.5 bg-deep hover:bg-hero border border-white/[0.10] text-offwhite px-3 py-1.5 text-xs transition-colors">
         <i class="mdi mdi-file-pdf-box text-rose-400 text-sm"></i>
         <span>Documento CVM</span>
       </a>
       {% if ev.ai_enabled and not item.ai_summary %}
       <button hx-post="/eventos/{{ item.id }}/resumir"
-              class="inline-flex items-center gap-1 bg-evergreen hover:bg-marine border border-white/[0.10] text-offwhite px-3 py-1.5 text-xs transition-colors">
+              class="pc-btn-primary pc-tap-target inline-flex items-center gap-1 px-3 py-1.5 text-xs transition-colors">
         <i class="mdi mdi-text-short text-sm"></i>
         <span>Resumir</span>
       </button>
       {% endif %}
       <button hx-post="/eventos/{{ item.id }}/lido"
-              class="inline-flex items-center gap-1 bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite px-3 py-1.5 text-xs transition-colors"
+              class="pc-tap-target inline-flex items-center gap-1 bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite px-3 py-1.5 text-xs transition-colors"
               title="{{ 'Marcar como não lido' if item.is_read else 'Marcar como lido' }}">
         <i class="mdi {{ 'mdi-check-all text-sage' if item.is_read else 'mdi-check' }} text-sm"></i>
         <span>{{ 'Lido' if item.is_read else 'Marcar lido' }}</span>
@@ -73,7 +73,7 @@
           hx-get="/eventos?page={{ ev.page + 1 }}{% if ticker %}&ticker={{ ticker|urlencode }}{% endif %}{% if categoria %}&categoria={{ categoria|urlencode }}{% endif %}{% if nao_lidos %}&nao_lidos=1{% endif %}"
           hx-target="#eventos-more"
           hx-swap="outerHTML"
-          class="inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.12] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
+          class="pc-tap-target inline-flex items-center gap-2 bg-surface hover:bg-hero border border-white/[0.12] text-offwhite px-5 py-2.5 text-xs font-medium transition-colors">
     <i class="mdi mdi-chevron-down text-base leading-none"></i>
     <span>Carregar mais (<span class="num">{{ ev.remaining_count }}</span> restantes)</span>
   </button>

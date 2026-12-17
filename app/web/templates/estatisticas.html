@@ -3,10 +3,10 @@
 {% block content %}
 {% include "partials/section_tabs.html" %}
 {% if not s.groups or s.total == 0 %}
-  <div class="bg-surface border border-white/[0.08] rounded-2xl p-8 text-center max-w-lg mx-auto mt-10">
+  <div class="pc-frame p-8 text-center max-w-lg mx-auto mt-10">
     <h1 class="text-lg font-semibold text-offwhite mb-2">Sem dados para analisar</h1>
     <p class="text-sm text-muted mb-5">Importe sua carteira para visualizar KPIs, desvios e posições.</p>
-    <a href="/importar" class="inline-flex bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium">Importar CSV</a>
+    <a href="/importar" class="pc-btn-primary pc-tap-target inline-flex px-5 py-2.5 text-sm">Importar CSV</a>
   </div>
 {% else %}
   {% set rv_var = (s.variable_value / s.variable_cost - 1) * 100 if s.variable_cost else 0 %}
@@ -105,10 +105,10 @@
   <!-- Linha de Visualização (40 / 60) -->
   <section class="grid grid-cols-1 xl:grid-cols-12 gap-5 mb-6">
     <!-- Esquerda 40%: Mapa de Alocação / Desvio por Classe -->
-    <div class="xl:col-span-5 bg-surface border border-white/[0.08] rounded-2xl p-6">
+    <div class="xl:col-span-5 pc-frame p-6">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-sm font-semibold text-offwhite">Alocação vs. Meta e Banda</h2>
-        <a href="/metas" class="text-xs text-marine hover:underline">Configurar</a>
+        <a href="/metas" class="text-xs text-sage hover:underline">Configurar</a>
       </div>
       {% if bands_chart %}
       <div class="mb-4 pb-4 border-b border-white/[0.08] overflow-x-auto">
@@ -128,12 +128,12 @@
               </span>
             </span>
           </div>
-          <div class="relative h-3 bg-deep rounded-full">
+          <div class="relative h-3 bg-deep">
             <!-- Faixa da banda -->
-            <div class="absolute h-3 bg-white/[0.10] rounded-full"
+            <div class="absolute h-3 bg-white/[0.10]"
                  style="left: {{ g.band_low }}%; width: {{ [g.band_high - g.band_low, 100 - g.band_low]|min }}%"></div>
             <!-- Barra atual -->
-            <div class="absolute h-3 rounded-full {{ 'bg-sage' if g.state == 'ok' else ('bg-amber-400/80' if g.state == 'acima' else 'bg-marine') }}"
+            <div class="absolute h-3 {{ 'bg-sage' if g.state == 'ok' else ('bg-amber-400/80' if g.state == 'acima' else 'bg-white/40') }}"
                  style="width: {{ [g.pct, 100]|min }}%"></div>
             <!-- Marcador da meta -->
             <div class="absolute h-5 -top-1 w-0.5 bg-offwhite/80" style="left: {{ g.asset_class.target_pct }}%"></div>
@@ -148,7 +148,7 @@
     </div>
 
     <!-- Direita 60%: Diversificação por Segmento -->
-    <div class="xl:col-span-7 bg-surface border border-white/[0.08] rounded-2xl p-6">
+    <div class="xl:col-span-7 pc-frame p-6">
       <h2 class="text-sm font-semibold text-offwhite mb-4">Diversificação por Segmento</h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         {% for cname, segs in s.segments.items() if segs %}
@@ -161,8 +161,8 @@
                 <span class="text-offwhite truncate" title="{{ seg }}">{{ seg }}</span>
                 <span class="num text-muted shrink-0">{{ p|pct(0) }}</span>
               </div>
-              <div class="h-1.5 bg-deep rounded-full overflow-hidden">
-                <div class="h-full rounded-full {{ 'bg-marine' if cname == 'Ações' else 'bg-sage' }}" style="width: {{ p }}%"></div>
+              <div class="h-1.5 bg-deep overflow-hidden">
+                <div class="h-full {{ 'bg-white/50' if cname == 'Ações' else 'bg-sage' }}" style="width: {{ p }}%"></div>
               </div>
             </div>
             {% endfor %}
@@ -382,17 +382,233 @@
 
   <script>
     (function () {
-      const input = document.getElementById('global-ticker-search');
-      if (!input) return;
-      const filter = () => {
-        const term = input.value.trim().toLowerCase();
-        document.querySelectorAll('.asset-row').forEach((row) => {
-          row.style.display = !term || row.dataset.search.includes(term) ? '' : 'none';
+      const globalInput = document.getElementById('global-ticker-search');
+      if (!globalInput) return;
+      const quickText = document.querySelector('[data-quick-text="estatisticas"]');
+      const syncFromGlobal = () => {
+        if (quickText) {
+          quickText.value = globalInput.value;
+          quickText.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        const term = globalInput.value.trim().toLowerCase();
+        document.querySelectorAll('.asset-row, .pc-mobile-only article[data-search]').forEach((row) => {
+          const match = !term || (row.dataset.search || '').includes(term);
+          row.classList.toggle('hidden', !match);
+        });
+        document.querySelectorAll('[data-quick-group="estatisticas"]').forEach((grp) => {
+          const visible = Array.from(grp.querySelectorAll('.asset-row, .pc-mobile-only article[data-search]')).some(
+            (r) => !r.classList.contains('hidden'),
+          );
+          grp.classList.toggle('hidden', !visible);
         });
       };
-      input.addEventListener('input', filter);
-      if (input.value) filter();
+      globalInput.addEventListener('input', syncFromGlobal);
+      if (quickText) {
+        quickText.addEventListener('input', () => {
+          if (globalInput.value !== quickText.value) globalInput.value = quickText.value;
+        });
+      }
+      if (globalInput.value) syncFromGlobal();
     })();
   </script>
+{% endif %}
+
+{% if closed_positions and (s.total > 0 or closed_positions.items) %}
+  {% set cp_sum = closed_positions.summary %}
+  {% set cp_income_total = cp_sum.total_dividends_brl + cp_sum.total_other_income_brl %}
+  <section id="posicoes-encerradas" class="pc-frame p-4 sm:p-6 mt-6 min-w-0">
+    <details class="group">
+      <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+          <span class="pc-kicker">POSIÇÕES ENCERRADAS</span>
+          <span class="pc-tag num px-2 py-0.5 bg-deep border border-white/[0.08] text-offwhite">
+            {{ cp_sum.assets_count }} {{ 'ativo encerrado' if cp_sum.assets_count == 1 else 'ativos encerrados' }}
+          </span>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
+          {% if cp_sum.assets_count > 0 %}
+            <span class="text-muted">Retorno total:</span>
+            <span class="num font-semibold {{ 'text-rose-400' if cp_sum.total_return_brl < 0 else 'text-sage' }}">
+              {{ '%+.1f'|format(cp_sum.total_return_pct)|replace('.', ',') }}%
+            </span>
+            <span class="num text-offwhite" data-sensitive>({{ cp_sum.total_return_brl|brl }})</span>
+          {% else %}
+            <span class="text-muted">Nenhuma saída liquidada no Ledger</span>
+          {% endif %}
+          <i class="mdi mdi-chevron-down text-muted transition-transform group-open:rotate-180"></i>
+        </div>
+      </summary>
+
+      <div class="mt-4 pt-4 border-t border-white/[0.08] space-y-5">
+        {% if cp_sum.assets_count > 0 %}
+          <!-- Faixa de Resumo Superior Estilo Ward (6 blocos) -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+            <div class="bg-deep border border-white/[0.08] p-3">
+              <div class="pc-kicker">Ativos encerrados</div>
+              <div class="num text-lg font-medium text-offwhite mt-1">{{ cp_sum.assets_count }}</div>
+            </div>
+            <div class="bg-deep border border-white/[0.08] p-3">
+              <div class="pc-kicker">Custo das vendas</div>
+              <div class="num text-lg font-medium text-offwhite mt-1" data-sensitive>{{ cp_sum.total_cost_sold_brl|brl }}</div>
+            </div>
+            <div class="bg-deep border border-white/[0.08] p-3">
+              <div class="pc-kicker">Valor vendido</div>
+              <div class="num text-lg font-medium text-offwhite mt-1" data-sensitive>{{ cp_sum.total_proceeds_brl|brl }}</div>
+            </div>
+            <div class="bg-deep border border-white/[0.08] p-3">
+              <div class="pc-kicker">Resultado líquido</div>
+              <div class="num text-lg font-medium {{ 'text-rose-400' if cp_sum.total_capital_gain_brl < 0 else 'text-sage' }} mt-1" data-sensitive>{{ cp_sum.total_capital_gain_brl|brl }}</div>
+              <div class="num text-[11px] {{ 'text-rose-400' if cp_sum.total_capital_gain_pct < 0 else 'text-sage' }}">{{ '%+.1f'|format(cp_sum.total_capital_gain_pct)|replace('.', ',') }}%</div>
+            </div>
+            <div class="bg-deep border border-white/[0.08] p-3">
+              <div class="pc-kicker">Proventos</div>
+              <div class="num text-lg font-medium text-offwhite mt-1" data-sensitive>{{ cp_income_total|brl }}</div>
+            </div>
+            <div class="bg-deep border border-white/[0.08] p-3">
+              <div class="pc-kicker">Retorno total</div>
+              <div class="num text-lg font-medium {{ 'text-rose-400' if cp_sum.total_return_brl < 0 else 'text-sage' }} mt-1">
+                {{ '%+.1f'|format(cp_sum.total_return_pct)|replace('.', ',') }}%
+              </div>
+              <div class="num text-[11px] text-offwhite" data-sensitive>{{ cp_sum.total_return_brl|brl }}</div>
+            </div>
+          </div>
+
+          <!-- Tabela Desktop -->
+          <div class="pc-desktop-only w-full overflow-x-auto">
+            <table class="w-full min-w-[960px] table-fixed text-xs">
+              <colgroup>
+                <col class="w-44">
+                <col class="w-28">
+                <col class="w-20">
+                <col class="w-24">
+                <col class="w-24">
+                <col class="w-32">
+                <col class="w-28">
+                <col class="w-32">
+              </colgroup>
+              <thead class="text-[11px] uppercase tracking-wider text-muted border-b border-white/[0.08]">
+                <tr>
+                  <th class="py-2 text-left font-medium">Ativo</th>
+                  <th class="py-2 text-left font-medium">Encerramento</th>
+                  <th class="py-2 text-right font-medium">Qtd.</th>
+                  <th class="py-2 text-right font-medium">PM Compra</th>
+                  <th class="py-2 text-right font-medium">PM Venda</th>
+                  <th class="py-2 text-right font-medium">Resultado</th>
+                  <th class="py-2 text-right font-medium">Proventos</th>
+                  <th class="py-2 text-right font-medium">Retorno Total</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/[0.06]">
+                {% for cp in closed_positions.items %}
+                {% set cp_inc = cp.dividends_brl + cp.other_income_brl %}
+                <tr class="hover:bg-white/[0.03] transition-colors">
+                  <td class="py-2.5 pr-2 truncate">
+                    <div class="font-semibold text-offwhite truncate" title="{{ cp.ticker }}">{{ cp.ticker }}</div>
+                    <div class="flex items-center gap-1 mt-0.5 flex-wrap">
+                      <span class="pc-tag px-1 py-0.5 text-[10px] bg-deep border border-white/[0.08] text-muted">{{ cp.asset_type|upper }}</span>
+                      {% if cp.asset_class %}
+                      <span class="pc-tag px-1 py-0.5 text-[10px] bg-deep border border-white/[0.08] text-muted truncate">{{ cp.asset_class }}</span>
+                      {% endif %}
+                    </div>
+                  </td>
+                  <td class="py-2.5 text-left">
+                    <div class="num text-offwhite">{{ cp.closed_at.strftime('%d/%m/%Y') }}</div>
+                    <div class="num text-[11px] text-muted">{{ cp.holding_days }}d</div>
+                  </td>
+                  <td class="py-2.5 text-right num text-offwhite">
+                    {% if not cp.divisible and cp.qty_sold > 0 %}<span data-sensitive>{{ '%g'|format(cp.qty_sold) }}</span>{% else %}—{% endif %}
+                  </td>
+                  <td class="py-2.5 text-right num text-muted">
+                    {% if not cp.divisible and cp.qty_sold > 0 %}<span data-sensitive>{{ cp.avg_buy_price|brl }}</span>{% else %}—{% endif %}
+                  </td>
+                  <td class="py-2.5 text-right num text-offwhite">
+                    {% if not cp.divisible and cp.qty_sold > 0 %}<span data-sensitive>{{ cp.avg_sell_price|brl }}</span>{% else %}—{% endif %}
+                  </td>
+                  <td class="py-2.5 text-right num">
+                    <div class="{{ 'text-rose-400' if cp.capital_gain_brl < 0 else 'text-sage' }} font-medium" data-sensitive>{{ cp.capital_gain_brl|brl }}</div>
+                    <div class="text-[11px] {{ 'text-rose-400' if cp.capital_gain_pct < 0 else 'text-sage' }}">{{ '%+.1f'|format(cp.capital_gain_pct)|replace('.', ',') }}%</div>
+                  </td>
+                  <td class="py-2.5 text-right num text-offwhite" data-sensitive>{{ cp_inc|brl }}</td>
+                  <td class="py-2.5 text-right num">
+                    <div class="{{ 'text-rose-400' if cp.total_return_brl < 0 else 'text-sage' }} font-semibold" data-sensitive>{{ cp.total_return_brl|brl }}</div>
+                    <div class="text-[11px] {{ 'text-rose-400' if cp.total_return_pct < 0 else 'text-sage' }}">{{ '%+.1f'|format(cp.total_return_pct)|replace('.', ',') }}%</div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Cards Mobile (390px) -->
+          <div class="pc-mobile-only space-y-3">
+            {% for cp in closed_positions.items %}
+            {% set cp_inc = cp.dividends_brl + cp.other_income_brl %}
+            <article class="bg-deep border border-white/[0.08] p-3.5 space-y-2.5 text-xs">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="font-semibold text-sm text-offwhite truncate">{{ cp.ticker }}</div>
+                  <div class="flex items-center gap-1 mt-1 flex-wrap">
+                    <span class="pc-tag px-1.5 py-0.5 bg-surface border border-white/[0.08] text-muted">{{ cp.asset_type|upper }}</span>
+                    {% if cp.asset_class %}
+                    <span class="pc-tag px-1.5 py-0.5 bg-surface border border-white/[0.08] text-muted">{{ cp.asset_class }}</span>
+                    {% endif %}
+                  </div>
+                </div>
+                <div class="text-right shrink-0">
+                  <div class="num text-sm font-semibold {{ 'text-rose-400' if cp.total_return_brl < 0 else 'text-sage' }}" data-sensitive>{{ cp.total_return_brl|brl }}</div>
+                  <div class="num text-[11px] {{ 'text-rose-400' if cp.total_return_pct < 0 else 'text-sage' }}">{{ '%+.1f'|format(cp.total_return_pct)|replace('.', ',') }}%</div>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-2 border-t border-white/[0.06]">
+                <div class="flex justify-between gap-2">
+                  <span class="text-muted">Encerramento</span>
+                  <span class="num text-offwhite">{{ cp.closed_at.strftime('%d/%m/%Y') }} · {{ cp.holding_days }}d</span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span class="text-muted">Qtd.</span>
+                  <span class="num text-offwhite">{% if not cp.divisible and cp.qty_sold > 0 %}<span data-sensitive>{{ '%g'|format(cp.qty_sold) }}</span>{% else %}—{% endif %}</span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span class="text-muted">PM Compra</span>
+                  <span class="num text-offwhite">{% if not cp.divisible and cp.qty_sold > 0 %}<span data-sensitive>{{ cp.avg_buy_price|brl }}</span>{% else %}—{% endif %}</span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span class="text-muted">PM Venda</span>
+                  <span class="num text-offwhite">{% if not cp.divisible and cp.qty_sold > 0 %}<span data-sensitive>{{ cp.avg_sell_price|brl }}</span>{% else %}—{% endif %}</span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span class="text-muted">Resultado</span>
+                  <span class="num {{ 'text-rose-400' if cp.capital_gain_brl < 0 else 'text-sage' }}">
+                    <span data-sensitive>{{ cp.capital_gain_brl|brl }}</span> ({{ '%+.1f'|format(cp.capital_gain_pct)|replace('.', ',') }}%)
+                  </span>
+                </div>
+                <div class="flex justify-between gap-2">
+                  <span class="text-muted">Proventos</span>
+                  <span class="num text-offwhite" data-sensitive>{{ cp_inc|brl }}</span>
+                </div>
+              </div>
+            </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="text-xs text-muted">
+            Ainda não há ativos totalmente zerados após venda/resgate registrados no Ledger.
+          </p>
+        {% endif %}
+
+        <details class="pc-memory">
+          <summary class="px-3 py-2 text-xs text-muted hover:text-offwhite cursor-pointer flex items-center justify-between list-none">
+            <span><span class="pc-kicker mr-2">MEMÓRIA DE CÁLCULO WARD</span>Posições encerradas, ciclos e proventos</span>
+            <i class="mdi mdi-chevron-down"></i>
+          </summary>
+          <div class="px-3 pb-3 pt-2 border-t border-white/[0.06] text-xs text-muted space-y-1">
+            <div><strong class="text-offwhite">Fórmula:</strong> Resultado = Valor vendido - Custo PM - Taxas; Retorno Total = (Resultado + Proventos) / Custo das vendas.</div>
+            <div><strong class="text-offwhite">Escopo e Fonte:</strong> Fonte: Ledger (compras, vendas, depósitos, resgates, taxas, bonificações/splits/amortizações e proventos líquidos). Taxas de compra integram o Custo PM e taxas de venda abatem o valor vendido líquido.</div>
+          </div>
+        </details>
+      </div>
+    </details>
+  </section>
 {% endif %}
 {% endblock %}

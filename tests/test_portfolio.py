@@ -32,8 +32,8 @@ def test_summary_classe_valor_zero_sem_zero_division() -> None:
                 ticker="PETR4",
                 asset_class_id=cls_rv.id,
                 segment="Energia",
-                quantity=0.0,
-                current_price=38.0,
+                quantity=10.0,
+                current_price=0.0,
                 weight=1.0,
             )
         )
@@ -52,7 +52,9 @@ def test_summary_classe_valor_zero_sem_zero_division() -> None:
         res = portfolio.summary(session)
         assert res.total == 0.0
         assert res.segments["Ações"] == [("Energia", 0.0, 0.0)]
-        assert res.segments["Renda Fixa"] == [("Renda Fixa", 0.0, 0.0)]
+        # Ativo RF zerado (balance <= 0.01) fica oculto das visões ativas
+        assert "Renda Fixa" not in res.segments
+        assert res.asset_count == 1
 
 
 def test_group_ideal_zero_para_peso_negativo_ou_em_revisao() -> None:
@@ -333,3 +335,66 @@ def test_asset_type_governs_valuation_for_etf_in_rf_or_exterior_class() -> None:
         petr_val = rep.stocks[0]
         assert petr_val.bazin is not None
         assert petr_val.graham is not None
+
+
+def test_zeroed_assets_hidden_from_active_views_but_kept_in_db_and_metas() -> None:
+    """Ativos zerados são filtrados de summary/valuation/motor mas preservados."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with Session(engine) as session:
+        c_rv = AssetClass(name="Ações", target_pct=50.0)
+        c_rf = AssetClass(name="Renda Fixa", target_pct=50.0)
+        session.add_all([c_rv, c_rf])
+        session.commit()
+        session.refresh(c_rv)
+        session.refresh(c_rf)
+        assert c_rv.id is not None and c_rf.id is not None
+
+        session.add_all(
+            [
+                Asset(
+                    ticker="WEGE3",
+                    asset_class_id=c_rv.id,
+                    quantity=10.0,
+                    avg_price=40.0,
+                    current_price=45.0,
+                    weight=1.0,
+                ),
+                Asset(
+                    ticker="OIBR3",
+                    asset_class_id=c_rv.id,
+                    quantity=0.0,
+                    avg_price=0.0,
+                    current_price=1.0,
+                    weight=1.0,
+                ),
+                Asset(
+                    ticker="CDB Encerrado",
+                    asset_class_id=c_rf.id,
+                    divisible=True,
+                    balance=0.0,
+                    weight=1.0,
+                ),
+            ]
+        )
+        session.commit()
+
+        sum_rep = portfolio.summary(session)
+        active_tickers = {r.asset.ticker for g in sum_rep.groups for r in g.rows}
+        assert active_tickers == {"WEGE3"}
+        assert sum_rep.asset_count == 1
+
+        val_rep = portfolio.valuation_report(session)
+        assert [r.ticker for r in val_rep.stocks] == ["WEGE3"]
+
+        _, eng_assets = portfolio.to_engine_inputs(session)
+        assert [a.ticker for a in eng_assets] == ["WEGE3"]
+
+    with TestClient(app) as client:
+        metas_ativos = client.get("/metas?aba=ativos")
+        assert metas_ativos.status_code == 200
+        assert "WEGE3" in metas_ativos.text
+        assert "OIBR3" in metas_ativos.text
+        assert "CDB Encerrado" in metas_ativos.text

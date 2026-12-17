@@ -41,7 +41,17 @@ class JobState:
 
 
 _lock = threading.Lock()
+_db_write_lock = threading.Lock()
 _jobs: dict[str, JobState] = {}
+
+
+def get_write_lock() -> threading.Lock:
+    """Retorna o mutex global que serializa escrita no SQLite entre jobs.
+
+    Returns:
+        Instância única de ``threading.Lock`` compartilhada pelos runners.
+    """
+    return _db_write_lock
 
 
 def get_state(name: str) -> JobState:
@@ -127,7 +137,7 @@ def trigger(name: str, fn: JobFn, initial_message: str = "Iniciando...") -> JobS
 
     def _runner() -> None:
         try:
-            with Session(engine) as session:
+            with _db_write_lock, Session(engine) as session:
                 result_msg = fn(session, _on_progress)
             with _lock:
                 st = _jobs[name]

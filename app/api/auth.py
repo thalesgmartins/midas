@@ -6,10 +6,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from app.api.web import asset_url
 from app.core import auth, config
 
 router = APIRouter()
 templates = Jinja2Templates(directory=config.BASE_DIR / "app" / "web" / "templates")
+templates.env.globals["asset_url"] = asset_url
 
 _ERROR_MESSAGES: dict[str, str] = {
     "acesso_negado": "Esta conta Google não tem permissão para acessar este cofre.",

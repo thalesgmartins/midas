@@ -27,6 +27,7 @@ from app.database.session import get_session
 from app.services import (
     analytics,
     benchmarks,
+    briefing,
     jobs,
     ledger,
     metrics,
@@ -942,18 +943,21 @@ def api_pluggy_investments(
 
 @router.get("/portfolio/performance")
 def api_portfolio_performance(session: SessionDep) -> Response:
-    """Retorna performance estilo Ward (XIRR real, TWR cotas e proventos).
+    """Retorna performance estilo Ward (XIRR real, TWR cotas, proventos e encerradas).
 
     Args:
         session: Sessão ativa do banco de dados.
 
     Returns:
-        Resposta JSON com auditorias XIRR/TWR/Drawdown, curva de cotas e renda.
+        Resposta JSON com auditorias XIRR/TWR/Drawdown, curva de cotas, renda e
+        posições encerradas.
     """
     report = performance.build_performance_report(session)
+    closed_report = ledger.build_closed_positions_report(session)
     payload: dict[str, object] = {
         "metadata": _base_metadata(),
         **report,
+        "closed_positions": closed_report.to_dict(),
     }
     return _json_response(payload)
 
@@ -1073,5 +1077,35 @@ def api_ledger_income(
             }
         ),
         **report,
+    }
+    return _json_response(payload)
+
+
+@router.get("/portfolio/briefing")
+def api_portfolio_briefing(session: SessionDep) -> Response:
+    """Retorna o briefing diário mais recente gerado por IA para a carteira.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+
+    Returns:
+        Resposta JSON com ``has_briefing`` e o objeto ``briefing`` auditável.
+    """
+    latest = briefing.get_latest_briefing(session)
+    briefing_payload: dict[str, object] | None = None
+    if latest is not None:
+        briefing_payload = {
+            "ref_date": _iso(latest.ref_date),
+            "summary_md": latest.summary_md,
+            "highlights": briefing.parse_highlights(latest),
+            "provider": latest.provider,
+            "model": latest.model,
+            "sent_telegram": latest.sent_telegram,
+            "created_at_utc": _iso(latest.created_at),
+        }
+    payload: dict[str, object] = {
+        "metadata": _base_metadata(),
+        "has_briefing": latest is not None,
+        "briefing": briefing_payload,
     }
     return _json_response(payload)

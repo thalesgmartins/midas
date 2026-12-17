@@ -484,8 +484,8 @@ def _hierarchical_class_reports(
 
     def _calc_buyable(name: str) -> bool:
         own = bool(direct_buyable.get(name))
-        ch_any = any(_calc_buyable(ch) for ch in children.get(name, ()))
-        has_buyable[name] = own or ch_any
+        ch_results = [_calc_buyable(ch) for ch in children.get(name, ())]
+        has_buyable[name] = own or any(ch_results)
         return has_buyable[name]
 
     for r_name in roots:
@@ -526,13 +526,13 @@ def _hierarchical_class_reports(
             c.band_up_pp,
         )
         rel_bounds[c.name] = (low, high)
-        eff_low, eff_high = band_bounds(
-            eff_target,
-            c.band_pp,
-            c.band_mode,
-            c.band_down_pp,
-            c.band_up_pp,
-        )
+        if c.parent_name is not None:
+            parent_eff = global_target[c.parent_name]
+            rep_low = round(low * parent_eff / 100.0, 2)
+            rep_high = round(high * parent_eff / 100.0, 2)
+        else:
+            rep_low = low
+            rep_high = high
         target_after = total_after * eff_target / 100.0
         reports[c.name] = ClassReport(
             name=c.name,
@@ -541,8 +541,8 @@ def _hierarchical_class_reports(
             target_pct=eff_target,
             band_pp=c.band_pp,
             band_mode=c.band_mode,
-            band_low=eff_low if c.parent_name is not None else low,
-            band_high=eff_high if c.parent_name is not None else high,
+            band_low=rep_low,
+            band_high=rep_high,
             target_value_after=target_after,
             deficit_after=target_after - subtree_val[c.name],
             band_down_pp=c.band_down_pp,
@@ -633,8 +633,9 @@ def _hierarchical_class_reports(
                 for ch in active_sel
             }
 
-        dead_val = sum(subtree_val[ch] for ch in ch_list if ch not in active_sel) + (
-            direct_val[node] - cand_val_by_cls[node]
+        dead_val = (
+            sum(subtree_val[ch] for ch in ch_list if ch not in active_sel)
+            + direct_val[node]
         )
         distributable_target = max(0.0, node_target_after - dead_val)
 

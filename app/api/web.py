@@ -34,8 +34,10 @@ from app.database.models import (
 )
 from app.database.session import get_session
 from app.services import (
+    ai_provider,
     analytics,
     benchmarks,
+    briefing,
     charts,
     events,
     jobs,
@@ -73,8 +75,26 @@ def _format_brt(dt: datetime | None) -> str:
     return dt.astimezone(scheduler.BRT).strftime("%d/%m %H:%M")
 
 
+ASSET_VERSION = "11"
+
+
+def asset_url(path: str) -> str:
+    """Retorna URL versionada de ativo estático com ``ASSET_VERSION`` único.
+
+    Args:
+        path: Caminho do ativo sob ``/static/`` (com ou sem barra inicial).
+
+    Returns:
+        Caminho prefixado por ``/`` com sufixo ``?v=<ASSET_VERSION>``.
+    """
+    clean = path if path.startswith("/") else f"/{path}"
+    sep = "&" if "?" in clean else "?"
+    return f"{clean}{sep}v={ASSET_VERSION}"
+
+
 router = APIRouter()
 templates = Jinja2Templates(directory=BASE_DIR / "app" / "web" / "templates")
+templates.env.globals["asset_url"] = asset_url
 templates.env.filters["brl"] = lambda v: "—" if v is None else format_brl(v)
 templates.env.filters["pct"] = lambda v, d=1: (
     "—" if v is None else f"{format_pct(v, d)}%"
@@ -397,6 +417,7 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
         else None
     )
     pulv_alerts, _, _ = _pulverization_for_summary(summary)
+    latest_briefing = briefing.get_latest_briefing(session)
     ctx = _base_context(request, session, "dashboard", summary=summary)
     ctx.update(
         {
@@ -408,6 +429,8 @@ def dashboard(request: Request, session: SessionDep) -> HTMLResponse:
             "pulverization_alerts": pulv_alerts,
             "bands_chart": _build_bands_bullet_chart(summary),
             "sub_bands_chart": _build_sub_bands_bullet_chart(summary),
+            "daily_briefing": latest_briefing,
+            "daily_briefing_highlights": briefing.parse_highlights(latest_briefing),
         }
     )
     return templates.TemplateResponse(request, "dashboard.html", ctx)
@@ -453,6 +476,7 @@ def estatisticas_page(
         if row.asset.divisible and row.asset.id is not None
     }
     pulv_alerts, tail_tickers, acao_count = _pulverization_for_summary(summary)
+    closed_positions = ledger.build_closed_positions_report(session)
     ctx = _base_context(request, session, "estatisticas", summary=summary)
     ctx.update(
         {
@@ -465,6 +489,7 @@ def estatisticas_page(
             "pulverization_alerts": pulv_alerts,
             "tail_tickers": tail_tickers,
             "acao_count": acao_count,
+            "closed_positions": closed_positions,
         }
     )
     return templates.TemplateResponse(request, "estatisticas.html", ctx)
@@ -1640,6 +1665,9 @@ def aporte_aplicar(
     except ValueError as exc:
         return _html_error(str(exc))
     count = portfolio.apply_contribution_plan(session, plan)
+    if count > 0:
+        analytics.clear_risk_cache()
+        performance.clear_performance_cache()
     return HTMLResponse(
         f'<span class="text-xs text-sage">'
         f"{count} ativos atualizados na carteira!</span>",
@@ -2229,7 +2257,12 @@ def importar_page(request: Request, session: SessionDep) -> HTMLResponse:
     """
     ctx = _base_context(request, session, "importar")
     ctx["pluggy"] = pluggy.get_webhook_status()
+    ctx["ai_enabled"] = ai_provider.is_ai_enabled()
+    ctx["daily_briefing"] = briefing.get_latest_briefing(session)
     return templates.TemplateResponse(request, "importar.html", ctx)
+
+
+_MAX_IMPORT_BYTES = 15 * 1024 * 1024
 
 
 @router.post("/importar", response_class=HTMLResponse)
@@ -2246,9 +2279,14 @@ def importar(
     Returns:
         Página HTML com o resumo da importação ou mensagem de erro.
     """
-    raw = arquivo.file.read()
+    raw = arquivo.file.read(_MAX_IMPORT_BYTES + 1)
     ctx = _base_context(request, session, "importar")
     ctx["pluggy"] = pluggy.get_webhook_status()
+    if len(raw) > _MAX_IMPORT_BYTES:
+        ctx["error_msg"] = "Arquivo excede o limite de 15 MB."
+        return templates.TemplateResponse(
+            request, "importar.html", ctx, status_code=422
+        )
     try:
         count, source = import_portfolio_file(session, raw, arquivo.filename or "")
     except ValueError as exc:
@@ -2262,7 +2300,7 @@ def importar(
     return templates.TemplateResponse(request, "importar.html", ctx)
 
 
-_MAX_LEDGER_UPLOAD_BYTES = 15 * 1024 * 1024
+_MAX_LEDGER_UPLOAD_BYTES = _MAX_IMPORT_BYTES
 
 
 @router.post("/importar/ledger", response_class=HTMLResponse)
@@ -2326,7 +2364,30 @@ def atualizar_cotacoes(request: Request) -> HTMLResponse:
     )
 
 
-@router.post("/pluggy/sincronizar", response_class=HTMLResponse)
+@router.post("/briefing/atualizar", response_class=HTMLResponse)
+def briefing_atualizar(request: Request) -> HTMLResponse:
+    """Dispara a geração sob demanda do briefing diário da carteira via IA.
+
+    Args:
+        request: Requisição HTTP recebida.
+
+    Returns:
+        Fragmento HTMX de acompanhamento do progresso do job.
+    """
+    if not ai_provider.is_ai_enabled():
+        return _html_error(
+            "Configure COLAB_MANAGER_URL ou GEMINI_API_KEY antes de gerar o briefing."
+        )
+    state = jobs.trigger(
+        "daily_briefing",
+        scheduler.run_daily_briefing_job,
+        "Gerando briefing diário da carteira (IA)...",
+    )
+    return templates.TemplateResponse(
+        request, "partials/job_status.html", {"job": state}
+    )
+
+
 def pluggy_sincronizar(request: Request) -> HTMLResponse:
     """Dispara a sincronização Open Finance (Pluggy -> Ledger/Carteira) em background.
 

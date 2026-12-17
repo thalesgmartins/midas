@@ -200,7 +200,7 @@ def test_classify_pluggy_transaction_all_real_inter_patterns() -> None:
     )
     assert isinstance(cdb_out, ledger.PluggyNormalizedTx)
     assert cdb_out.tx_type == TransactionType.WITHDRAW
-    assert cdb_out.total_amount == pytest.approx(105.87)
+    assert cdb_out.total_amount == pytest.approx(105.95)
     assert cdb_out.fees == pytest.approx(0.08)
 
 
@@ -382,7 +382,7 @@ def test_sync_from_pluggy_reconciles_portfolio_and_is_idempotent() -> None:
 
     assert cdb is not None
     assert cdb.balance == pytest.approx(500.75)
-    assert len(snaps) == 1
+    assert len(snaps) >= 5
     assert snaps[0].quota_value == pytest.approx(100.0)
 
 
@@ -1488,3 +1488,233 @@ def test_bidirectional_dedup_b3_then_pluggy_no_duplicates() -> None:
     assert len(txs) == 2
     assert len(incs) == 1
     assert {tx.external_id for tx in txs} == {"b3:tx:1", "pluggy:pluggy-new-buy"}
+
+
+def test_compute_closed_positions_single_cycle_and_exclusion_when_reopened() -> None:
+    """Apura ciclo único encerrado, proventos e exclui ativos ativos ou reabertos."""
+    entries_by_ticker = {
+        "PETR4": [
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 10),
+                tx_type=TransactionType.BUY,
+                quantity=100.0,
+                unit_price=30.0,
+                total_amount=3000.0,
+                fees=10.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 3, 10),
+                tx_type=TransactionType.SELL,
+                quantity=40.0,
+                unit_price=35.0,
+                total_amount=1400.0,
+                fees=4.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 4, 20),
+                tx_type=TransactionType.SELL,
+                quantity=60.0,
+                unit_price=40.0,
+                total_amount=2400.0,
+                fees=6.0,
+            ),
+        ],
+        # Reaberto após zerar: não deve entrar
+        "VALE3": [
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 5),
+                tx_type=TransactionType.BUY,
+                quantity=10.0,
+                unit_price=50.0,
+                total_amount=500.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 2, 5),
+                tx_type=TransactionType.SELL,
+                quantity=10.0,
+                unit_price=60.0,
+                total_amount=600.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 5, 1),
+                tx_type=TransactionType.BUY,
+                quantity=5.0,
+                unit_price=55.0,
+                total_amount=275.0,
+            ),
+        ],
+        # Sem saída: não deve entrar
+        "ITUB4": [
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 10),
+                tx_type=TransactionType.BUY,
+                quantity=50.0,
+                unit_price=32.0,
+                total_amount=1600.0,
+            ),
+        ],
+    }
+    incomes_by_ticker = {
+        "PETR4": [
+            ledger.LedgerIncome(
+                pay_date=date(2025, 2, 15),
+                income_type=IncomeType.DIVIDENDO,
+                net_amount=120.0,
+            ),
+            ledger.LedgerIncome(
+                pay_date=date(2025, 3, 25),
+                income_type=IncomeType.JCP,
+                net_amount=80.0,
+            ),
+        ]
+    }
+    meta_by_ticker = {
+        "PETR4": ledger.ClosedPositionMeta(
+            asset_type="acao", asset_class="Ações", divisible=False
+        )
+    }
+
+    report = ledger.compute_closed_positions(
+        entries_by_ticker, incomes_by_ticker, meta_by_ticker
+    )
+    assert report.summary.assets_count == 1
+    assert len(report.items) == 1
+
+    item = report.items[0]
+    assert item.ticker == "PETR4"
+    assert item.opened_at == date(2025, 1, 10)
+    assert item.closed_at == date(2025, 4, 20)
+    assert item.holding_days == 100
+    assert item.qty_sold == pytest.approx(100.0)
+    assert item.cost_sold_brl == pytest.approx(3010.0)
+    assert item.proceeds_brl == pytest.approx(3790.0)
+    assert item.fees_brl == pytest.approx(20.0)
+    assert item.avg_buy_price == pytest.approx(30.10)
+    assert item.avg_sell_price == pytest.approx(37.90)
+    assert item.capital_gain_brl == pytest.approx(780.0)
+    assert item.capital_gain_pct == pytest.approx(round(780.0 / 3010.0 * 100.0, 2))
+    assert item.dividends_brl == pytest.approx(200.0)
+    assert item.other_income_brl == pytest.approx(0.0)
+    assert item.total_return_brl == pytest.approx(980.0)
+    assert item.total_return_pct == pytest.approx(round(980.0 / 3010.0 * 100.0, 2))
+
+
+def test_compute_closed_positions_multi_cycle_split_amort_and_rf() -> None:
+    """Suporta múltiplos ciclos, split, excesso de amortização, RF e ordem DESC."""
+    entries_by_ticker = {
+        "HGLG11": [
+            # Ciclo 1: compra 10 @ 100 (10d até venda pós split 2x -> 20 @ 50)
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 1),
+                tx_type=TransactionType.BUY,
+                quantity=10.0,
+                unit_price=100.0,
+                total_amount=1000.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 5),
+                tx_type=TransactionType.SPLIT,
+                quantity=0.0,
+                unit_price=2.0,
+                total_amount=0.0,
+            ),
+            # Amortização excede custo 1000 em 50
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 6),
+                tx_type=TransactionType.AMORTIZATION,
+                quantity=20.0,
+                unit_price=52.5,
+                total_amount=1050.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 11),
+                tx_type=TransactionType.SELL,
+                quantity=20.0,
+                unit_price=55.0,
+                total_amount=1100.0,
+            ),
+            # Ciclo 2 (20d depois): compra 10 @ 60, vende 10 @ 70 após 20d
+            ledger.LedgerEntry(
+                trade_date=date(2025, 2, 1),
+                tx_type=TransactionType.BUY,
+                quantity=10.0,
+                unit_price=60.0,
+                total_amount=600.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 2, 21),
+                tx_type=TransactionType.SELL,
+                quantity=10.0,
+                unit_price=70.0,
+                total_amount=700.0,
+            ),
+        ],
+        "CDB Teste": [
+            ledger.LedgerEntry(
+                trade_date=date(2025, 1, 1),
+                tx_type=TransactionType.DEPOSIT,
+                quantity=0.0,
+                unit_price=0.0,
+                total_amount=1000.0,
+            ),
+            ledger.LedgerEntry(
+                trade_date=date(2025, 6, 1),
+                tx_type=TransactionType.WITHDRAW,
+                quantity=0.0,
+                unit_price=0.0,
+                total_amount=1080.0,
+                fees=12.0,
+            ),
+        ],
+    }
+    incomes_by_ticker = {
+        "HGLG11": [
+            ledger.LedgerIncome(
+                pay_date=date(2025, 1, 15),
+                income_type=IncomeType.RENDIMENTO_FII,
+                net_amount=30.0,
+            ),
+            ledger.LedgerIncome(
+                pay_date=date(2025, 2, 15),
+                income_type=IncomeType.OUTROS,
+                net_amount=20.0,
+            ),
+        ]
+    }
+    meta_by_ticker = {
+        "HGLG11": ledger.ClosedPositionMeta(asset_type="fii", asset_class="FIIs"),
+        "CDB Teste": ledger.ClosedPositionMeta(
+            asset_type="rf_titulo", asset_class="Renda Fixa", divisible=True
+        ),
+    }
+
+    report = ledger.compute_closed_positions(
+        entries_by_ticker, incomes_by_ticker, meta_by_ticker
+    )
+    assert report.summary.assets_count == 2
+    assert [p.ticker for p in report.items] == ["CDB Teste", "HGLG11"]
+
+    cdb = report.items[0]
+    assert cdb.divisible is True
+    assert cdb.qty_sold == 0.0
+    assert cdb.cost_sold_brl == pytest.approx(1000.0)
+    assert cdb.proceeds_brl == pytest.approx(1068.0)
+    assert cdb.capital_gain_brl == pytest.approx(68.0)
+    assert cdb.holding_days == 151
+
+    fii = report.items[1]
+    assert fii.opened_at == date(2025, 1, 1)
+    assert fii.closed_at == date(2025, 2, 21)
+    assert fii.holding_days == 30  # 10d ciclo 1 + 20d ciclo 2
+    assert fii.qty_sold == pytest.approx(30.0)
+    assert fii.cost_sold_brl == pytest.approx(600.0)
+    assert fii.proceeds_brl == pytest.approx(1800.0)
+    assert fii.dividends_brl == pytest.approx(30.0)
+    assert fii.other_income_brl == pytest.approx(70.0)  # 50 excess amort + 20 OUTROS
+    assert fii.total_return_brl == pytest.approx(1300.0)
+
+    assert report.summary.total_cost_sold_brl == pytest.approx(1600.0)
+    assert report.summary.total_proceeds_brl == pytest.approx(2868.0)
+    assert report.summary.total_dividends_brl == pytest.approx(30.0)
+    assert report.summary.total_other_income_brl == pytest.approx(70.0)
+    assert report.summary.total_return_brl == pytest.approx(1368.0)

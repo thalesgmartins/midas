@@ -16,6 +16,7 @@ VOID = "#050505"
 SURFACE = "#0e0e10"
 RECESSED = "#09090b"
 BORDER = "#232328"
+BORDER_BAND = "#27272e"
 BORDER_ACTIVE = "#45454d"
 TEXT_PRIMARY = "#f5f5f7"
 TEXT_SECONDARY = "#a8a8b2"
@@ -23,6 +24,9 @@ TEXT_META = "#8c8c96"
 ACCENT = "#22c55e"
 WARN = "#e5c07b"
 DANGER = "#f08080"
+
+FONT_SANS = "Instrument Sans, sans-serif"
+FONT_MONO = "IBM Plex Mono, monospace"
 
 LOLLIPOP_MIN_PCT = -100.0
 LOLLIPOP_MAX_PCT = 60.0
@@ -172,7 +176,7 @@ def render_bands_bullet_chart(
         )
         body.append(
             f'<text x="{tx:.1f}" y="{height - 8}" text-anchor="middle" '
-            f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
             f'font-size="11">{_fmt_num(tick, 0)}%</text>'
         )
 
@@ -200,7 +204,7 @@ def render_bands_bullet_chart(
         body.append(f"<g><title>{tip}</title>")
         body.append(
             f'<text x="{label_w - 8}" y="{cy + 4:.1f}" text-anchor="end" '
-            f'fill="{TEXT_PRIMARY}" font-family="Instrument Sans, sans-serif" '
+            f'fill="{TEXT_PRIMARY}" font-family="{FONT_SANS}" '
             f'font-size="12" font-weight="500">{safe_name}</text>'
         )
         # Trilho de fundo
@@ -212,7 +216,8 @@ def render_bands_bullet_chart(
         band_w = max(2.0, band_x2 - band_x1)
         body.append(
             f'<rect x="{band_x1:.1f}" y="{track_y:.1f}" width="{band_w:.1f}" '
-            f'height="14" fill="#26262e" stroke="{BORDER_ACTIVE}" stroke-width="1"/>'
+            f'height="14" fill="{BORDER_BAND}" '
+            f'stroke="{BORDER_ACTIVE}" stroke-width="1"/>'
         )
         # Barra de alocação real
         body.append(
@@ -228,7 +233,7 @@ def render_bands_bullet_chart(
         # Texto numérico à direita
         body.append(
             f'<text x="{plot_x + plot_w + 8}" y="{cy + 4:.1f}" text-anchor="start" '
-            f'fill="{TEXT_SECONDARY}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_SECONDARY}" font-family="{FONT_MONO}" '
             f'font-size="11.5">{_fmt_num(it.current_pct)}% / '
             f"{_fmt_num(it.target_pct, 0)}%</text>"
         )
@@ -299,7 +304,7 @@ def render_valuation_lollipop_chart(
         )
         body.append(
             f'<text x="{tx:.1f}" y="{height - 8}" text-anchor="middle" '
-            f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
             f'font-size="11">{_fmt_num(tick, 0, signed=tick != 0)}%</text>'
         )
 
@@ -339,7 +344,7 @@ def render_valuation_lollipop_chart(
         body.append(
             f'<text x="{label_w - 8}" y="{cy + 4:.1f}" text-anchor="end" '
             f'fill="{DANGER if is_trap else TEXT_PRIMARY}" '
-            f'font-family="IBM Plex Mono, monospace" font-size="11.5" '
+            f'font-family="{FONT_MONO}" font-size="11.5" '
             f'font-weight="500">{safe_tk}{suffix}</text>'
         )
         dash = ' stroke-dasharray="3 2"' if is_trap else ""
@@ -356,7 +361,7 @@ def render_valuation_lollipop_chart(
             body.append(f'<circle cx="{px:.1f}" cy="{cy:.1f}" r="4" fill="{color}"/>')
         body.append(
             f'<text x="{plot_x + plot_w + 8}" y="{cy + 4:.1f}" text-anchor="start" '
-            f'fill="{color}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{color}" font-family="{FONT_MONO}" '
             f'font-size="11">{html.escape(val_txt)}</text>'
         )
         body.append("</g>")
@@ -426,7 +431,7 @@ def render_scenario_fan_chart(
         )
         body.append(
             f'<text x="{pad_l - 8}" y="{yy + 3.5:.1f}" text-anchor="end" '
-            f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
             f'font-size="11.5">{_fmt_num(val, 0, signed=True)}%</text>'
         )
 
@@ -467,7 +472,7 @@ def render_scenario_fan_chart(
         safe_lbl = html.escape(label)
         body.append(
             f'<text x="{xx:.1f}" y="{height - 10}" text-anchor="middle" '
-            f'fill="{TEXT_SECONDARY}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_SECONDARY}" font-family="{FONT_MONO}" '
             f'font-size="11.5">{safe_lbl}</text>'
         )
         for val, color in ((p10, DANGER), (p50, TEXT_PRIMARY), (p90, ACCENT)):
@@ -484,7 +489,7 @@ def render_scenario_fan_chart(
     ):
         body.append(
             f'<text x="{last_x:.1f}" y="{sy(val) + 3.5:.1f}" text-anchor="start" '
-            f'fill="{color}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{color}" font-family="{FONT_MONO}" '
             f'font-size="11.5">{tag} {_fmt_num(val, 0, signed=True)}%</text>'
         )
 
@@ -556,7 +561,7 @@ def render_risk_scatter_chart(
         )
         body.append(
             f'<text x="{xx:.1f}" y="{height - 16}" text-anchor="middle" '
-            f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
             f'font-size="11">{_fmt_num(xv, 0)}%</text>'
         )
 
@@ -568,13 +573,13 @@ def render_risk_scatter_chart(
         )
         body.append(
             f'<text x="{pad_l - 8}" y="{yy + 3.5:.1f}" text-anchor="end" '
-            f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
             f'font-size="11">{_fmt_num(yv, 0)}%</text>'
         )
 
     body.append(
         f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 3}" text-anchor="middle" '
-        f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+        f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
         f'font-size="10.5">PESO NA CARTEIRA (%)</text>'
     )
 
@@ -609,7 +614,7 @@ def render_risk_scatter_chart(
         )
         body.append(
             f'<text x="{cx:.1f}" y="{cy - radius - 4:.1f}" text-anchor="middle" '
-            f'fill="{TEXT_PRIMARY}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_PRIMARY}" font-family="{FONT_MONO}" '
             f'font-size="11">{safe_tk}</text>'
         )
         body.append("</g>")
@@ -717,7 +722,7 @@ def render_base100_comparison_chart(
         )
         body.append(
             f'<text x="{pad_l - 8}" y="{yy + 3.5:.1f}" text-anchor="end" '
-            f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
             f'font-size="11">{_fmt_num(yv, 0)}</text>'
         )
 
@@ -734,7 +739,7 @@ def render_base100_comparison_chart(
         anchor = "start" if idx == 0 else ("end" if idx == 2 else "middle")
         body.append(
             f'<text x="{sx(dt):.1f}" y="{height - 10}" text-anchor="{anchor}" '
-            f'fill="{TEXT_META}" font-family="IBM Plex Mono, monospace" '
+            f'fill="{TEXT_META}" font-family="{FONT_MONO}" '
             f'font-size="11">{dt.strftime("%d/%m/%y")}</text>'
         )
 

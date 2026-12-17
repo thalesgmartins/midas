@@ -16,6 +16,7 @@
             hx-get="/aporte/lacunas"
             hx-target="#plan-tab-lacunas"
             hx-swap="innerHTML"
+            hx-trigger="click once"
             onclick="document.getElementById('plan-tab-comprar').classList.add('hidden');document.getElementById('plan-tab-fora').classList.add('hidden');document.getElementById('plan-tab-lacunas').classList.remove('hidden');this.classList.add('is-active');document.getElementById('plan-nav-comprar').classList.remove('is-active');document.getElementById('plan-nav-fora').classList.remove('is-active');"
             id="plan-nav-lacunas"
             class="pc-subnav-link pc-tap-target">
@@ -38,7 +39,7 @@
         </p>
       </div>
       {% if plan.leftover > 0 %}
-      <span class="num text-xs px-3 py-1 rounded-full bg-deep border border-white/[0.08] text-muted">
+      <span class="pc-tag num text-xs px-3 py-1 bg-deep border border-white/[0.08] text-muted">
         Sobra em caixa: <span data-sensitive>{{ plan.leftover|brl }}</span>
       </span>
       {% endif %}
@@ -47,10 +48,10 @@
     {% if plan.buys %}
     <div class="space-y-3">
       {% for b in plan.buys %}
-      <div class="bg-deep/70 border border-white/[0.06] hover:border-white/[0.14] rounded-xl p-4 transition-colors">
+      <div class="bg-deep/70 border border-white/[0.06] hover:border-white/[0.14] p-4 transition-colors">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
-            <span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 {{ 'bg-white/[0.06] text-muted' if b.is_leftover else 'bg-marine/20 text-marine' }}">
+            <span class="pc-tag w-7 h-7 flex items-center justify-center text-xs font-semibold shrink-0 {{ 'bg-white/[0.06] text-muted' if b.is_leftover else 'bg-deep border border-white/[0.14] text-offwhite' }}">
               {% if b.is_leftover %}
                 <i class="mdi mdi-piggy-bank-outline text-sm"></i>
               {% else %}
@@ -60,7 +61,7 @@
             <div class="min-w-0">
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-semibold text-offwhite text-base">{{ b.ticker }}</span>
-                <span class="text-[11px] px-2 py-0.5 rounded-full bg-white/[0.06] text-muted">{{ b.hierarchy_path or b.class_name }}</span>
+                <span class="pc-tag text-[11px] px-2 py-0.5 bg-white/[0.06] text-muted">{{ b.hierarchy_path or b.class_name }}</span>
                 {% if b.decorrelates %}
                 <span class="pc-tag px-2 py-0.5 bg-sage/15 text-sage inline-flex items-center gap-1"><i class="mdi mdi-shield-star-outline text-xs"></i> Descorrelaciona a carteira</span>
                 {% endif %}
@@ -129,7 +130,7 @@
         {% if plan_snapshot %}
         <input type="hidden" name="snapshot" value="{{ plan_snapshot }}">
         {% endif %}
-        <button class="inline-flex items-center gap-1.5 bg-sage/20 hover:bg-sage/30 border border-sage/40 text-sage rounded-xl px-4 py-2 text-xs font-medium transition-colors">
+        <button class="pc-btn-primary pc-tap-target inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium transition-colors">
           <i class="mdi mdi-check-decagram-outline text-sm leading-none"></i>
           <span>Registrar compras na carteira</span>
         </button>
@@ -141,22 +142,22 @@
   </div>
 
   <!-- Critério por Classe (Grid 2x2 visual) -->
-  <div class="bg-surface border border-white/[0.08] rounded-2xl p-6">
+  <div class="pc-frame p-6">
     <h3 class="text-sm font-semibold text-offwhite mb-4 flex items-center gap-2">
-      <i class="mdi mdi-scale-balance text-marine text-base"></i>
+      <i class="mdi mdi-scale-balance text-muted text-base"></i>
       <span>Decisão por Classe</span>
     </h3>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       {% for c in plan.classes %}
-      <div class="bg-deep/70 border border-white/[0.06] rounded-xl p-4">
+      <div class="bg-deep/70 border border-white/[0.06] p-4">
         <div class="flex items-center justify-between gap-2 mb-2">
           <span class="font-medium text-offwhite text-sm">{{ c.hierarchy_path or c.name }}</span>
           {% if c.eligible %}
-            <span class="text-[11px] px-2 py-0.5 rounded-full bg-marine/20 text-marine font-medium">Recebe aporte</span>
+            <span class="pc-tag text-[11px] px-2 py-0.5 bg-deep border border-white/[0.12] text-offwhite font-medium">Recebe aporte</span>
           {% elif c.current_pct > c.target_pct %}
-            <span class="text-[11px] px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-400 font-medium">Acima da meta</span>
+            <span class="pc-tag text-[11px] px-2 py-0.5 bg-amber-400/15 text-amber-400 font-medium">Acima da meta</span>
           {% else %}
-            <span class="text-[11px] px-2 py-0.5 rounded-full bg-sage/15 text-sage font-medium">Dentro da banda</span>
+            <span class="pc-tag text-[11px] px-2 py-0.5 bg-sage/15 text-sage font-medium">Dentro da banda</span>
           {% endif %}
         </div>
         <div class="flex items-baseline justify-between text-xs mb-1.5">

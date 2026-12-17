@@ -1,18 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Novo Aporte — Midas{% endblock %}
 {% block content %}
-<div class="bg-hero border border-marine/25 rounded-2xl p-6 mb-6">
-  <h1 class="font-semibold text-xl text-offwhite mb-1">Simulador de Aporte</h1>
+<div class="pc-frame pc-frame--hero p-6 mb-6">
+  <div class="pc-kicker mb-1.5">Decisão · Motor Determinístico</div>
+  <h1 class="font-bold text-3xl text-offwhite mb-1 leading-none">Simulador de Aporte</h1>
   <p class="text-xs text-muted mb-4">
     Ativos em revisão, com peso 0 ou acima do preço teto ficam de fora · prioriza classes abaixo da banda · compra cota a cota minimizando desvio · preço médio não influencia.
   </p>
   <form hx-post="/aporte/simular" hx-target="#plan" class="flex flex-wrap gap-3 items-end">
     <label class="block">
-      <span class="text-xs text-muted block mb-1.5">Valor (R$)</span>
+      <span class="pc-kicker block mb-1.5">Valor (R$)</span>
       <input name="valor" value="{{ default_amount|default(400) }}"
-             class="num w-44 bg-deep border border-white/[0.12] focus:border-marine focus:outline-none rounded-xl px-3.5 py-2.5 text-offwhite">
+             class="num w-44 pc-tap-target bg-deep border border-white/[0.12] focus:border-marine focus:outline-none px-3.5 py-2.5 text-offwhite">
     </label>
-    <button class="inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+    <button class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium transition-colors">
       <i class="mdi mdi-calculator-variant-outline text-base leading-none"></i>
       <span>Calcular</span>
     </button>

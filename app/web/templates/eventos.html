@@ -14,18 +14,25 @@
       </p>
     </div>
     <div class="flex items-center gap-3">
+      <span id="ev-spin" class="htmx-indicator text-xs text-muted">Buscando CVM / Fundos.NET...</span>
       <div id="ev-msg">
         {% if recent_jobs and recent_jobs.get('events') %}
           {% with job = recent_jobs.get('events') %}{% include "partials/job_status.html" %}{% endwith %}
         {% endif %}
       </div>
-      <button hx-post="/eventos/atualizar" hx-target="#ev-msg"
-              class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-sm">
+      <button hx-post="/eventos/atualizar" hx-target="#ev-msg" hx-indicator="#ev-spin"
+              class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-4 py-2.5 text-sm">
         <i class="mdi mdi-cloud-download-outline text-base leading-none"></i>
         <span>Sincronizar CVM</span>
       </button>
     </div>
   </section>
+
+  <div class="pc-provenance mb-6">
+    <span><span class="pc-dot"></span>Fontes: CVM IPE + B3 Fundos.NET</span>
+    <span>Janela: últimos 90 dias</span>
+    <span>IA: {{ 'Ativa' if ev.ai_enabled else 'Opcional' }} · Telegram: {{ 'Ativo' if ev.telegram_enabled else 'Opcional' }}</span>
+  </div>
 
   <!-- 3 KPIs + Status das Integrações Opcionais -->
   <section class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
@@ -76,7 +83,7 @@
       <label class="block">
         <span class="pc-kicker block mb-1">Ativo</span>
         <select name="ticker"
-                class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
+                class="pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
           <option value="">Todos</option>
           {% for t in ev.tickers %}
           <option value="{{ t }}" {{ 'selected' if ticker == t else '' }}>{{ t }}</option>
@@ -87,7 +94,7 @@
       <label class="block">
         <span class="pc-kicker block mb-1">Categoria</span>
         <select name="categoria"
-                class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
+                class="pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
           <option value="">Todas</option>
           <option value="Fato Relevante" {{ 'selected' if categoria == 'Fato Relevante' else '' }}>Fato Relevante</option>
           <option value="Relatório Gerencial" {{ 'selected' if categoria == 'Relatório Gerencial' else '' }}>Relatório Gerencial (FIIs)</option>
@@ -96,14 +103,14 @@
         </select>
       </label>
 
-      <label class="inline-flex items-center gap-2 py-2 px-3 bg-deep border border-white/[0.10] text-xs text-offwhite cursor-pointer">
+      <label class="pc-tap-target inline-flex items-center gap-2 py-2 px-3 bg-deep border border-white/[0.10] text-xs text-offwhite cursor-pointer">
         <input type="checkbox" name="nao_lidos" value="1" {{ 'checked' if nao_lidos else '' }} class="accent-marine">
         <span>Apenas não lidos</span>
       </label>
 
       {% if ev.unread_count > 0 %}
       <button type="button" hx-post="/eventos/marcar-todos-lidos"
-              class="ml-auto inline-flex items-center gap-1.5 py-2 px-3 bg-deep hover:bg-hero border border-white/[0.10] text-xs text-offwhite transition-colors">
+              class="pc-tap-target ml-auto inline-flex items-center gap-1.5 py-2 px-3 bg-deep hover:bg-hero border border-white/[0.10] text-xs text-offwhite transition-colors">
         <i class="mdi mdi-check-all text-sage text-sm leading-none"></i>
         <span>Marcar todos como lidos</span>
       </button>

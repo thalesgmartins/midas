@@ -20,12 +20,20 @@
         {% endif %}
       </div>
       <button hx-post="/screener/atualizar" hx-target="#sc-msg" hx-indicator="#sc-spin"
-              class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-xs">
+              class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-4 py-2.5 text-xs">
         <i class="mdi mdi-cloud-sync-outline text-sm leading-none"></i>
         <span>Atualizar Screener</span>
       </button>
     </div>
   </section>
+
+  <div class="pc-provenance mb-6">
+    <span><span class="pc-dot"></span>Fonte: Screener B3 + Yahoo Finance</span>
+    {% if sc.last_updated_at %}
+    <span>Data-base: <span class="num text-offwhite">{{ sc.last_updated_at|brt }}</span></span>
+    {% endif %}
+    <span>Critério: Score 0–100 · Margem + BESST + Anti-value-trap</span>
+  </div>
 
   <!-- 3 KPIs de Cobertura e Oportunidades -->
   <section class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
@@ -71,7 +79,7 @@
       <label class="block">
         <span class="pc-kicker block mb-1">Classe</span>
         <select name="classe" onchange="const seg=document.getElementById('filter-segmento'); seg.value=''; seg.dispatchEvent(new Event('midas:sync'));"
-                class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
+                class="pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
           <option value="todos" {{ 'selected' if classe == 'todos' else '' }}>Todas</option>
           <option value="Ações" {{ 'selected' if classe == 'Ações' else '' }}>Ações</option>
           <option value="FIIs" {{ 'selected' if classe == 'FIIs' else '' }}>FIIs</option>
@@ -81,7 +89,7 @@
       <label class="block">
         <span class="pc-kicker block mb-1">Escopo</span>
         <select name="escopo"
-                class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
+                class="pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
           <option value="todos" {{ 'selected' if escopo == 'todos' else '' }}>Todos os ativos</option>
           <option value="qualidade" {{ 'selected' if escopo == 'qualidade' else '' }}>Sem alertas (alta qualidade)</option>
           <option value="fora" {{ 'selected' if escopo == 'fora' else '' }}>Fora da carteira</option>
@@ -93,7 +101,7 @@
       <label class="block">
         <span class="pc-kicker block mb-1">Segmento</span>
         <select id="filter-segmento" name="segmento"
-                class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
+                class="pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
           <option value="">Todos</option>
           {% for seg in sc.segments %}
           <option value="{{ seg }}" {{ 'selected' if segmento == seg else '' }}>{{ seg }}</option>
@@ -101,7 +109,7 @@
         </select>
       </label>
 
-      <button type="submit" class="bg-deep hover:bg-ink border border-white/[0.10] text-muted hover:text-offwhite rounded-xl px-3 py-2 text-xs transition-colors">
+      <button type="submit" class="pc-tap-target bg-deep hover:bg-ink border border-white/[0.10] text-muted hover:text-offwhite px-3 py-2 text-xs transition-colors">
         Filtrar
       </button>
     </form>
@@ -110,16 +118,16 @@
       <label class="block">
         <span class="pc-kicker block mb-1">Adicionar ticker</span>
         <input name="ticker" required placeholder="Ex: TAEE11"
-               class="num uppercase w-28 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite placeholder:text-muted/60">
+               class="pc-tap-target num uppercase w-28 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite placeholder:text-muted/60">
       </label>
       <select name="class_name"
-              class="bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite">
+              class="pc-tap-target bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite">
         <option value="Ações">Ações</option>
         <option value="FIIs">FIIs</option>
       </select>
       <input name="segment" placeholder="Segmento (opcional)"
-             class="w-36 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none rounded-xl px-3 py-2 text-xs text-offwhite placeholder:text-muted/60">
-      <button class="inline-flex items-center gap-1 bg-evergreen hover:bg-marine border border-white/[0.10] text-offwhite rounded-xl px-3.5 py-2 text-xs font-medium transition-colors">
+             class="pc-tap-target w-36 bg-deep border border-white/[0.10] focus:border-marine focus:outline-none px-3 py-2 text-xs text-offwhite placeholder:text-muted/60">
+      <button class="pc-btn-primary pc-tap-target inline-flex items-center gap-1 px-3.5 py-2 text-xs transition-colors">
         <i class="mdi mdi-plus text-sm leading-none"></i>
         <span>Adicionar</span>
       </button>

@@ -313,6 +313,7 @@
     var sidebar = document.getElementById("sidebar");
     var backdrop = document.getElementById("sidebar-backdrop");
     var toggleBtn = document.getElementById("sidebar-toggle-btn");
+    var closeBtn = document.getElementById("sidebar-close-btn");
     if (!sidebar || !backdrop || !toggleBtn) return;
 
     function toggleSidebar(forceClose) {
@@ -329,6 +330,11 @@
     toggleBtn.addEventListener("click", function () {
       toggleSidebar(false);
     });
+    if (closeBtn) {
+      closeBtn.addEventListener("click", function () {
+        toggleSidebar(true);
+      });
+    }
     backdrop.addEventListener("click", function () {
       toggleSidebar(true);
     });
@@ -665,6 +671,14 @@
     initDropdowns(target);
     applyPrivacyToRoot(target);
     initQuickFilters();
+    if (target && target.id === "asset-edit-drawer") {
+      var firstField = target.querySelector(
+        "select, input:not([type='hidden']), textarea"
+      );
+      if (firstField && typeof firstField.focus === "function") {
+        firstField.focus();
+      }
+    }
   });
 
   document.addEventListener("htmx:oobAfterSwap", function (ev) {
@@ -699,6 +713,16 @@
     var xhr = ev.detail && ev.detail.xhr;
     if (!xhr || xhr.status !== 422) return;
     var elt = ev.detail.elt;
+    var drawerBox = elt && elt.closest ? elt.closest("#asset-edit-drawer") : null;
+    if (drawerBox) {
+      var errSlot = drawerBox.querySelector("#asset-drawer-error");
+      if (errSlot) {
+        errSlot.innerHTML = xhr.responseText || "";
+        errSlot.classList.remove("hidden");
+        ev.detail.shouldSwap = false;
+        return;
+      }
+    }
     if (elt && elt.getAttribute && elt.getAttribute("hx-swap") === "none") {
       var tmp = document.createElement("div");
       tmp.innerHTML = xhr.responseText || "";

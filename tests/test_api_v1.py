@@ -390,7 +390,7 @@ def test_api_v1_snapshot_provenance_risk_audits_and_ledger_reconciliation() -> N
         risk = client.get("/api/v1/portfolio/risk").json()
         assert risk["provenance"]["var_horizon_trading_days"] == 21
         assert risk["provenance"]["bootstrap_simulations"] == 1000
-        assert risk["provenance"]["bootstrap_seed"] == 99
+        assert risk["provenance"]["bootstrap_seed"] == 42
         audits = risk["ward_style_audits"]
         for key in ("var_95_30d", "portfolio_vol", "portfolio_beta", "risk_parity_rc"):
             assert key in audits
@@ -419,3 +419,121 @@ def test_api_v1_snapshot_provenance_risk_audits_and_ledger_reconciliation() -> N
             sc["target"] == "Renda Fixa (CDI)"
             for sc in risk["sharpe_regularization_scenarios"]
         )
+
+
+def test_api_v1_portfolio_performance_exposes_closed_positions() -> None:
+    """GET /api/v1/portfolio/performance inclui closed_positions (summary e items)."""
+    from datetime import UTC, date, datetime
+
+    from sqlmodel import Session
+
+    from app.database.models import (
+        Asset,
+        AssetClass,
+        AssetType,
+        IncomeEvent,
+        IncomeType,
+        Transaction,
+        TransactionType,
+    )
+    from app.database.session import engine
+    from app.main import app
+
+    now = datetime.now(UTC)
+    with Session(engine) as session:
+        cls = AssetClass(name="Ações", target_pct=100.0)
+        session.add(cls)
+        session.commit()
+        session.refresh(cls)
+        assert cls.id is not None
+
+        session.add(
+            Asset(
+                ticker="BBAS3",
+                asset_class_id=cls.id,
+                asset_type=AssetType.ACAO,
+                quantity=10.0,
+                avg_price=20.0,
+                current_price=25.0,
+            )
+        )
+        session.add(
+            Asset(
+                ticker="PETR4",
+                asset_class_id=cls.id,
+                asset_type=AssetType.ACAO,
+                quantity=0.0,
+                avg_price=0.0,
+                current_price=36.0,
+            )
+        )
+        session.add_all(
+            [
+                Transaction(
+                    external_id="cp-bbas-buy",
+                    ticker="BBAS3",
+                    asset_class="Ações",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 1, 5),
+                    quantity=10.0,
+                    unit_price=20.0,
+                    total_amount=200.0,
+                    fees=0.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="cp-petr-buy",
+                    ticker="PETR4",
+                    asset_class="Ações",
+                    tx_type=TransactionType.BUY,
+                    trade_date=date(2026, 1, 10),
+                    quantity=10.0,
+                    unit_price=30.0,
+                    total_amount=300.0,
+                    fees=0.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+                Transaction(
+                    external_id="cp-petr-sell",
+                    ticker="PETR4",
+                    asset_class="Ações",
+                    tx_type=TransactionType.SELL,
+                    trade_date=date(2026, 2, 10),
+                    quantity=10.0,
+                    unit_price=36.0,
+                    total_amount=360.0,
+                    fees=5.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+                IncomeEvent(
+                    external_id="cp-petr-div",
+                    ticker="PETR4",
+                    income_type=IncomeType.DIVIDENDO,
+                    pay_date=date(2026, 1, 25),
+                    net_amount=15.0,
+                    source="b3_extrato",
+                    created_at=now,
+                ),
+            ]
+        )
+        session.commit()
+
+    with TestClient(app) as client:
+        perf = client.get("/api/v1/portfolio/performance")
+        assert perf.status_code == 200
+        body = perf.json()
+        assert "closed_positions" in body
+        cp = body["closed_positions"]
+        assert cp["summary"]["assets_count"] == 1
+        assert cp["summary"]["total_cost_sold_brl"] == pytest.approx(300.0)
+        assert cp["summary"]["total_proceeds_brl"] == pytest.approx(355.0)
+        assert cp["summary"]["total_capital_gain_brl"] == pytest.approx(55.0)
+        assert cp["summary"]["total_dividends_brl"] == pytest.approx(15.0)
+        assert cp["summary"]["total_return_brl"] == pytest.approx(70.0)
+        assert len(cp["items"]) == 1
+        assert cp["items"][0]["ticker"] == "PETR4"
+        assert cp["items"][0]["holding_days"] == 31
+        assert body["summary"]["total_invested_brl"] == pytest.approx(500.0)

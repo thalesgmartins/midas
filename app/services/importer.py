@@ -1436,8 +1436,7 @@ def _reconcile_rv_assets_from_b3_txs(
             if existing.divisible:
                 continue
             existing.quantity = pos.quantity
-            if pos.quantity > 0 and pos.avg_price > 0:
-                existing.avg_price = pos.avg_price
+            existing.avg_price = pos.avg_price if pos.quantity > 0 else 0.0
             existing.price_updated_at = now
             session.add(existing)
             continue

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from dataclasses import dataclass
+from typing import Self
 from urllib.parse import quote
 
 import httpx
@@ -68,6 +70,35 @@ class MidasAPIClient:
         """
         self._cfg = cfg or MidasClientConfig.from_env()
         self._transport = transport
+        self._client: httpx.Client | None = None
+        self._client_lock = threading.Lock()
+
+    def _get_client(self) -> httpx.Client:
+        with self._client_lock:
+            if self._client is None or self._client.is_closed:
+                self._client = httpx.Client(
+                    timeout=self._cfg.timeout_seconds,
+                    transport=self._transport,
+                )
+            return self._client
+
+    def close(self) -> None:
+        """Fecha o cliente HTTP persistente quando aberto."""
+        with self._client_lock:
+            if self._client is not None and not self._client.is_closed:
+                self._client.close()
+            self._client = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        client = getattr(self, "_client", None)
+        if client is not None and not getattr(client, "is_closed", True):
+            client.close()
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
@@ -104,17 +135,14 @@ class MidasAPIClient:
             headers["Content-Type"] = "application/json"
 
         try:
-            with httpx.Client(
-                timeout=self._cfg.timeout_seconds,
-                transport=self._transport,
-            ) as client:
-                resp = client.request(
-                    method=method,
-                    url=url,
-                    params=params,
-                    headers=headers,
-                    content=content,
-                )
+            client = self._get_client()
+            resp = client.request(
+                method=method,
+                url=url,
+                params=params,
+                headers=headers,
+                content=content,
+            )
         except httpx.HTTPError as exc:
             logger.error("Erro de comunicação com a API do Midas em %s.", path)
             raise MidasAPIError(
@@ -336,10 +364,14 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
 
     @mcp.tool()
     def midas_portfolio_performance() -> dict[str, object]:
-        """Retorna performance consolidada estilo Ward (XIRR, TWR cotas e renda).
+        """Retorna performance consolidada estilo Ward (XIRR, TWR, renda e encerradas).
+
+        Inclui o bloco ``closed_positions`` (``summary`` agregado e lista
+        ``items`` de posições totalmente liquidadas apuradas pelo ledger).
 
         Returns:
-            Lucro total, aportes líquidos, auditorias XIRR/TWR/Drawdown e cotas.
+            Lucro total, aportes líquidos, auditorias XIRR/TWR/Drawdown, cotas e
+            posições encerradas.
         """
         return api.request_json("GET", "/api/v1/portfolio/performance")
 
@@ -402,6 +434,16 @@ def build_mcp_server(client: MidasAPIClient | None = None) -> MCPServer:
         if ticker and ticker.strip():
             params["ticker"] = ticker.strip().upper()
         return api.request_json("GET", "/api/v1/ledger/income", params=params)
+
+    @mcp.tool()
+    def midas_daily_briefing() -> dict[str, object]:
+        """Retorna o briefing diário mais recente da carteira gerado por IA.
+
+        Returns:
+            ``has_briefing`` e os campos ``ref_date``, ``summary_md``,
+            ``highlights``, ``provider``, ``model`` e ``sent_telegram``.
+        """
+        return api.request_json("GET", "/api/v1/portfolio/briefing")
 
     return mcp
 

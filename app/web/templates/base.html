@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Midas{% endblock %}</title>
-  <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg?v=2">
+  <link rel="icon" type="image/svg+xml" href="{{ asset_url('/static/images/favicon.svg') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/css/tailwind.min.css?v=3">
+  <link rel="stylesheet" href="{{ asset_url('/static/css/tailwind.min.css') }}">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
   <script>try{if(localStorage.getItem("midas_privacy")==="1")document.documentElement.classList.add("pc-privacy");}catch(e){}</script>
-  <link rel="stylesheet" href="/static/css/midas.css?v=9">
+  <link rel="stylesheet" href="{{ asset_url('/static/css/midas.css') }}">
   <script src="/static/js/htmx.min.js"></script>
-  <script src="/static/js/midas.js?v=7" defer></script>
+  <script src="{{ asset_url('/static/js/midas.js') }}" defer></script>
 </head>
 <body class="bg-ink text-offwhite font-sans antialiased min-h-screen flex">
   <div id="htmx-progress" class="pc-htmx-bar" aria-hidden="true"></div>
@@ -21,14 +21,19 @@
 
   <!-- Sidebar Fixa -->
   <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-60 bg-surface border-r border-white/[0.08] flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200">
-    <div class="h-16 px-5 flex items-center gap-3 border-b border-white/[0.08]">
+    <div class="h-16 px-5 flex items-center justify-between gap-2 border-b border-white/[0.08]">
       <a href="/" class="flex items-center gap-3 min-w-0">
-        <img src="/static/images/midas-logo.svg?v=2" alt="Midas" class="w-8 h-8 shrink-0">
+        <img src="{{ asset_url('/static/images/midas-logo-32.svg') }}" alt="Midas" class="w-8 h-8 shrink-0">
         <div class="min-w-0">
           <span class="pc-display font-bold tracking-wide text-offwhite text-xl leading-none block">MIDAS</span>
-          <span class="text-[11px] text-muted block mt-0.5">Copiloto de Carteira</span>
+          <span class="text-[11px] text-muted block mt-0.5">Auditoria de Patrimônio</span>
         </div>
       </a>
+      <button id="sidebar-close-btn" type="button"
+              aria-label="Fechar menu"
+              class="lg:hidden pc-tap-target inline-flex items-center justify-center bg-deep hover:bg-hero border border-white/[0.10] text-muted hover:text-offwhite shrink-0">
+        <i class="mdi mdi-close text-base leading-none"></i>
+      </button>
     </div>
 
     <nav class="flex-1 px-3 py-5 space-y-6 text-sm overflow-y-auto">
@@ -70,7 +75,7 @@
 
     <div class="p-4 border-t border-white/[0.08]">
       <button hx-post="/cotacoes/atualizar" hx-target="#quote-msg" hx-indicator="#quote-spin"
-              class="w-full flex items-center justify-center gap-2 bg-hero hover:bg-white/[0.04] border border-white/[0.12] text-offwhite px-3 py-2 text-xs font-medium transition-colors">
+              class="w-full pc-tap-target flex items-center justify-center gap-2 bg-hero hover:bg-white/[0.04] border border-white/[0.12] text-offwhite px-3 py-2 text-xs font-medium transition-colors">
         <i class="mdi mdi-refresh text-sage text-sm leading-none"></i>
         <span>Atualizar cotações</span>
       </button>

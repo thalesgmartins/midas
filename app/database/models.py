@@ -319,3 +319,16 @@ class DecisionSnapshot(SQLModel, table=True):
     portfolio_sharpe_at_trade: float | None = None
     expected_dy_pct: float | None = None
     created_at: datetime
+
+
+class DailyBriefing(SQLModel, table=True):
+    """Briefing diário da carteira gerado por IA pós-fechamento ou sob demanda."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    ref_date: date = Field(index=True, unique=True)
+    summary_md: str
+    highlights_json: str = "[]"
+    provider: str = ""
+    model: str = ""
+    sent_telegram: bool = False
+    created_at: datetime

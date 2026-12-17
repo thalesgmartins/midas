@@ -210,7 +210,8 @@ def build_performance_report(session: Session) -> dict[str, object]:
 
     Convenção contábil de fluxos (sem dupla contagem de proventos reinvestidos):
     - ``BUY`` e ``DEPOSIT``: fluxo negativo ``-(total_amount + fees)``.
-    - ``SELL`` e ``WITHDRAW``: fluxo positivo ``+(total_amount - fees)``.
+    - ``SELL`` e ``WITHDRAW``: fluxo positivo líquido ``+(total_amount - fees)``,
+      assumindo ``total_amount`` bruto e taxas/IR separados em ``fees``.
     - ``IncomeEvent``: fluxo positivo ``+net_amount``.
     - Patrimônio atual hoje: fluxo terminal positivo ``+total_value``.
     - Lucro total: ``patrimonio + resgates + proventos - aportes`` (``None``
