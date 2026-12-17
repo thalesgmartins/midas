@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.18.0](https://github.com/thalesgmartins/midas/compare/v0.17.3...v0.18.0) (2026-12-17)
+
+
+### Features
+
+* **carteira:** adicionar seção Posições Encerradas estilo Ward no rodapé de /estatisticas e API v1 ([7df2a50](https://github.com/thalesgmartins/midas/commit/7df2a505d7185aafebccae80f6c362f531a42d6f))
+* **sprint-7:** correções de cálculo/concorrência, polimento visual/branding e integração IA via colab-manager ([26c1f77](https://github.com/thalesgmartins/midas/commit/26c1f77f1646aab529618b414bcd17bdbb0f9499))
+
 ## [0.17.3](https://github.com/thalesgmartins/midas/compare/v0.17.2...v0.17.3) (2026-12-16)
 
 
