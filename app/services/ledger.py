@@ -436,16 +436,17 @@ def classify_pluggy_transaction(
     unit_val = _to_float(raw_tx.get("value"))
     amount = _to_float(raw_tx.get("amount"))
     net_amount = _to_float(raw_tx.get("netAmount"))
-    effective_amount = abs(
-        net_amount if net_amount is not None and net_amount != 0 else (amount or 0.0)
-    )
-
     is_income_type = tx_type_upper in _INCOME_TX_TYPES
     is_income_desc = (qty is None or qty == 0.0) and any(
         term in desc_folded for term in _INCOME_DESC_TERMS
     )
     if is_income_type or is_income_desc:
-        if effective_amount <= 0:
+        income_val = abs(
+            net_amount
+            if net_amount is not None and net_amount != 0
+            else (amount or 0.0)
+        )
+        if income_val <= 0:
             return None
         if meta.pluggy_subtype == "REAL_ESTATE_FUND" or "rendimento" in desc_folded:
             inc_type = IncomeType.RENDIMENTO_FII
@@ -458,20 +459,38 @@ def classify_pluggy_transaction(
             ticker=meta.ticker,
             income_type=inc_type,
             pay_date=tx_date,
-            net_amount=round(effective_amount, 2),
+            net_amount=round(income_val, 2),
             notes=desc_raw or tx_type_upper,
         )
+
+    def _resolve_gross_trade_amount(
+        raw_gross: float | None,
+        raw_net: float | None,
+        tx_fees: float,
+        is_exit: bool,
+    ) -> float:
+        g_val = abs(raw_gross) if raw_gross is not None and raw_gross != 0 else 0.0
+        n_val = abs(raw_net) if raw_net is not None and raw_net != 0 else 0.0
+        if tx_fees > 0:
+            if is_exit:
+                if g_val > 0 and (n_val == 0.0 or g_val >= n_val - 1e-6):
+                    if n_val > 0 and abs(g_val - n_val) < 1e-6:
+                        return round(n_val + tx_fees, 2)
+                    return round(g_val, 2)
+                if n_val > 0:
+                    return round(n_val + tx_fees, 2)
+            elif g_val > 0:
+                return round(g_val, 2)
+        return round(g_val if g_val > 0 else n_val, 2)
 
     if meta.divisible:
         if tx_type_upper not in ("BUY", "SELL"):
             return None
         fees = _sum_expenses(raw_tx.get("expenses"), _RF_FEE_KEYS)
-        mapped = (
-            TransactionType.DEPOSIT
-            if tx_type_upper == "BUY"
-            else TransactionType.WITHDRAW
-        )
-        if effective_amount <= 0:
+        is_exit = tx_type_upper == "SELL"
+        gross_rf = _resolve_gross_trade_amount(amount, net_amount, fees, is_exit)
+        mapped = TransactionType.WITHDRAW if is_exit else TransactionType.DEPOSIT
+        if gross_rf <= 0:
             return None
         return PluggyNormalizedTx(
             external_id=external_id,
@@ -481,7 +500,7 @@ def classify_pluggy_transaction(
             trade_date=tx_date,
             quantity=0.0,
             unit_price=0.0,
-            total_amount=round(effective_amount, 2),
+            total_amount=gross_rf,
             fees=fees,
             notes=desc_raw,
         )
@@ -491,13 +510,15 @@ def classify_pluggy_transaction(
     if qty is None or qty <= 0:
         return None
     fees = _sum_expenses(raw_tx.get("expenses"), _RV_FEE_KEYS)
+    is_exit = tx_type_upper == "SELL"
+    effective_gross = _resolve_gross_trade_amount(amount, net_amount, fees, is_exit)
     price = (
         unit_val
         if unit_val is not None and unit_val > 0
-        else (effective_amount / qty if effective_amount > 0 else 0.0)
+        else (effective_gross / qty if effective_gross > 0 else 0.0)
     )
-    gross_total = effective_amount if effective_amount > 0 else round(qty * price, 2)
-    mapped = TransactionType.BUY if tx_type_upper == "BUY" else TransactionType.SELL
+    gross_total = effective_gross if effective_gross > 0 else round(qty * price, 2)
+    mapped = TransactionType.SELL if is_exit else TransactionType.BUY
     return PluggyNormalizedTx(
         external_id=external_id,
         ticker=meta.ticker,
@@ -543,22 +564,50 @@ def _latest_price_up_to(
 
 def _accrue_rf_for_day(
     state: _RebuildState,
-    cdi_rate: float,
+    ref_date: date,
+    cdi_rate: float | None,
+    ipca_by_ym: dict[tuple[int, int], float] | None = None,
+    latest_ipca: float = 0.0,
 ) -> None:
-    if cdi_rate == 0.0 or not math.isfinite(cdi_rate):
-        return
+    is_bday = benchmarks.is_b3_business_day(ref_date)
     for ticker, bal in list(state.rf_balance.items()):
         if bal <= 0:
             continue
         asset = state.assets_by_ticker.get(ticker)
+        indexer = (asset.rf_indexer or "CDI").strip().upper() if asset else "CDI"
         rate_pct = (
             asset.rf_rate_pct
-            if asset is not None
-            and asset.rf_rate_pct is not None
-            and asset.rf_rate_pct > 0
-            else 100.0
+            if asset is not None and asset.rf_rate_pct is not None
+            else None
         )
-        factor = rate_pct / 100.0
+        if indexer == "PRE":
+            if is_bday and rate_pct is not None and rate_pct > 0:
+                daily_factor = (1.0 + rate_pct / 100.0) ** (
+                    1.0 / benchmarks.TRADING_DAYS_YEAR
+                )
+                state.rf_balance[ticker] = max(0.0, bal * daily_factor)
+            continue
+        if indexer == "IPCA":
+            if is_bday and rate_pct is not None and rate_pct >= 0:
+                ym = (ref_date.year, ref_date.month)
+                monthly_ipca = (
+                    ipca_by_ym[ym]
+                    if ipca_by_ym is not None and ym in ipca_by_ym
+                    else latest_ipca
+                )
+                du_month = benchmarks._month_business_day_count(
+                    ref_date.year, ref_date.month
+                )
+                ipca_factor = (1.0 + monthly_ipca) ** (1.0 / du_month)
+                real_factor = (1.0 + rate_pct / 100.0) ** (
+                    1.0 / benchmarks.TRADING_DAYS_YEAR
+                )
+                state.rf_balance[ticker] = max(0.0, bal * ipca_factor * real_factor)
+            continue
+        if cdi_rate is None or cdi_rate == 0.0 or not math.isfinite(cdi_rate):
+            continue
+        effective_pct = rate_pct if rate_pct is not None and rate_pct > 0 else 100.0
+        factor = effective_pct / 100.0
         state.rf_balance[ticker] = max(0.0, bal * (1.0 + factor * cdi_rate))
 
 
@@ -736,6 +785,9 @@ def rebuild_portfolio_snapshots(
             trading_dates.add(pt.ref_date)
 
     cdi_rates = dict(benchmarks.load_cached_daily_rates(session, benchmarks.CDI_TICKER))
+    ipca_rates_list = benchmarks.load_cached_monthly_ipca_rates(session)
+    ipca_by_ym = {(dt.year, dt.month): r for dt, r in ipca_rates_list}
+    latest_ipca = ipca_rates_list[-1][1] if ipca_rates_list else 0.0
 
     txs_by_date: dict[date, list[Transaction]] = defaultdict(list)
     for tx in txs:
@@ -747,7 +799,17 @@ def rebuild_portfolio_snapshots(
         if inc.pay_date <= today:
             incomes_by_date[inc.pay_date].append(inc)
 
-    timeline = sorted(trading_dates | {d for d in event_dates if d <= today} | {today})
+    has_pre_or_ipca_rf = any(
+        a.divisible and (a.rf_indexer or "").strip().upper() in ("PRE", "IPCA")
+        for a in assets_by_ticker.values()
+    )
+    rf_bdays: set[date] = set()
+    if has_pre_or_ipca_rf and first_date < today:
+        rf_bdays = set(benchmarks._business_days_after(first_date, today))
+
+    timeline = sorted(
+        trading_dates | rf_bdays | {d for d in event_dates if d <= today} | {today}
+    )
     existing_snaps = {
         snap.ref_date: snap for snap in session.exec(select(PortfolioSnapshot)).all()
     }
@@ -767,8 +829,13 @@ def rebuild_portfolio_snapshots(
     written = 0
 
     for day in timeline:
-        if day in cdi_rates:
-            _accrue_rf_for_day(state, cdi_rates[day])
+        _accrue_rf_for_day(
+            state,
+            day,
+            cdi_rates.get(day),
+            ipca_by_ym=ipca_by_ym,
+            latest_ipca=latest_ipca,
+        )
 
         buys_d, deposits_d, sells_d, withdraws_d, amort_d = _apply_day_transactions(
             state, txs_by_date.get(day, ())

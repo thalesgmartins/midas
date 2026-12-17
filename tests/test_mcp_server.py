@@ -121,6 +121,7 @@ def test_mcp_server_exposes_all_readonly_tools_and_routes_calls() -> None:
         "midas_ledger_transactions",
         "midas_ledger_reconciliation",
         "midas_ledger_income",
+        "midas_daily_briefing",
     }
     assert health_out["ok"] is True
     assert recorded[0][0] == "GET"

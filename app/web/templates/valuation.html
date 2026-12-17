@@ -20,7 +20,7 @@
         {% endif %}
       </div>
       <button hx-post="/valuation/atualizar" hx-target="#fund-msg" hx-indicator="#fund-spin"
-              class="pc-tap-target inline-flex items-center gap-2 bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-4 py-2.5 text-sm font-medium transition-colors">
+              class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-4 py-2.5 text-sm transition-colors">
         <i class="mdi mdi-cloud-download-outline text-base leading-none"></i>
         <span>Atualizar fundamentos</span>
       </button>
@@ -81,7 +81,7 @@
   </section>
 
   <!-- Guia Rápido dos Métodos -->
-  <details class="bg-surface border border-white/[0.08] rounded-2xl p-4 mb-6 group">
+  <details class="pc-frame p-4 mb-6 group">
     <summary class="cursor-pointer text-xs font-medium text-offwhite flex items-center justify-between list-none">
       <span class="flex items-center gap-2">
         <i class="mdi mdi-help-circle-outline text-marine text-base"></i>
@@ -152,7 +152,7 @@
 
   <!-- Tabela de Ações: Graham, Bazin, Lynch/PEG -->
   {% if v.stocks %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-4 sm:p-6 mb-6 min-w-0" data-quick-group="valuation" data-group-class="Ações">
+  <section class="pc-frame p-4 sm:p-6 mb-6 min-w-0" data-quick-group="valuation" data-group-class="Ações">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-domain text-marine"></i>
@@ -183,7 +183,7 @@
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
-              <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-marine/20 text-marine font-normal">manual</span>
+              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-deep border border-white/[0.12] text-offwhite font-normal">manual</span>
             {% endif %}
             {% if r.risk_flags|length == 1 %}
               <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">1 alerta</span>
@@ -229,15 +229,15 @@
           <td class="py-3 text-right num text-sage"><span data-sensitive>{{ r.est_monthly_income|brl }}</span></td>
           <td class="py-3 pl-4">
             {% if r.status == 'barato' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-sage/15 text-sage font-medium">Barato</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-sage/15 text-sage font-medium">Barato</span>
             {% elif r.status == 'justo' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-marine/20 text-marine font-medium">Justo</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-deep border border-white/[0.12] text-offwhite font-medium">Justo</span>
             {% elif r.status == 'alerta' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-medium">Alerta (trap)</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-rose-500/15 text-rose-400 font-medium">Alerta (trap)</span>
             {% elif r.status == 'caro' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-medium">Acima do teto</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-rose-500/15 text-rose-400 font-medium">Acima do teto</span>
             {% else %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-white/[0.06] text-muted">Sem dados</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-white/[0.06] text-muted">Sem dados</span>
             {% endif %}
           </td>
         </tr>
@@ -254,7 +254,7 @@
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="font-semibold text-sm text-offwhite">{{ r.ticker }}</span>
               {% if r.using_manual_ceiling %}
-                <span class="pc-tag px-1.5 py-0.5 bg-marine/20 text-marine">manual</span>
+                <span class="pc-tag px-1.5 py-0.5 bg-deep border border-white/[0.12] text-offwhite">manual</span>
               {% endif %}
               {% if r.risk_flags|length >= 2 %}
                 <span class="pc-tag px-1.5 py-0.5 bg-rose-500/15 text-rose-400">{{ r.risk_flags|length }} alertas · trap</span>
@@ -304,7 +304,7 @@
 
   <!-- Tabela de FIIs: P/VP + Yield Alvo -->
   {% if v.fiis %}
-  <section class="bg-surface border border-white/[0.08] rounded-2xl p-4 sm:p-6 mb-6 min-w-0" data-quick-group="valuation" data-group-class="FIIs">
+  <section class="pc-frame p-4 sm:p-6 mb-6 min-w-0" data-quick-group="valuation" data-group-class="FIIs">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
       <h2 class="text-sm font-semibold text-offwhite flex items-center gap-2">
         <i class="mdi mdi-office-building-outline text-sage"></i>
@@ -333,7 +333,7 @@
           <td class="py-3 pr-3 font-semibold text-offwhite">
             {{ r.ticker }}
             {% if r.using_manual_ceiling %}
-              <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-marine/20 text-marine font-normal">manual</span>
+              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-deep border border-white/[0.12] text-offwhite font-normal">manual</span>
             {% endif %}
             {% if r.risk_flags|length == 1 %}
               <span class="ml-1 pc-tag pc-tip px-1.5 py-0.5 bg-amber-400/15 text-amber-400 num font-normal" tabindex="0" data-tip="{{ r.risk_flags|join(' · ') }}" data-tip-pos="right">1 alerta</span>
@@ -372,15 +372,15 @@
           <td class="py-3 text-right num text-sage"><span data-sensitive>{{ r.est_monthly_income|brl }}</span></td>
           <td class="py-3 pl-4">
             {% if r.status == 'barato' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-sage/15 text-sage font-medium">Barato</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-sage/15 text-sage font-medium">Barato</span>
             {% elif r.status == 'justo' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-marine/20 text-marine font-medium">Justo</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-deep border border-white/[0.12] text-offwhite font-medium">Justo</span>
             {% elif r.status == 'alerta' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-medium">Alerta (trap)</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-rose-500/15 text-rose-400 font-medium">Alerta (trap)</span>
             {% elif r.status == 'caro' %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-medium">Acima do teto</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-rose-500/15 text-rose-400 font-medium">Acima do teto</span>
             {% else %}
-              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-white/[0.06] text-muted">Sem dados</span>
+              <span class="pc-tag px-2.5 py-0.5 bg-white/[0.06] text-muted">Sem dados</span>
             {% endif %}
           </td>
         </tr>
@@ -396,7 +396,7 @@
           <div>
             <span class="font-semibold text-sm text-offwhite">{{ r.ticker }}</span>
             {% if r.using_manual_ceiling %}
-              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-marine/20 text-marine">manual</span>
+              <span class="ml-1 pc-tag px-1.5 py-0.5 bg-deep border border-white/[0.12] text-offwhite">manual</span>
             {% endif %}
             <div class="text-[11px] text-muted mt-0.5">
               Atual <span class="num text-offwhite">{{ r.current_price|brl }}</span> · Teto <span class="num text-offwhite">{{ r.effective_ceiling|brl }}</span>

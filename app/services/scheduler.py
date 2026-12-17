@@ -9,11 +9,14 @@ from sqlmodel import Session
 
 from app.core import config
 from app.services import (
+    ai_provider,
     analytics,
     benchmarks,
+    briefing,
     events,
     fundamentals,
     jobs,
+    performance,
     pluggy,
     pluggy_sync,
     quotes,
@@ -107,6 +110,8 @@ def run_quotes_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
     """
     updated, failed = quotes.update_quotes(session)
     rf_updated = benchmarks.update_fixed_income_balances(session)
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
     on_progress(updated + rf_updated, updated + rf_updated + len(failed))
     if updated == 0 and rf_updated == 0 and failed:
         tickers_preview = ", ".join(failed[:5])
@@ -131,6 +136,8 @@ def run_rf_recalc_job(session: Session, on_progress: jobs.ProgressCallback) -> s
         Resumo da atualização de renda fixa.
     """
     updated = benchmarks.update_fixed_income_balances(session)
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
     on_progress(1, 1)
     if updated == 0:
         return "Nenhum ativo RF elegível atualizado (verifique indexador CDI/data)."
@@ -178,6 +185,8 @@ def run_risk_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
         Resultado da operação.
     """
     updated, failed = analytics.update_price_history(session)
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
     on_progress(updated, updated + len(failed))
     msg = f"Histórico atualizado para {updated} ativos."
     return f"{msg} Sem dados: {len(failed)}" if failed else msg
@@ -216,6 +225,52 @@ def run_events_job(session: Session, on_progress: jobs.ProgressCallback) -> str:
     return f"{msg} ({notified} alertas enviados)." if notified else f"{msg}."
 
 
+def run_events_ai_batch_job(
+    session: Session,
+    on_progress: jobs.ProgressCallback,
+) -> str:
+    """Sincroniza eventos CVM/FNet e resume pendentes em lote via IA.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        on_progress: Callback de progresso (concluído, total).
+
+    Returns:
+        Resumo dos eventos sincronizados, resumidos e alertados.
+    """
+    created, notified_sync = events.sync_cvm_events(session)
+    batch = events.summarize_pending_events_batch(session)
+    on_progress(1, 1)
+    total_notified = notified_sync + batch["notified"]
+    return (
+        f"Lote CVM/IA: +{created} novos, {batch['summarized']}/{batch['pending']} "
+        f"resumidos ({total_notified} alertas)."
+    )
+
+
+def run_daily_briefing_job(
+    session: Session,
+    on_progress: jobs.ProgressCallback,
+) -> str:
+    """Gera e persiste o briefing diário da carteira via IA pós-fechamento.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        on_progress: Callback de progresso (concluído, total).
+
+    Returns:
+        Mensagem resumida indicando provedor/modelo ou motivo de omissão.
+    """
+    row = briefing.generate_daily_briefing(session, send_telegram=True)
+    on_progress(1, 1)
+    if row is None:
+        return "Briefing diário não gerado (IA indisponível ou resposta vazia)."
+    tg = " · Telegram enviado" if row.sent_telegram else ""
+    return (
+        f"Briefing {row.ref_date.strftime('%d/%m')} ({row.provider}/{row.model}){tg}."
+    )
+
+
 _DAILY_JOBS: tuple[tuple[str, int, jobs.JobFn, str], ...] = (
     (
         "fundamentals",
@@ -247,7 +302,52 @@ _DAILY_JOBS: tuple[tuple[str, int, jobs.JobFn, str], ...] = (
         run_pluggy_sync_job,
         "Sincronização diária Open Finance (Pluggy)...",
     ),
+    (
+        "daily_briefing",
+        55,
+        run_daily_briefing_job,
+        "Gerando briefing diário da carteira (IA)...",
+    ),
 )
+
+_EVENTS_AI_BATCH_HOURS: tuple[int, ...] = (12, 18)
+
+
+def trigger_intraday_ai_batch(
+    now: datetime,
+    last_run_by_window: dict[str, date],
+) -> str | None:
+    """Dispara o batch de resumos CVM/FIIs às 12:00 e 18:00 BRT em dias úteis.
+
+    Args:
+        now: Instante atual com fuso horário.
+        last_run_by_window: Mapa mutável ``window_key -> última data executada``.
+
+    Returns:
+        Chave da janela disparada (``events_ai_12h``/``events_ai_18h``) ou ``None``.
+    """
+    if not ai_provider.is_ai_enabled():
+        return None
+    local = now.astimezone(BRT)
+    today = local.date()
+    if local.weekday() >= 5 or is_b3_holiday(today):
+        return None
+    if local.hour not in _EVENTS_AI_BATCH_HOURS:
+        return None
+
+    window_key = f"events_ai_{local.hour}h"
+    if last_run_by_window.get(window_key) == today:
+        return None
+    if jobs.get_state("events_ai").status == "running":
+        return None
+
+    last_run_by_window[window_key] = today
+    jobs.trigger(
+        "events_ai",
+        run_events_ai_batch_job,
+        f"Batch CVM/FIIs + IA ({local.hour:02d}h BRT)...",
+    )
+    return window_key
 
 
 def trigger_next_daily_job(
@@ -282,6 +382,8 @@ def trigger_next_daily_job(
             not config.is_pluggy_enabled() or pluggy.resolve_item_id() is None
         ):
             continue
+        if job_name == "daily_briefing" and not ai_provider.is_ai_enabled():
+            continue
         if local.hour == 19 and local.minute < min_minute:
             continue
         last_run_by_job[job_name] = today
@@ -294,6 +396,7 @@ async def scheduler_loop() -> None:
     """Loop periódico iniciado no lifespan do FastAPI."""
     last_quotes_slot: tuple[date, int] | None = None
     last_daily_run: dict[str, date] = {}
+    last_window_run: dict[str, date] = {}
 
     logger.info(
         "Agendador automático do Midas iniciado (cotações a cada 15 min no pregão)."
@@ -314,6 +417,7 @@ async def scheduler_loop() -> None:
                         "Atualização automática de cotações...",
                     )
 
+            trigger_intraday_ai_batch(now, last_window_run)
             trigger_next_daily_job(now, last_daily_run)
         except Exception:
             logger.exception("Erro no ciclo do agendador automático")

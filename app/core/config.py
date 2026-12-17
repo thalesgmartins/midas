@@ -45,6 +45,16 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 
+# Provedor de IA local/batch via colab-manager (Ollama / OpenAI-compatible)
+COLAB_MANAGER_URL = os.getenv("COLAB_MANAGER_URL", "").strip().rstrip("/")
+COLAB_MANAGER_API_KEY = os.getenv("COLAB_MANAGER_API_KEY", "").strip()
+COLAB_MANAGER_PRESET = os.getenv("COLAB_MANAGER_PRESET", "midas-batch-l4").strip()
+COLAB_MANAGER_MODEL = os.getenv("COLAB_MANAGER_MODEL", "qwen3:14b").strip()
+COLAB_MANAGER_LLM_BASE_URL = (
+    os.getenv("COLAB_MANAGER_LLM_BASE_URL", "").strip().rstrip("/")
+)
+COLAB_MANAGER_TIMEOUT_SEC = int(os.getenv("COLAB_MANAGER_TIMEOUT_SEC", "600"))
+
 # Integracao Open Finance via Pluggy / Meu Pluggy
 PLUGGY_API_BASE_URL = os.getenv("PLUGGY_API_BASE_URL", "https://api.pluggy.ai").rstrip(
     "/"

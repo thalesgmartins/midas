@@ -13,13 +13,14 @@
       </p>
     </div>
     <div class="flex items-center gap-3">
+      <span id="risk-spin" class="htmx-indicator text-xs text-muted">Atualizando 2 anos na B3...</span>
       <div id="risk-msg">
         {% if recent_jobs and recent_jobs.get('risk') %}
           {% with job = recent_jobs.get('risk') %}{% include "partials/job_status.html" %}{% endwith %}
         {% endif %}
       </div>
-      <button hx-post="/risco/atualizar" hx-target="#risk-msg"
-              class="pc-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-sm">
+      <button hx-post="/risco/atualizar" hx-target="#risk-msg" hx-indicator="#risk-spin"
+              class="pc-btn-primary pc-tap-target inline-flex items-center gap-2 px-4 py-2.5 text-sm">
         <i class="mdi mdi-history text-base leading-none"></i>
         <span>Atualizar histórico (2 anos)</span>
       </button>

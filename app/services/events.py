@@ -2,6 +2,7 @@
 
 import csv
 import html as html_lib
+import importlib
 import io
 import logging
 import re
@@ -19,13 +20,10 @@ import orjson
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
-from app.core.config import (
-    GEMINI_API_KEY,
-    GEMINI_MODEL,
-    TELEGRAM_BOT_TOKEN,
-    TELEGRAM_CHAT_ID,
-)
+from app.core import config
+from app.core.config import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 from app.database.models import Asset, MarketEvent, WatchlistAsset
+from app.services import ai_provider
 
 logger = logging.getLogger(__name__)
 
@@ -252,65 +250,151 @@ def notify_telegram(event: MarketEvent) -> bool:
         return False
 
 
-def summarize_event_with_ai(event: MarketEvent) -> tuple[str, str] | None:
-    """Gera resumo objetivo e sentimento via Gemini REST API (opcional).
+_SCRIPT_STYLE_RE = re.compile(
+    r"<(script|style)\b[^>]*>.*?</\1>", flags=re.IGNORECASE | re.DOTALL
+)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _clean_extracted_text(text: str, max_chars: int) -> str:
+    collapsed = " ".join((text or "").split())
+    return collapsed[:max_chars] if max_chars > 0 else collapsed
+
+
+def extract_document_text(raw: bytes, max_chars: int = 12000) -> str:
+    """Extrai texto limpo de documentos CVM/FNet (PDF, ZIP, XML, HTML ou texto).
+
+    Para PDFs, utiliza ``pypdf`` opcionalmente quando instalado no ambiente;
+    para XML/HTML/ZIP utiliza apenas a biblioteca padrão do Python.
+
+    Args:
+        raw: Conteúdo binário bruto do documento.
+        max_chars: Quantidade máxima de caracteres retornados.
 
     Returns:
-        Tupla ``(sentimento, resumo)`` ou ``None`` sem ``GEMINI_API_KEY``.
+        Texto normalizado (limitado a ``max_chars``) ou ``""`` se não legível.
+    """
+    if not raw or max_chars <= 0:
+        return ""
+    stripped = raw.lstrip()
+
+    if raw.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                names = [n for n in zf.namelist() if not n.endswith("/")]
+                for ext in (".pdf", ".html", ".htm", ".xml", ".txt"):
+                    match = next((n for n in names if n.lower().endswith(ext)), None)
+                    if match is not None:
+                        extracted = extract_document_text(
+                            zf.read(match), max_chars=max_chars
+                        )
+                        if extracted:
+                            return extracted
+        except (zipfile.BadZipFile, OSError):
+            logger.debug("Arquivo ZIP inválido ao extrair texto de documento.")
+        return ""
+
+    if stripped.startswith(b"%PDF"):
+        try:
+            pypdf_mod = importlib.import_module("pypdf")
+            reader = pypdf_mod.PdfReader(io.BytesIO(raw))
+            chunks: list[str] = []
+            acc_len = 0
+            for page in reader.pages:
+                page_txt = page.extract_text() or ""
+                if page_txt:
+                    chunks.append(page_txt)
+                    acc_len += len(page_txt)
+                if acc_len >= max_chars * 2:
+                    break
+            return _clean_extracted_text("\n".join(chunks), max_chars)
+        except ImportError:
+            logger.debug("pypdf não instalado; ignorando extração de PDF binário.")
+            return ""
+        except (OSError, ValueError, RuntimeError) as exc:
+            logger.debug("Falha ao ler PDF com pypdf: %s", exc)
+            return ""
+
+    text_decoded = raw.decode("utf-8", errors="replace")
+    lower_head = stripped[:250].lower()
+    if lower_head.startswith((b"<?xml", b"<")) or "<html" in lower_head.decode(
+        "latin-1", errors="ignore"
+    ):
+        if lower_head.startswith(b"<?xml") or (
+            lower_head.startswith(b"<")
+            and not lower_head.startswith((b"<!doctype html", b"<html"))
+        ):
+            try:
+                root = ET.fromstring(text_decoded)
+                parts = [
+                    elem.text.strip()
+                    for elem in root.iter()
+                    if elem.text and elem.text.strip()
+                ]
+                if parts:
+                    return _clean_extracted_text(" ".join(parts), max_chars)
+            except ET.ParseError:
+                pass
+        no_scripts = _SCRIPT_STYLE_RE.sub(" ", text_decoded)
+        plain = html_lib.unescape(_HTML_TAG_RE.sub(" ", no_scripts))
+        return _clean_extracted_text(plain, max_chars)
+
+    return _clean_extracted_text(text_decoded, max_chars)
+
+
+def summarize_event_with_ai(
+    event: MarketEvent,
+    *,
+    ai_session: ai_provider.ColabSession | None = None,
+    document_text: str | None = None,
+) -> tuple[str, str] | None:
+    """Gera resumo objetivo e sentimento via ``ai_provider`` (colab-manager/Gemini).
 
     Args:
         event: Evento de mercado a processar.
+        ai_session: Sessão ``ColabSession`` aberta opcional para reuso em lote.
+        document_text: Trecho opcional já extraído do documento oficial CVM/FNet.
+
+    Returns:
+        Tupla ``(sentimento, resumo)`` ou ``None`` quando IA está indisponível.
     """
-    if not GEMINI_API_KEY:
+    if ai_session is None and not ai_provider.is_ai_enabled():
         return None
 
-    prompt = (
-        "Você é um analista fundamentalista objetivo. Analise o cabeçalho deste "
-        "documento oficial da CVM e responda APENAS em JSON com as chaves "
-        '"sentiment" ("positivo", "neutro" ou "negativo") e "summary" '
-        "(máximo 2 frases curtas em português explicando o possível impacto "
-        "para o acionista de longo prazo).\n\n"
+    system_prompt = (
+        "Você é um analista fundamentalista objetivo. Responda APENAS em JSON válido "
+        'com as chaves "sentiment" ("positivo", "neutro" ou "negativo") e '
+        '"summary" (máximo 2 frases curtas e factuais em português sobre o impacto '
+        "para o acionista/cotista de longo prazo, sem inventar números)."
+    )
+    excerpt = (document_text or "").strip()[:8000]
+    doc_section = (
+        f"\n\nTrecho extraído do documento oficial:\n{excerpt}" if excerpt else ""
+    )
+    user_prompt = (
         f"Ticker: {event.ticker}\n"
-        f"Companhia: {event.company_name}\n"
+        f"Companhia/Fundo: {event.company_name}\n"
         f"Categoria: {event.category}\n"
         f"Assunto: {event.subject}\n"
         f"Data: {event.published_at.isoformat()}"
+        f"{doc_section}"
     )
-    body = orjson.dumps(
-        {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "temperature": 0.2,
-            },
-        }
+
+    parsed = ai_provider.generate_json(
+        system_prompt,
+        user_prompt,
+        active_session=ai_session,
+        temperature=0.2,
+        max_tokens=600,
     )
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent"
-    )
-    req = Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": GEMINI_API_KEY,
-        },
-        method="POST",
-    )
-    try:
-        with urlopen(req, timeout=20) as resp:  # noqa: S310
-            data = orjson.loads(resp.read())
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = orjson.loads(text)
-        sentiment = str(parsed.get("sentiment", "neutro")).lower().strip()
-        if sentiment not in ("positivo", "neutro", "negativo"):
-            sentiment = "neutro"
-        summary = str(parsed.get("summary", "")).strip()
-        return (sentiment, summary) if summary else None
-    except (URLError, TimeoutError, KeyError, IndexError, ValueError, OSError):
-        logger.error("Falha ao gerar resumo por IA para %s.", event.ticker)
+    if parsed is None:
         return None
+
+    sentiment = str(parsed.get("sentiment", "neutro")).lower().strip()
+    if sentiment not in ("positivo", "neutro", "negativo"):
+        sentiment = "neutro"
+    summary = str(parsed.get("summary", "")).strip()
+    return (sentiment, summary) if summary else None
 
 
 def parse_fnet_payload(ticker: str, payload: dict[str, object]) -> list[MarketEvent]:
@@ -451,7 +535,11 @@ def sync_cvm_events(session: Session, days_back: int = 90) -> tuple[int, int]:
     for ev in parsed:
         if ev.protocol in existing_protocols:
             continue
-        if GEMINI_API_KEY and "fato relevante" in ev.category.lower():
+        if (
+            ai_provider.is_ai_enabled()
+            and not config.COLAB_MANAGER_URL.strip()
+            and "fato relevante" in ev.category.lower()
+        ):
             ai = summarize_event_with_ai(ev)
             if ai is not None:
                 ev.sentiment, ev.ai_summary = ai
@@ -465,6 +553,138 @@ def sync_cvm_events(session: Session, days_back: int = 90) -> tuple[int, int]:
     if created:
         session.commit()
     return created, notified
+
+
+def _event_batch_priority(ev: MarketEvent) -> tuple[int, int, int]:
+    cat = (ev.category or "").lower()
+    if "fato relevante" in cat:
+        prio = 0
+    elif "relatório gerencial" in cat or "relatorio gerencial" in cat:
+        prio = 1
+    elif "aviso aos acionistas" in cat:
+        prio = 2
+    else:
+        prio = 3
+    return (prio, -ev.published_at.toordinal(), -(ev.id or 0))
+
+
+def _summarize_events_loop(
+    session: Session,
+    pending: list[MarketEvent],
+    *,
+    ai_session: ai_provider.ColabSession | None,
+    fetch_documents: bool,
+) -> tuple[int, int, int]:
+    summarized = 0
+    notified = 0
+    failed = 0
+    for ev in pending:
+        doc_text: str | None = None
+        if fetch_documents and ev.document_url:
+            try:
+                raw = fetch_event_document(ev.document_url, timeout=15.0)
+                doc_text = extract_document_text(raw)
+            except (ValueError, httpx.HTTPError, OSError) as exc:
+                logger.debug(
+                    "Documento indisponível para %s (%s): %s",
+                    ev.ticker,
+                    ev.protocol,
+                    exc,
+                )
+        ai = summarize_event_with_ai(ev, ai_session=ai_session, document_text=doc_text)
+        if ai is None:
+            failed += 1
+            continue
+        ev.sentiment, ev.ai_summary = ai
+        summarized += 1
+        if (
+            "fato relevante" in ev.category.lower()
+            and not ev.notified
+            and notify_telegram(ev)
+        ):
+            ev.notified = True
+            notified += 1
+        session.add(ev)
+    return summarized, notified, failed
+
+
+def summarize_pending_events_batch(
+    session: Session,
+    max_events: int = 25,
+    *,
+    fetch_documents: bool = True,
+) -> dict[str, int]:
+    """Resume em lote eventos CVM/FNet pendentes usando sessão única de IA.
+
+    Prioriza ``Fato Relevante``, ``Relatório Gerencial`` e ``Aviso aos
+    Acionistas``. Abre uma única sessão ``colab_batch_session`` (quando
+    configurada) para processar todos os documentos sem reaquecer GPU, com
+    fallback automático para Gemini em caso de indisponibilidade.
+
+    Args:
+        session: Sessão ativa do banco de dados.
+        max_events: Limite máximo de eventos processados nesta execução.
+        fetch_documents: Se ``True``, baixa o documento oficial e extrai texto.
+
+    Returns:
+        Contadores ``{"pending", "summarized", "notified", "failed"}``.
+    """
+    if not ai_provider.is_ai_enabled() or max_events <= 0:
+        return {"pending": 0, "summarized": 0, "notified": 0, "failed": 0}
+
+    rows = list(
+        session.exec(
+            select(MarketEvent).where(
+                col(MarketEvent.ai_summary).is_(None)
+                | (col(MarketEvent.ai_summary) == "")
+            )
+        ).all()
+    )
+    if not rows:
+        return {"pending": 0, "summarized": 0, "notified": 0, "failed": 0}
+
+    rows.sort(key=_event_batch_priority)
+    pending = rows[:max_events]
+
+    summarized = 0
+    notified = 0
+    failed = 0
+    ran_via_colab = False
+
+    if config.COLAB_MANAGER_URL.strip():
+        try:
+            with ai_provider.colab_batch_session() as colab_sess:
+                if colab_sess is not None:
+                    summarized, notified, failed = _summarize_events_loop(
+                        session,
+                        pending,
+                        ai_session=colab_sess,
+                        fetch_documents=fetch_documents,
+                    )
+                    ran_via_colab = True
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            logger.warning(
+                "Batch colab-manager falhou no start; tentando fallback Gemini: %s",
+                exc,
+            )
+
+    if not ran_via_colab:
+        summarized, notified, failed = _summarize_events_loop(
+            session,
+            pending,
+            ai_session=None,
+            fetch_documents=fetch_documents,
+        )
+
+    if summarized or notified:
+        session.commit()
+
+    return {
+        "pending": len(pending),
+        "summarized": summarized,
+        "notified": notified,
+        "failed": failed,
+    }
 
 
 def count_unread(session: Session) -> int:
@@ -489,7 +709,7 @@ def events_report(
     only_unread: bool = False,
     page: int = 1,
 ) -> EventsReport:
-    """Retorna o feed de eventos filtrado, paginado (20/página) e contadores.
+    """Retorna o feed de eventos filtrado, paginado em SQL (20/página) e contadores.
 
     Args:
         session: Sessão ativa do banco de dados.
@@ -501,33 +721,52 @@ def events_report(
     Returns:
         ``EventsReport`` com os eventos da página e metadados de paginação.
     """
-    all_events = list(
+    tickers = [
+        str(tk)
+        for tk in session.exec(
+            select(MarketEvent.ticker).distinct().order_by(col(MarketEvent.ticker))
+        ).all()
+        if tk
+    ]
+    unread_count = count_unread(session)
+    fatos_count = int(
         session.exec(
-            select(MarketEvent).order_by(
+            select(func.count(col(MarketEvent.id))).where(
+                func.lower(col(MarketEvent.category)).contains("fato relevante")
+            )
+        ).one()
+        or 0
+    )
+
+    conditions: list[object] = []
+    if ticker_filter:
+        conditions.append(col(MarketEvent.ticker) == ticker_filter)
+    if category_filter:
+        conditions.append(
+            func.lower(col(MarketEvent.category)).contains(category_filter.lower())
+        )
+    if only_unread:
+        conditions.append(col(MarketEvent.is_read).is_(False))
+
+    count_stmt = select(func.count(col(MarketEvent.id)))
+    page_stmt = select(MarketEvent)
+    if conditions:
+        count_stmt = count_stmt.where(*conditions)  # type: ignore[arg-type]
+        page_stmt = page_stmt.where(*conditions)  # type: ignore[arg-type]
+
+    total_count = int(session.exec(count_stmt).one() or 0)
+    safe_page = max(1, page)
+    start = (safe_page - 1) * EVENTS_PER_PAGE
+    page_events = list(
+        session.exec(
+            page_stmt.order_by(
                 col(MarketEvent.published_at).desc(), col(MarketEvent.id).desc()
             )
+            .offset(start)
+            .limit(EVENTS_PER_PAGE)
         ).all()
     )
-    tickers = sorted({e.ticker for e in all_events})
-    unread_count = sum(1 for e in all_events if not e.is_read)
-    fatos_count = sum(1 for e in all_events if "fato relevante" in e.category.lower())
-
-    filtered = all_events
-    if ticker_filter:
-        filtered = [e for e in filtered if e.ticker == ticker_filter]
-    if category_filter:
-        filtered = [
-            e for e in filtered if category_filter.lower() in e.category.lower()
-        ]
-    if only_unread:
-        filtered = [e for e in filtered if not e.is_read]
-
-    safe_page = max(1, page)
-    total_count = len(filtered)
-    start = (safe_page - 1) * EVENTS_PER_PAGE
-    end = start + EVENTS_PER_PAGE
-    page_events = filtered[start:end]
-    displayed_count = min(end, total_count)
+    displayed_count = min(start + len(page_events), total_count)
     remaining_count = max(0, total_count - displayed_count)
 
     return EventsReport(
@@ -536,7 +775,7 @@ def events_report(
         unread_count=unread_count,
         fatos_count=fatos_count,
         telegram_enabled=bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),
-        ai_enabled=bool(GEMINI_API_KEY),
+        ai_enabled=ai_provider.is_ai_enabled(),
         total_count=total_count,
         page=safe_page,
         per_page=EVENTS_PER_PAGE,
@@ -578,7 +817,15 @@ def summarize_by_id(session: Session, event_id: int) -> MarketEvent | None:
     if ev is None:
         return None
     if not ev.ai_summary:
-        ai = summarize_event_with_ai(ev)
+        doc_text: str | None = None
+        if ev.document_url:
+            try:
+                doc_text = extract_document_text(
+                    fetch_event_document(ev.document_url, timeout=15.0)
+                )
+            except (ValueError, httpx.HTTPError, OSError) as exc:
+                logger.debug("Documento indisponível em summarize_by_id: %s", exc)
+        ai = summarize_event_with_ai(ev, document_text=doc_text)
         if ai is not None:
             ev.sentiment, ev.ai_summary = ai
             session.add(ev)

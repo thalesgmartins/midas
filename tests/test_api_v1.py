@@ -390,7 +390,7 @@ def test_api_v1_snapshot_provenance_risk_audits_and_ledger_reconciliation() -> N
         risk = client.get("/api/v1/portfolio/risk").json()
         assert risk["provenance"]["var_horizon_trading_days"] == 21
         assert risk["provenance"]["bootstrap_simulations"] == 1000
-        assert risk["provenance"]["bootstrap_seed"] == 99
+        assert risk["provenance"]["bootstrap_seed"] == 42
         audits = risk["ward_style_audits"]
         for key in ("var_95_30d", "portfolio_vol", "portfolio_beta", "risk_parity_rc"):
             assert key in audits

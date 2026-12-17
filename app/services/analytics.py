@@ -246,7 +246,7 @@ class RiskReport:
     shrinkage_applied: bool = False
     var_horizon_trading_days: int = 21
     bootstrap_simulations: int = 1000
-    bootstrap_seed: int = 99
+    bootstrap_seed: int = 42
 
 
 @dataclass(frozen=True)
@@ -1182,9 +1182,9 @@ def _compute_risk_report(
                 port_df[BENCHMARK_TICKER].to_numpy(),
             )
 
-    # VaR 95% para 30 dias (21 pregões) via bootstrap
+    # VaR 95% para 30 dias (21 pregões) via bootstrap (mesma seed 42 dos cenários)
     scenarios = _bootstrap_scenarios(port_arr, total_value)
-    rng = np.random.default_rng(seed=99)
+    rng = np.random.default_rng(seed=42)
     sim_30d = np.prod(1.0 + rng.choice(port_arr, size=(1000, 21)), axis=1)
     var_pct = round(min(0.0, (float(np.percentile(sim_30d, 5)) - 1.0) * 100.0), 1)
     var_brl = round(abs(var_pct) / 100.0 * total_value, 2)
@@ -1252,7 +1252,7 @@ def _compute_risk_report(
         shrinkage_applied=shrinkage_applied,
         var_horizon_trading_days=21,
         bootstrap_simulations=1000,
-        bootstrap_seed=99,
+        bootstrap_seed=42,
     )
 
 
@@ -1365,11 +1365,6 @@ def _compute_sharpe_diagnosis(
     )
     tail_len = min(TRADING_DAYS_YEAR, int(port_arr.size))
     cdi_cum_tail = float(np.prod(1.0 + cdi_vec[-tail_len:]))
-    cdi_ann_pct = (
-        ((cdi_cum_tail ** (TRADING_DAYS_YEAR / tail_len)) - 1.0) * 100.0
-        if tail_len > 0 and cdi_cum_tail > 0
-        else 10.5
-    )
 
     class_by_ticker = {
         a.ticker: class_map.get(a.asset_class_id, "Sem classe") for a in available
@@ -1389,7 +1384,7 @@ def _compute_sharpe_diagnosis(
         excess_12m = round(
             (float(np.prod(1.0 + r_i[-tail_len:])) - cdi_cum_tail) * 100.0, 2
         )
-        corr_p = round(_safe_pair_corr(r_i, port_arr), 3)
+        corr_p = round(_safe_pair_corr(e_i, e_p), 3)
         w_pct = round(weights[ticker] * 100.0, 1)
         rc_pct = rc_share_by_ticker.get(ticker, 0.0)
 
@@ -1427,9 +1422,9 @@ def _compute_sharpe_diagnosis(
         )
     )
 
-    dy_before = (
-        sum(float(w_vec[i]) * dy_map.get(tk, 0.0) for i, tk in enumerate(avail_tickers))
-        + rf_weight * cdi_ann_pct
+    # DY estritamente proveniente de proventos RV (sem misturar rendimento CDI).
+    dy_before = sum(
+        float(w_vec[i]) * dy_map.get(tk, 0.0) for i, tk in enumerate(avail_tickers)
     )
 
     delta = SHARPE_REG_DELTA
@@ -1460,12 +1455,8 @@ def _compute_sharpe_diagnosis(
             else:
                 delta_sharpe = 0.0
 
-        dy_after = (
-            sum(
-                float(new_w[k]) * dy_map.get(tk, 0.0)
-                for k, tk in enumerate(avail_tickers)
-            )
-            + new_rf_w * cdi_ann_pct
+        dy_after = sum(
+            float(new_w[k]) * dy_map.get(tk, 0.0) for k, tk in enumerate(avail_tickers)
         )
         delta_dy_pp = round(dy_after - dy_before, 2)
 
@@ -1568,7 +1559,7 @@ def _compute_sharpe_diagnosis(
             ext_alloc[idx] = delta * share
         ext_ret = rv_mat @ (ext_alloc / delta)
         ext_sharpe = _safe_sharpe_from_excess(ext_ret - cdi_vec)
-        ext_corr = _safe_pair_corr(ext_ret, port_arr)
+        ext_corr = _safe_pair_corr(ext_ret - cdi_vec, e_p)
         ext_mos_vals = [
             (
                 float(ext_alloc[idx]),

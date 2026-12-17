@@ -56,6 +56,7 @@ Toda resposta bem-sucedida inclui um objeto `metadata` para rastreabilidade
 | `/api/v1/ledger/transactions` | `GET` | Query `ticker=None`, `tx_type=None`, `source=None`, `offset=0`, `limit=100` | `midas_ledger_transactions` | Movimentações imutáveis do ledger (compras, vendas, aportes/resgates RF, aportes aplicados pelo motor e taxas B3). |
 | `/api/v1/ledger/reconciliation` | `GET` | — | `midas_ledger_reconciliation` | Reconciliação entre custódia (`Asset`) e posição/PM fiscal calculados do ledger (RV tolerância `1e-4` qtd / `0.02` PM; RF `principal_cost` vs depósitos-resgates). |
 | `/api/v1/ledger/income` | `GET` | Query `months=12`, `ticker=None` | `midas_ledger_income` | Proventos líquidos recebidos (mensal, por ticker, por tipo e eventos individuais). |
+| `/api/v1/portfolio/briefing` | `GET` | — | `midas_daily_briefing` | Briefing diário da carteira gerado por IA (`summary_md`, `highlights`, `provider`, `model`, `ref_date`, `sent_telegram`). |
 
 ### Campos Aditivos em `/api/v1/portfolio/snapshot`, `/api/v1/portfolio/risk` e `/api/v1/portfolio/performance`
 

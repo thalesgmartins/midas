@@ -22,7 +22,7 @@ from app.database.models import (
     Transaction,
     TransactionType,
 )
-from app.services import ledger, pluggy, portfolio, valuation
+from app.services import analytics, ledger, performance, pluggy, portfolio, valuation
 from app.services.importer import DEFAULT_SEGMENTS, ensure_classes
 
 logger = logging.getLogger(__name__)
@@ -343,6 +343,42 @@ def _resolve_pluggy_unit_price(inv: dict[str, object], qty: float) -> float:
     return round(val / qty, 4)
 
 
+def _infer_rf_metadata(
+    inv: dict[str, object],
+) -> tuple[float | None, str | None, float | None, date | None]:
+    raw_orig = _to_float(inv.get("amountOriginal"))
+    orig_val = round(raw_orig, 2) if raw_orig > 0 else None
+
+    raw_rate_type = str(inv.get("rateType") or "").strip().upper()
+    raw_rate = _to_float(inv.get("rate"))
+    fixed_rate = _to_float(inv.get("fixedAnnualRate"))
+    indexer: str | None = None
+    rate_pct: float | None = None
+    if raw_rate_type in ("CDI", "SELIC"):
+        indexer = "CDI"
+        if raw_rate > 0:
+            rate_pct = round(raw_rate, 4)
+    elif raw_rate_type == "IPCA":
+        indexer = "IPCA"
+        eff = fixed_rate if fixed_rate > 0 else raw_rate
+        if eff >= 0:
+            rate_pct = round(eff, 4)
+    elif raw_rate_type in ("PRE", "PREFIXADO", "PRE_FIXADO"):
+        indexer = "PRE"
+        eff = fixed_rate if fixed_rate > 0 else raw_rate
+        if eff > 0:
+            rate_pct = round(eff, 4)
+
+    raw_dt = str(inv.get("issueDate") or inv.get("date") or "").strip()
+    start_dt: date | None = None
+    if len(raw_dt) >= 10:
+        try:
+            start_dt = date.fromisoformat(raw_dt[:10])
+        except ValueError:
+            start_dt = None
+    return orig_val, indexer, rate_pct, start_dt
+
+
 def sync_from_pluggy(
     session: Session,
     item_id: str | None = None,
@@ -406,6 +442,9 @@ def sync_from_pluggy(
     added_txs: list[Transaction] = []
     active_rv: dict[str, tuple[ledger.PluggyInvestmentMeta, float, float]] = {}
     active_rf: dict[str, tuple[ledger.PluggyInvestmentMeta, float]] = {}
+    rf_orig_sums: dict[str, float] = {}
+    rf_orig_complete: dict[str, bool] = {}
+    rf_params: dict[str, tuple[str | None, float | None, date | None]] = {}
     seen_closed_rv: set[str] = set()
     seen_closed_rf: set[str] = set()
     active_count = 0
@@ -485,9 +524,31 @@ def sync_from_pluggy(
         active_count += 1
 
         if meta.divisible:
-            bal = max(0.0, _to_float(inv.get("balance")))
+            gross_amt = max(0.0, _to_float(inv.get("grossAmount") or inv.get("amount")))
+            bal = (
+                gross_amt if gross_amt > 0 else max(0.0, _to_float(inv.get("balance")))
+            )
             prev_meta, prev_bal = active_rf.get(meta.ticker, (meta, 0.0))
             active_rf[meta.ticker] = (prev_meta, round(prev_bal + bal, 2))
+            orig_val, inf_idx, inf_rate, inf_start = _infer_rf_metadata(inv)
+            if orig_val is not None:
+                rf_orig_sums[meta.ticker] = round(
+                    rf_orig_sums.get(meta.ticker, 0.0) + orig_val, 2
+                )
+                rf_orig_complete.setdefault(meta.ticker, True)
+            else:
+                rf_orig_complete[meta.ticker] = False
+            cur_idx, cur_rate, cur_start = rf_params.get(
+                meta.ticker, (None, None, None)
+            )
+            best_start = cur_start
+            if inf_start is not None and (best_start is None or inf_start < best_start):
+                best_start = inf_start
+            rf_params[meta.ticker] = (
+                cur_idx or inf_idx,
+                cur_rate if cur_rate is not None else inf_rate,
+                best_start,
+            )
         else:
             qty = max(0.0, _to_float(inv.get("quantity")))
             unit_px = _resolve_pluggy_unit_price(inv, qty)
@@ -563,6 +624,48 @@ def sync_from_pluggy(
         else:
             assets_updated += 1
         asset.balance = round(total_bal, 2)
+        if asset.principal_cost is None:
+            if rf_orig_complete.get(ticker) and rf_orig_sums.get(ticker, 0.0) > 0:
+                asset.principal_cost = rf_orig_sums[ticker]
+            else:
+                rf_txs = list(
+                    session.exec(
+                        select(Transaction).where(Transaction.ticker == ticker)
+                    ).all()
+                )
+                deps = sum(
+                    t.total_amount
+                    for t in rf_txs
+                    if t.tx_type == TransactionType.DEPOSIT
+                )
+                wds = sum(
+                    t.total_amount
+                    for t in rf_txs
+                    if t.tx_type == TransactionType.WITHDRAW
+                )
+                net_principal = round(deps - wds, 2)
+                if net_principal > 0:
+                    asset.principal_cost = net_principal
+        inf_idx, inf_rate, inf_start = rf_params.get(ticker, (None, None, None))
+        if not (asset.rf_indexer or "").strip() and inf_idx is not None:
+            asset.rf_indexer = inf_idx
+        if asset.rf_rate_pct is None and inf_rate is not None:
+            asset.rf_rate_pct = inf_rate
+        if asset.rf_start_date is None:
+            if inf_start is not None:
+                asset.rf_start_date = inf_start
+            else:
+                first_dep_dt = session.exec(
+                    select(col(Transaction.trade_date))
+                    .where(
+                        Transaction.ticker == ticker,
+                        Transaction.tx_type == TransactionType.DEPOSIT,
+                    )
+                    .order_by(col(Transaction.trade_date))
+                    .limit(1)
+                ).first()
+                if first_dep_dt is not None:
+                    asset.rf_start_date = first_dep_dt
         session.add(asset)
 
     for closed_rf_ticker in seen_closed_rf - set(active_rf.keys()):
@@ -582,7 +685,19 @@ def sync_from_pluggy(
             ledger.record_decision_snapshot(session, tx_obj, "pluggy")
 
     session.commit()
-    snap = record_daily_snapshot(session)
+    if tx_added > 0 or inc_added > 0:
+        ledger.rebuild_portfolio_snapshots(session)
+        snap = session.exec(
+            select(PortfolioSnapshot)
+            .order_by(col(PortfolioSnapshot.ref_date).desc())
+            .limit(1)
+        ).first()
+        if snap is None:
+            snap = record_daily_snapshot(session)
+    else:
+        snap = record_daily_snapshot(session)
+    analytics.clear_risk_cache()
+    performance.clear_performance_cache()
 
     logger.info(
         "Pluggy sync concluído: inv=%d active=%d updated=%d created=%d tx=+%d inc=+%d",

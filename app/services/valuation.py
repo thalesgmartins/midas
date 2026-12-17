@@ -468,9 +468,9 @@ def evaluate_asset(
     debt_to_equity = _clean_float(data.debt_to_equity)
     profit_margin = _clean_float(data.profit_margin)
 
-    if pl is None and lpa is not None and lpa > 0 and current_price > 0:
+    if lpa is not None and lpa > 0 and current_price > 0:
         pl = current_price / lpa
-    if pvp is None and vpa is not None and vpa > 0 and current_price > 0:
+    if vpa is not None and vpa > 0 and current_price > 0:
         pvp = current_price / vpa
 
     dy_pct = (

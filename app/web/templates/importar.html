@@ -22,16 +22,16 @@
       Formatos suportados automaticamente para atualizar quantidades, saldos e preços atuais:
     </p>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5 text-xs">
-      <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5">
+      <div class="bg-deep border border-white/[0.08] p-3.5">
         <div class="font-medium text-offwhite mb-1 flex items-center gap-1.5">
-          <i class="mdi mdi-bank-outline text-marine"></i>
+          <i class="mdi mdi-bank-outline text-sage"></i>
           <span>Área do Investidor B3 (.xlsx)</span>
         </div>
         <p class="text-muted leading-relaxed">
           Exporte em <strong>Posição → Baixar Excel</strong> na B3. Lê Ações, FIIs, ETFs, BDRs, Renda Fixa e Tesouro Direto, consolidando corretoras.
         </p>
       </div>
-      <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5">
+      <div class="bg-deep border border-white/[0.08] p-3.5">
         <div class="font-medium text-offwhite mb-1 flex items-center gap-1.5">
           <i class="mdi mdi-file-delimited-outline text-sage"></i>
           <span>Investidor10 / Planilha (.csv)</span>
@@ -42,23 +42,23 @@
       </div>
     </div>
     {% if msg %}
-      <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-sage/15 border border-sage/30 text-sage text-xs font-medium flex items-center justify-between gap-3">
+      <div class="mb-4 px-3.5 py-2.5 bg-sage/15 border border-sage/30 text-sage text-xs font-medium flex items-center justify-between gap-3">
         <span>{{ msg }}</span>
         <a href="/estatisticas" class="underline text-offwhite whitespace-nowrap">Ver carteira</a>
       </div>
     {% endif %}
     {% if error_msg %}
-      <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-400/10 border border-amber-400/35 text-amber-300 text-xs font-medium">
+      <div class="mb-4 px-3.5 py-2.5 bg-amber-400/10 border border-amber-400/35 text-amber-300 text-xs font-medium">
         {{ error_msg }}
       </div>
     {% endif %}
     <form method="post" action="/importar" enctype="multipart/form-data" class="space-y-4">
-      <label class="block border border-dashed border-white/[0.18] hover:border-marine rounded-xl p-6 bg-deep text-center cursor-pointer transition-colors">
+      <label class="block border border-dashed border-white/[0.18] hover:border-white/[0.35] p-6 bg-deep text-center cursor-pointer transition-colors">
         <span class="block text-sm text-offwhite font-medium mb-1">Selecione o arquivo (.xlsx da B3 ou .csv)</span>
         <span class="block text-xs text-muted mb-3">Reimportar atualiza quantidades, saldos e preços atuais, preservando preço médio, peso, teto, status e segmentos.</span>
-        <input type="file" name="arquivo" accept=".csv,.txt,.xlsx" class="w-full max-w-full overflow-hidden text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
+        <input type="file" name="arquivo" accept=".csv,.txt,.xlsx" class="w-full max-w-full overflow-hidden text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:border-0 file:bg-surface file:text-offwhite hover:file:bg-hero">
       </label>
-      <button type="submit" class="w-full pc-btn-primary pc-tap-target rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+      <button type="submit" class="w-full pc-btn-primary pc-tap-target px-5 py-2.5 text-sm transition-colors">
         Importar carteira
       </button>
     </form>
@@ -81,13 +81,13 @@
     </p>
 
     {% if ledger_error %}
-      <div class="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-400/10 border border-amber-400/35 text-amber-300 text-xs font-medium">
+      <div class="mb-4 px-3.5 py-2.5 bg-amber-400/10 border border-amber-400/35 text-amber-300 text-xs font-medium">
         {{ ledger_error }}
       </div>
     {% endif %}
 
     {% if ledger_summary %}
-      <div class="mb-4 bg-deep border border-sage/30 rounded-xl p-4 space-y-3">
+      <div class="mb-4 bg-deep border border-sage/30 p-4 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span class="text-sage font-medium">
             Importação concluída · {{ ledger_summary.source_label }}
@@ -97,19 +97,19 @@
           </span>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
-          <div class="bg-surface border border-white/[0.08] rounded-lg p-3">
+          <div class="bg-surface border border-white/[0.08] p-3">
             <div class="pc-kicker mb-1">Transações</div>
             <div class="num text-lg font-semibold text-offwhite">
               {{ ledger_summary.transactions_added }}
             </div>
           </div>
-          <div class="bg-surface border border-white/[0.08] rounded-lg p-3">
+          <div class="bg-surface border border-white/[0.08] p-3">
             <div class="pc-kicker mb-1">Proventos</div>
             <div class="num text-lg font-semibold text-sage">
               {{ ledger_summary.income_events_added }}
             </div>
           </div>
-          <div class="bg-surface border border-white/[0.08] rounded-lg p-3">
+          <div class="bg-surface border border-white/[0.08] p-3">
             <div class="pc-kicker mb-1">Ignorados/duplicados</div>
             <div class="num text-lg font-semibold text-muted">
               {{ ledger_summary.skipped_count }}
@@ -125,12 +125,12 @@
     {% endif %}
 
     <form method="post" action="/importar/ledger" enctype="multipart/form-data" class="space-y-4">
-      <label class="block border border-dashed border-white/[0.18] hover:border-marine rounded-xl p-6 bg-deep text-center cursor-pointer transition-colors">
+      <label class="block border border-dashed border-white/[0.18] hover:border-white/[0.35] p-6 bg-deep text-center cursor-pointer transition-colors">
         <span class="block text-sm text-offwhite font-medium mb-1">Selecione o extrato de Movimentação ou Negociação B3 (.xlsx / .csv)</span>
         <span class="block text-xs text-muted mb-3">Registra compras, vendas, aportes/resgates de RF, proventos líquidos e reconstrói a curva de cotas TWR.</span>
-        <input type="file" name="arquivo" accept=".xlsx,.csv,.txt" class="w-full max-w-full overflow-hidden text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-marine/20 file:text-offwhite hover:file:bg-marine/30">
+        <input type="file" name="arquivo" accept=".xlsx,.csv,.txt" class="w-full max-w-full overflow-hidden text-xs text-muted file:mr-3 file:py-1.5 file:px-3 file:border-0 file:bg-surface file:text-offwhite hover:file:bg-hero">
       </label>
-      <button type="submit" class="w-full pc-btn-primary pc-tap-target rounded-xl px-5 py-2.5 text-sm font-medium transition-colors">
+      <button type="submit" class="w-full pc-btn-primary pc-tap-target px-5 py-2.5 text-sm transition-colors">
         Importar extrato para o Ledger
       </button>
     </form>
@@ -163,19 +163,19 @@
     {% if pluggy and pluggy.enabled %}
       <div class="space-y-3">
         {% if pluggy.active_item_id %}
-          <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs">
+          <div class="bg-deep border border-white/[0.08] p-3 text-xs">
             <span class="text-muted">Item ativo:</span>
             <code class="num text-offwhite ml-1">{{ pluggy.active_item_id }}</code>
           </div>
         {% endif %}
         {% if pluggy.last_event %}
-          <div class="bg-deep border border-white/[0.08] rounded-xl p-3 text-xs text-muted">
+          <div class="bg-deep border border-white/[0.08] p-3 text-xs text-muted">
             Último webhook:
             <strong class="text-offwhite">{{ pluggy.last_event.event }}</strong>
             <span class="num ml-1">({{ pluggy.last_event.received_at_utc }})</span>
           </div>
         {% endif %}
-        <div id="pluggy-feedback" class="hidden rounded-xl px-3.5 py-2.5 text-xs"></div>
+        <div id="pluggy-feedback" class="hidden px-3.5 py-2.5 text-xs"></div>
         <div id="pluggy-sync-status">
           {% if recent_jobs and recent_jobs.get('pluggy_sync') %}
             {% set job = recent_jobs.get('pluggy_sync') %}
@@ -188,7 +188,7 @@
             hx-post="/pluggy/sincronizar"
             hx-target="#pluggy-sync-status"
             hx-swap="innerHTML"
-            class="w-full pc-tap-target bg-sage/20 hover:bg-sage/30 border border-sage/40 text-sage rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+            class="w-full pc-btn-primary pc-tap-target px-5 py-2.5 text-sm transition-colors flex items-center justify-center gap-2"
           >
             <i class="mdi mdi-sync"></i>
             <span>Sincronizar carteira e ledger via Pluggy agora</span>
@@ -197,9 +197,9 @@
         <button
           type="button"
           id="pluggy-connect-btn"
-          class="w-full pc-tap-target bg-deep hover:bg-hero border border-marine/40 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+          class="w-full pc-tap-target bg-deep hover:bg-hero border border-white/[0.12] text-offwhite px-5 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2"
         >
-          <i class="mdi mdi-bank-transfer text-marine"></i>
+          <i class="mdi mdi-bank-transfer text-sage"></i>
           <span>Conectar conta via Pluggy Connect</span>
         </button>
       </div>
@@ -211,8 +211,8 @@
 
           function showMsg(text, isError) {
             box.className = isError
-              ? "rounded-xl px-3.5 py-2.5 text-xs bg-amber-400/10 border border-amber-400/35 text-amber-300"
-              : "rounded-xl px-3.5 py-2.5 text-xs bg-sage/15 border border-sage/30 text-sage";
+              ? "px-3.5 py-2.5 text-xs bg-amber-400/10 border border-amber-400/35 text-amber-300"
+              : "px-3.5 py-2.5 text-xs bg-sage/15 border border-sage/30 text-sage";
             box.textContent = text;
           }
 
@@ -289,10 +289,55 @@
         })();
       </script>
     {% else %}
-      <div class="bg-deep border border-white/[0.08] rounded-xl p-3.5 text-xs text-muted">
+      <div class="bg-deep border border-white/[0.08] p-3.5 text-xs text-muted">
         Configure <code class="num text-offwhite">PLUGGY_CLIENT_ID</code> e
         <code class="num text-offwhite">PLUGGY_CLIENT_SECRET</code> no <code class="num text-offwhite">.env</code>
         para habilitar a conexão Open Finance.
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- 04 · BRIEFING DIÁRIO & IA -->
+  <section id="briefing-ia" class="pc-frame p-6">
+    <div class="pc-kicker mb-2">04 · BRIEFING DIÁRIO &amp; IA</div>
+    <div class="flex items-center justify-between gap-3 mb-2">
+      <h2 class="font-semibold text-base text-offwhite flex items-center gap-2">
+        <i class="mdi mdi-text-box-check-outline text-sage"></i>
+        <span>Briefing Diário da Carteira &amp; Batch CVM/FIIs</span>
+      </h2>
+      {% if ai_enabled %}
+        <span class="pc-tag px-2.5 py-0.5 bg-sage/15 text-sage">Ativo</span>
+      {% else %}
+        <span class="pc-tag px-2.5 py-0.5 bg-white/[0.06] text-muted">Opcional</span>
+      {% endif %}
+    </div>
+    <p class="text-xs text-muted mb-4 leading-relaxed">
+      Provedor primário <code class="num text-offwhite">colab-manager</code> com fallback Gemini para resumos CVM/FIIs (12h e 18h BRT) e briefing pós-fechamento (19h55 BRT).
+    </p>
+    {% if daily_briefing %}
+      <div class="bg-deep border border-white/[0.08] p-3 text-xs text-muted mb-3">
+        Último briefing: <strong class="num text-offwhite">{{ daily_briefing.ref_date.strftime('%d/%m/%Y') }}</strong>
+        · {{ daily_briefing.provider }} ({{ daily_briefing.model }})
+      </div>
+    {% endif %}
+    <div id="briefing-sync-status" class="mb-3">
+      {% if recent_jobs and recent_jobs.get('daily_briefing') %}
+        {% set job = recent_jobs.get('daily_briefing') %}
+        {% include "partials/job_status.html" %}
+      {% endif %}
+    </div>
+    {% if ai_enabled %}
+      <button type="button"
+              hx-post="/briefing/atualizar"
+              hx-target="#briefing-sync-status"
+              hx-swap="innerHTML"
+              class="w-full pc-btn-primary pc-tap-target px-5 py-2.5 text-sm transition-colors flex items-center justify-center gap-2">
+        <i class="mdi mdi-sparkles"></i>
+        <span>Atualizar briefing</span>
+      </button>
+    {% else %}
+      <div class="bg-deep border border-white/[0.08] p-3.5 text-xs text-muted">
+        Configure <code class="num text-offwhite">COLAB_MANAGER_URL</code> ou <code class="num text-offwhite">GEMINI_API_KEY</code> no <code class="num text-offwhite">.env</code> para habilitar os briefings e resumos em lote.
       </div>
     {% endif %}
   </section>

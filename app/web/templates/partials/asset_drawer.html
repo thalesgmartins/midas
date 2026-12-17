@@ -13,8 +13,9 @@
     </button>
   </div>
 
-  <form hx-post="/ativos/{{ asset.id }}" hx-swap="innerHTML" class="space-y-4">
+  <form hx-post="/ativos/{{ asset.id }}" hx-swap="innerHTML" data-drawer-form="1" class="space-y-4">
     <input type="hidden" name="refresh" value="1">
+    <div id="asset-drawer-error" class="hidden"></div>
 
     <label class="block">
       <span class="pc-kicker block mb-1">Classe / Sub-meta</span>

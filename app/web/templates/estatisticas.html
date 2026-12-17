@@ -3,10 +3,10 @@
 {% block content %}
 {% include "partials/section_tabs.html" %}
 {% if not s.groups or s.total == 0 %}
-  <div class="bg-surface border border-white/[0.08] rounded-2xl p-8 text-center max-w-lg mx-auto mt-10">
+  <div class="pc-frame p-8 text-center max-w-lg mx-auto mt-10">
     <h1 class="text-lg font-semibold text-offwhite mb-2">Sem dados para analisar</h1>
     <p class="text-sm text-muted mb-5">Importe sua carteira para visualizar KPIs, desvios e posições.</p>
-    <a href="/importar" class="inline-flex bg-marine hover:bg-marine/90 text-offwhite rounded-xl px-5 py-2.5 text-sm font-medium">Importar CSV</a>
+    <a href="/importar" class="pc-btn-primary pc-tap-target inline-flex px-5 py-2.5 text-sm">Importar CSV</a>
   </div>
 {% else %}
   {% set rv_var = (s.variable_value / s.variable_cost - 1) * 100 if s.variable_cost else 0 %}
@@ -105,10 +105,10 @@
   <!-- Linha de Visualização (40 / 60) -->
   <section class="grid grid-cols-1 xl:grid-cols-12 gap-5 mb-6">
     <!-- Esquerda 40%: Mapa de Alocação / Desvio por Classe -->
-    <div class="xl:col-span-5 bg-surface border border-white/[0.08] rounded-2xl p-6">
+    <div class="xl:col-span-5 pc-frame p-6">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-sm font-semibold text-offwhite">Alocação vs. Meta e Banda</h2>
-        <a href="/metas" class="text-xs text-marine hover:underline">Configurar</a>
+        <a href="/metas" class="text-xs text-sage hover:underline">Configurar</a>
       </div>
       {% if bands_chart %}
       <div class="mb-4 pb-4 border-b border-white/[0.08] overflow-x-auto">
@@ -128,12 +128,12 @@
               </span>
             </span>
           </div>
-          <div class="relative h-3 bg-deep rounded-full">
+          <div class="relative h-3 bg-deep">
             <!-- Faixa da banda -->
-            <div class="absolute h-3 bg-white/[0.10] rounded-full"
+            <div class="absolute h-3 bg-white/[0.10]"
                  style="left: {{ g.band_low }}%; width: {{ [g.band_high - g.band_low, 100 - g.band_low]|min }}%"></div>
             <!-- Barra atual -->
-            <div class="absolute h-3 rounded-full {{ 'bg-sage' if g.state == 'ok' else ('bg-amber-400/80' if g.state == 'acima' else 'bg-marine') }}"
+            <div class="absolute h-3 {{ 'bg-sage' if g.state == 'ok' else ('bg-amber-400/80' if g.state == 'acima' else 'bg-white/40') }}"
                  style="width: {{ [g.pct, 100]|min }}%"></div>
             <!-- Marcador da meta -->
             <div class="absolute h-5 -top-1 w-0.5 bg-offwhite/80" style="left: {{ g.asset_class.target_pct }}%"></div>
@@ -148,7 +148,7 @@
     </div>
 
     <!-- Direita 60%: Diversificação por Segmento -->
-    <div class="xl:col-span-7 bg-surface border border-white/[0.08] rounded-2xl p-6">
+    <div class="xl:col-span-7 pc-frame p-6">
       <h2 class="text-sm font-semibold text-offwhite mb-4">Diversificação por Segmento</h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         {% for cname, segs in s.segments.items() if segs %}
@@ -161,8 +161,8 @@
                 <span class="text-offwhite truncate" title="{{ seg }}">{{ seg }}</span>
                 <span class="num text-muted shrink-0">{{ p|pct(0) }}</span>
               </div>
-              <div class="h-1.5 bg-deep rounded-full overflow-hidden">
-                <div class="h-full rounded-full {{ 'bg-marine' if cname == 'Ações' else 'bg-sage' }}" style="width: {{ p }}%"></div>
+              <div class="h-1.5 bg-deep overflow-hidden">
+                <div class="h-full {{ 'bg-white/50' if cname == 'Ações' else 'bg-sage' }}" style="width: {{ p }}%"></div>
               </div>
             </div>
             {% endfor %}
@@ -382,16 +382,34 @@
 
   <script>
     (function () {
-      const input = document.getElementById('global-ticker-search');
-      if (!input) return;
-      const filter = () => {
-        const term = input.value.trim().toLowerCase();
-        document.querySelectorAll('.asset-row').forEach((row) => {
-          row.style.display = !term || row.dataset.search.includes(term) ? '' : 'none';
+      const globalInput = document.getElementById('global-ticker-search');
+      if (!globalInput) return;
+      const quickText = document.querySelector('[data-quick-text="estatisticas"]');
+      const syncFromGlobal = () => {
+        if (quickText) {
+          quickText.value = globalInput.value;
+          quickText.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        const term = globalInput.value.trim().toLowerCase();
+        document.querySelectorAll('.asset-row, .pc-mobile-only article[data-search]').forEach((row) => {
+          const match = !term || (row.dataset.search || '').includes(term);
+          row.classList.toggle('hidden', !match);
+        });
+        document.querySelectorAll('[data-quick-group="estatisticas"]').forEach((grp) => {
+          const visible = Array.from(grp.querySelectorAll('.asset-row, .pc-mobile-only article[data-search]')).some(
+            (r) => !r.classList.contains('hidden'),
+          );
+          grp.classList.toggle('hidden', !visible);
         });
       };
-      input.addEventListener('input', filter);
-      if (input.value) filter();
+      globalInput.addEventListener('input', syncFromGlobal);
+      if (quickText) {
+        quickText.addEventListener('input', () => {
+          if (globalInput.value !== quickText.value) globalInput.value = quickText.value;
+        });
+      }
+      if (globalInput.value) syncFromGlobal();
     })();
   </script>
 {% endif %}

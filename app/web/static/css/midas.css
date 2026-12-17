@@ -949,7 +949,7 @@ html.pc-privacy [data-sensitive]:not([data-privacy-ready]) {
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background-color: var(--pc-positive);
+  background-color: var(--pc-accent);
   flex-shrink: 0;
 }
 
@@ -1138,4 +1138,23 @@ html.pc-privacy [data-sensitive]:not([data-privacy-ready]) {
   .xl\:grid-cols-6 {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
+}
+
+.pc-alert-danger {
+  border: 1px solid var(--pc-border);
+  border-left: 3px solid var(--pc-danger);
+  background-color: var(--pc-recessed);
+  color: var(--pc-danger);
+}
+
+.bg-white\/40 {
+  background-color: rgb(255 255 255 / 0.4);
+}
+
+.bg-white\/50 {
+  background-color: rgb(255 255 255 / 0.5);
+}
+
+.hover\:border-white\/\[0\.35\]:hover {
+  border-color: rgb(255 255 255 / 0.35);
 }

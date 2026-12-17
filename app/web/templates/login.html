@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Midas — Acesso à Carteira</title>
-  <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg?v=2">
+  <link rel="icon" type="image/svg+xml" href="{{ asset_url('/static/images/favicon.svg') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/static/css/tailwind.min.css?v=3">
+  <link rel="stylesheet" href="{{ asset_url('/static/css/tailwind.min.css') }}">
   <link rel="stylesheet" href="/static/css/materialdesignicons.min.css">
-  <link rel="stylesheet" href="/static/css/midas.css?v=10">
+  <link rel="stylesheet" href="{{ asset_url('/static/css/midas.css') }}">
 </head>
 <body class="bg-ink text-offwhite font-sans antialiased pc-login-page">
 
@@ -36,22 +36,23 @@
 
         <!-- Marca Midas -->
         <div class="flex items-center gap-3 mb-7">
-          <img src="/static/images/midas-logo.svg?v=2" alt="Midas" class="w-10 h-10 shrink-0">
+          <img src="{{ asset_url('/static/images/midas-logo.svg') }}" alt="Midas" class="w-10 h-10 shrink-0">
           <div>
             <span class="pc-display text-2xl font-bold tracking-wide text-offwhite leading-none block">MIDAS</span>
-            <span class="text-xs text-muted block mt-0.5">Copiloto de Carteira</span>
+            <span class="text-xs text-muted block mt-0.5">Auditoria de Patrimônio</span>
           </div>
         </div>
 
         <!-- Cabeçalho -->
         <div class="pb-6 mb-6 border-b border-white/[0.08]">
+          <div class="pc-kicker mb-1">Cofre Pessoal</div>
           <h2 class="pc-display text-2xl sm:text-3xl font-bold text-offwhite leading-tight">
-            Bem-vindo de volta
+            Acesso ao cofre
           </h2>
         </div>
 
         {% if error_message %}
-        <div class="mb-6 p-3.5 bg-rose-500/15 text-rose-300 text-xs flex items-center gap-2.5" style="border-radius: 4px;">
+        <div class="pc-alert-danger mb-6 p-3.5 text-xs flex items-center gap-2.5">
           <i class="mdi mdi-shield-alert-outline text-base leading-none shrink-0"></i>
           <span>{{ error_message }}</span>
         </div>
@@ -59,13 +60,13 @@
 
         <!-- Botão Principal Google OAuth -->
         <a href="/auth/google"
-           class="pc-btn-primary w-full flex items-center justify-center gap-3 py-3.5 px-5 text-sm" style="border-radius: 4px;">
+           class="pc-btn-primary pc-tap-target w-full flex items-center justify-center gap-3 py-3.5 px-5 text-sm">
           <i class="mdi mdi-google text-lg leading-none"></i>
           <span>Continuar com Google</span>
         </a>
 
         {% if not oauth_configured %}
-        <div class="mt-4 p-3.5 bg-deep border border-white/[0.08] text-muted text-xs leading-relaxed" style="border-radius: 4px;">
+        <div class="mt-4 p-3.5 bg-deep border border-white/[0.08] text-muted text-xs leading-relaxed">
           Modo desenvolvimento local: <code class="num text-offwhite">GOOGLE_CLIENT_ID</code> não configurado.
           <a href="/" class="underline text-offwhite font-medium ml-1">Ir para o painel</a>
         </div>

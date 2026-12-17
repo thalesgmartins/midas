@@ -847,6 +847,7 @@ def update_fixed_income_balances(
 
     monthly_ipca_decimal: list[tuple[date, float]] = []
     ipca_used_cache = False
+    ipca_updated_cache = False
     if needs_ipca:
         ipca_start = date(earliest_start.year, earliest_start.month, 1) - timedelta(
             days=35
@@ -860,13 +861,33 @@ def update_fixed_income_balances(
         )
         if bcb_ipca:
             monthly_ipca_decimal = [(d, rate / 100.0) for d, rate in bcb_ipca]
-            existing_ipca = session.exec(
-                select(PricePoint).where(PricePoint.ticker == IPCA_TICKER).limit(1)
-            ).first()
-            if existing_ipca is None:
-                _persist_index_points(
-                    session, IPCA_TICKER, build_accumulated_index(bcb_ipca)
+            existing_ipca_rows = list(
+                session.exec(
+                    select(PricePoint)
+                    .where(PricePoint.ticker == IPCA_TICKER)
+                    .order_by(col(PricePoint.ref_date))
+                ).all()
+            )
+            if not existing_ipca_rows:
+                ipca_updated_cache = bool(
+                    _persist_index_points(
+                        session, IPCA_TICKER, build_accumulated_index(bcb_ipca)
+                    )
                 )
+            else:
+                last_dt = existing_ipca_rows[-1].ref_date
+                acc = existing_ipca_rows[-1].close
+                for ref_dt, rate_pct in sorted(bcb_ipca, key=lambda pair: pair[0]):
+                    if ref_dt > last_dt and math.isfinite(rate_pct) and acc > 0:
+                        acc *= 1.0 + rate_pct / 100.0
+                        session.add(
+                            PricePoint(
+                                ticker=IPCA_TICKER,
+                                ref_date=ref_dt,
+                                close=round(acc, 8),
+                            )
+                        )
+                        ipca_updated_cache = True
         else:
             ipca_used_cache = True
             monthly_ipca_decimal = load_cached_monthly_ipca_rates(session)
@@ -937,6 +958,6 @@ def update_fixed_income_balances(
         session.add(asset)
         updated += 1
 
-    if updated:
+    if updated or ipca_updated_cache:
         session.commit()
     return updated

@@ -337,9 +337,9 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
     with TestClient(app) as client:
         login = client.get("/login")
         assert login.status_code == 200
-        assert "midas-logo.svg?v=2" in login.text
-        assert "favicon.svg?v=2" in login.text
-        assert "midas.css?v=10" in login.text
+        assert "midas-logo.svg?v=11" in login.text
+        assert "favicon.svg?v=11" in login.text
+        assert "midas.css?v=11" in login.text
 
         # Importa carteira de exemplo para popular / e /estatisticas
         with SAMPLE_CSV.open("rb") as fh:
@@ -352,12 +352,12 @@ def test_sprint3_ui_privacidade_cache_bust_metas_e_evolucao() -> None:
 
         dash = client.get("/")
         assert dash.status_code == 200
-        assert "midas-logo.svg?v=2" in dash.text
-        assert "favicon.svg?v=2" in dash.text
-        assert "midas.css?v=10" in dash.text
-        assert "midas.js?v=7" in dash.text
+        assert "midas-logo-32.svg?v=11" in dash.text
+        assert "favicon.svg?v=11" in dash.text
+        assert "midas.css?v=11" in dash.text
+        assert "midas.js?v=11" in dash.text
         # Script anti-FOUC aparece antes de midas.css
-        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=10")
+        assert dash.text.index("midas_privacy") < dash.text.index("midas.css?v=11")
         assert 'id="privacy-toggle"' in dash.text
         assert 'aria-pressed="false"' in dash.text
         assert "mdi-eye-outline" in dash.text
@@ -541,7 +541,8 @@ def test_login_chiaroscuro_s4() -> None:
             "Patrimônio consolidado, bandas de risco e auditoria em um único cofre."
             in html
         )
-        assert "Bem-vindo de volta" in html
+        assert "Acesso ao cofre" in html
+        assert "Bem-vindo de volta" not in html
         assert "Continuar com Google" in html
         assert "prefers-reduced-motion: reduce" in html
         assert "ResizeObserver" in html
@@ -1273,3 +1274,76 @@ def test_estatisticas_hides_zeroed_and_renders_closed_positions_ward() -> None:
         metas_ativos = client.get("/metas?aba=ativos")
         assert metas_ativos.status_code == 200
         assert "MGLU3" in metas_ativos.text
+
+
+def test_sprint7_visual_branding_tokens_e_mobile_ui() -> None:
+    """Valida polimento Sprint 7 (tokens Chiaroscuro, branding, drawer e mobile)."""
+    from sqlmodel import Session, select
+
+    from app.api.web import ASSET_VERSION
+    from app.database.models import Asset
+    from app.database.session import engine
+
+    with TestClient(app) as client:
+        with SAMPLE_CSV.open("rb") as fh:
+            assert (
+                client.post(
+                    "/importar", files={"arquivo": ("carteira.csv", fh, "text/csv")}
+                ).status_code
+                == 200
+            )
+
+        # 1) CSS e JS estáticos: .pc-dot usa --pc-accent; drawer tem Escape + 422
+        css_text = client.get("/static/css/midas.css").text
+        assert "--pc-positive" not in css_text
+        assert "var(--pc-accent)" in css_text
+        assert ".pc-alert-danger" in css_text
+
+        js_text = client.get("/static/js/midas.js").text
+        assert "sidebar-close-btn" in js_text
+        assert "asset-drawer-error" in js_text
+        assert '"Escape"' in js_text
+
+        # 2) SVGs sem comentários em inglês e variante 32px limpa
+        fav_svg = client.get("/static/images/favicon.svg").text
+        logo_svg = client.get("/static/images/midas-logo.svg").text
+        logo32_svg = client.get("/static/images/midas-logo-32.svg").text
+        for svg in (fav_svg, logo_svg, logo32_svg):
+            assert "<!--" not in svg
+        assert 'stroke-width="3"' in fav_svg
+        assert 'id="midas-ring-mask-32"' in logo32_svg
+
+        # 3) Login e sidebar: voz editorial sobria + asset_url versionado
+        login = client.get("/login").text
+        assert "Auditoria de Patrimônio" in login
+        assert "Copiloto de Carteira" not in login
+        assert 'style="border-radius' not in login
+        assert f"midas-logo.svg?v={ASSET_VERSION}" in login
+
+        dash = client.get("/").text
+        assert "Auditoria de Patrimônio" in dash
+        assert "Copiloto de Carteira" not in dash
+        assert 'id="sidebar-close-btn"' in dash
+        assert f"midas-logo-32.svg?v={ASSET_VERSION}" in dash
+        assert 'hx-trigger="click once"' in dash
+
+        # 4) /estatisticas: busca global sincronizada desktop + mobile
+        est = client.get("/estatisticas?q=ITUB").text
+        assert 'data-quick-text="estatisticas"' in est
+        assert ".pc-mobile-only article" in est
+
+        # 5) Drawer com container de erro 422 dedicado
+        with Session(engine) as session:
+            asset = session.exec(select(Asset)).first()
+            assert asset is not None and asset.id is not None
+            asset_id = asset.id
+        drawer = client.get(f"/ativos/{asset_id}/drawer").text
+        assert 'id="asset-drawer-error"' in drawer
+        assert 'data-drawer-form="1"' in drawer
+
+        # 6) /eventos e /screener com faixa .pc-provenance e indicador HTMX
+        eventos = client.get("/eventos").text
+        assert "pc-provenance" in eventos
+        assert 'hx-indicator="#ev-spin"' in eventos
+        screener = client.get("/screener").text
+        assert "pc-provenance" in screener

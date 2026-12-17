@@ -200,7 +200,7 @@ def test_classify_pluggy_transaction_all_real_inter_patterns() -> None:
     )
     assert isinstance(cdb_out, ledger.PluggyNormalizedTx)
     assert cdb_out.tx_type == TransactionType.WITHDRAW
-    assert cdb_out.total_amount == pytest.approx(105.87)
+    assert cdb_out.total_amount == pytest.approx(105.95)
     assert cdb_out.fees == pytest.approx(0.08)
 
 
@@ -382,7 +382,7 @@ def test_sync_from_pluggy_reconciles_portfolio_and_is_idempotent() -> None:
 
     assert cdb is not None
     assert cdb.balance == pytest.approx(500.75)
-    assert len(snaps) == 1
+    assert len(snaps) >= 5
     assert snaps[0].quota_value == pytest.approx(100.0)
 
 

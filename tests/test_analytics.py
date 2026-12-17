@@ -672,7 +672,7 @@ def test_build_risk_report_uses_real_cdi_and_exposes_provenance() -> None:
         assert rep.shrinkage_applied is False
         assert rep.var_horizon_trading_days == 21
         assert rep.bootstrap_simulations == 1000
-        assert rep.bootstrap_seed == 99
+        assert rep.bootstrap_seed == 42
 
 
 def test_pulverization_guardrails_tail_and_acao_window() -> None:
