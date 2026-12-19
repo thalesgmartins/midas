@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.18.2](https://github.com/thalesgmartins/midas/compare/v0.18.1...v0.18.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **ai:** alinhar ai_provider ao contrato colab-manager v0.3.0 (ollama-l4-batch, reused, auth isolada) ([a01719d](https://github.com/thalesgmartins/midas/commit/a01719dae927e1def5ee25e29d229538fdcb0d2c))
+* **ai:** alinhar ai_provider ao contrato colab-manager v0.3.0 (ollama… ([cb612f3](https://github.com/thalesgmartins/midas/commit/cb612f3a2087769ef3209d791e2f2cfe7be84982))
+
 ## [0.18.1](https://github.com/thalesgmartins/midas/compare/v0.18.0...v0.18.1) (2026-12-17)
 
 
