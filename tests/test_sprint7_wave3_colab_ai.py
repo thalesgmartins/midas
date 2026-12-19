@@ -147,6 +147,75 @@ def test_colab_batch_session_start_chat_e_stop_garantido_em_erro(
     assert calls[-1][1].endswith("/api/sessions/sess-l4-01/stop")
 
 
+def test_colab_v030_reused_nao_encerra_sessao_e_nao_vaza_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Alinhamento colab-manager v0.3.0: reused=True preserva sessão e separa auth."""
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/api/presets/ollama-l4-batch/start":
+            assert request.headers.get("Authorization") == "Bearer chave-manager"
+            body = orjson.loads(request.content)
+            assert body["reuse_if_running"] is True
+            assert body["stop_on_error"] is True
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "session_name": "l4-batch",
+                        "local_port": 11434,
+                        "ollama_model": "qwen3:14b",
+                        "reused": True,
+                    }
+                ),
+            )
+        if request.url.path == "/v1/chat/completions":
+            # Não deve vazar COLAB_MANAGER_API_KEY para o proxy Ollama
+            assert request.headers.get("Authorization") == "Bearer ollama"
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {"choices": [{"message": {"content": "Resumo ok."}}]}
+                ),
+            )
+        if request.url.path == "/api/colab/auth":
+            assert request.headers.get("Authorization") == "Bearer chave-manager"
+            return httpx.Response(
+                200,
+                content=orjson.dumps(
+                    {
+                        "status": "authenticated",
+                        "auth_mode": "oauth2",
+                        "ssh_key_found": True,
+                    }
+                ),
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(config, "COLAB_MANAGER_URL", "http://192.168.3.80:8090")
+    monkeypatch.setattr(config, "COLAB_MANAGER_API_KEY", "chave-manager")
+    monkeypatch.setattr(config, "COLAB_MANAGER_PRESET", "ollama-l4-batch")
+    monkeypatch.setattr(config, "COLAB_MANAGER_LLM_BASE_URL", "")
+    monkeypatch.setattr(config, "COLAB_MANAGER_TIMEOUT_SEC", 300)
+
+    transport = httpx.MockTransport(handler)
+    with ai_provider.colab_batch_session(transport=transport) as sess:
+        assert sess is not None
+        assert sess.reused is True
+        assert sess.model == "qwen3:14b"
+        assert sess.llm_base_url == "http://192.168.3.80:11434/v1"
+        assert sess.chat_text("sys", "user") == "Resumo ok."
+
+    # Como reused=True, NÃO deve chamar /stop
+    assert "/api/sessions/l4-batch/stop" not in calls
+
+    auth_info = ai_provider.check_colab_auth(transport=transport)
+    assert auth_info is not None
+    assert auth_info["status"] == "authenticated"
+
+
 def test_ai_provider_fallback_automatico_para_gemini(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
