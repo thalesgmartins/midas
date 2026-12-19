@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.18.3](https://github.com/thalesgmartins/midas/compare/v0.18.2...v0.18.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **ai:** enviar header Host 127.0.0.1 no túnel Ollama para evitar 403 no Docker Swarm ([998747f](https://github.com/thalesgmartins/midas/commit/998747f851b183122cdde4c7c3c4c6ac242358f7))
+* **ai:** enviar header Host 127.0.0.1 no túnel Ollama para evitar 403… ([a59b93e](https://github.com/thalesgmartins/midas/commit/a59b93e3de366f2ae85196ec3bf61243e0ad78c6))
+
 ## [0.18.2](https://github.com/thalesgmartins/midas/compare/v0.18.1...v0.18.2) (2026-12-19)
 
 
