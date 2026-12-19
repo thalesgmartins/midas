@@ -135,7 +135,7 @@ def _build_auth_headers(api_key: str) -> dict[str, str]:
     return headers
 
 
-def _extract_start_metadata(payload: dict[str, object]) -> tuple[str, str, str]:
+def _extract_start_metadata(payload: dict[str, object]) -> tuple[str, str, str, bool]:
     raw_session = payload.get("session")
     session_name = ""
     if isinstance(raw_session, dict):
@@ -162,8 +162,17 @@ def _extract_start_metadata(payload: dict[str, object]) -> tuple[str, str, str]:
         or payload.get("base_url")
         or endpoint_url
     ).strip()
-    model = str(payload.get("model") or config.COLAB_MANAGER_MODEL).strip()
-    return session_name, llm_base, model or config.COLAB_MANAGER_MODEL
+    if not llm_base:
+        raw_port = payload.get("local_port")
+        if isinstance(raw_port, int) and raw_port > 0:
+            llm_base = f"http://127.0.0.1:{raw_port}/v1"
+    model = str(
+        payload.get("ollama_model")
+        or payload.get("model")
+        or config.COLAB_MANAGER_MODEL
+    ).strip()
+    reused = bool(payload.get("reused", False))
+    return session_name, llm_base, model or config.COLAB_MANAGER_MODEL, reused
 
 
 class ColabSession:
@@ -175,7 +184,7 @@ class ColabSession:
         llm_base_url: str,
         model: str,
         client: httpx.Client,
-        api_key: str = "",
+        reused: bool = False,
     ) -> None:
         """Inicializa a sessão ativa para reuso em chamadas de chat em lote.
 
@@ -184,13 +193,17 @@ class ColabSession:
             llm_base_url: URL base OpenAI-compatible (sem ``/chat/completions``).
             model: Identificador do modelo (ex.: ``qwen3:14b``).
             client: Cliente HTTP persistente compartilhado com o gerenciador.
-            api_key: Chave Bearer opcional para o proxy LLM.
+            reused: Indica se a sessão já estava ativa antes desta chamada.
         """
         self.session_name = session_name
         self.llm_base_url = llm_base_url.rstrip("/")
         self.model = model
+        self.reused = reused
         self._client = client
-        self._headers = _build_auth_headers(api_key)
+        self._headers = {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer ollama",
+        }
 
     def chat_text(
         self,
@@ -296,26 +309,44 @@ def colab_batch_session(
         yield None
         return
 
-    preset = config.COLAB_MANAGER_PRESET.strip() or "midas-batch-l4"
+    preset = config.COLAB_MANAGER_PRESET.strip() or "ollama-l4-batch"
     timeout_sec = max(30, int(config.COLAB_MANAGER_TIMEOUT_SEC))
     headers = _build_auth_headers(config.COLAB_MANAGER_API_KEY)
     http_timeout = httpx.Timeout(float(timeout_sec), connect=15.0)
     session_name = ""
+    reused = False
 
     with httpx.Client(timeout=http_timeout, transport=transport) as client:
         try:
             start_url = f"{manager_url}/api/presets/{preset}/start"
             resp = client.post(
                 start_url,
-                json={"wait": True, "timeout_sec": timeout_sec},
+                json={
+                    "wait": True,
+                    "timeout_sec": timeout_sec,
+                    "reuse_if_running": True,
+                    "stop_on_error": True,
+                },
                 headers=headers,
             )
+            if resp.status_code == 502:
+                try:
+                    err_body = resp.json()
+                    stage = err_body.get("failed_stage", "unknown")
+                    detail = err_body.get("detail", resp.text[:200])
+                    logger.warning(
+                        "colab-manager falhou no provisionamento (stage=%s): %s",
+                        stage,
+                        detail,
+                    )
+                except ValueError:
+                    pass
             resp.raise_for_status()
             payload = resp.json()
             if not isinstance(payload, dict):
                 raise RuntimeError("Resposta inválida ao iniciar preset colab-manager.")
 
-            session_name, raw_llm_base, model = _extract_start_metadata(payload)
+            session_name, raw_llm_base, model, reused = _extract_start_metadata(payload)
             llm_base = resolve_llm_base_url(
                 raw_llm_base,
                 manager_url,
@@ -331,10 +362,10 @@ def colab_batch_session(
                 llm_base_url=llm_base,
                 model=model,
                 client=client,
-                api_key=config.COLAB_MANAGER_API_KEY,
+                reused=reused,
             )
         finally:
-            if session_name:
+            if session_name and not reused:
                 stop_url = f"{manager_url}/api/sessions/{session_name}/stop"
                 try:
                     stop_resp = client.post(stop_url, headers=headers)
@@ -345,6 +376,33 @@ def colab_batch_session(
                         session_name,
                         exc,
                     )
+
+
+def check_colab_auth(
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, object] | None:
+    """Consulta ``GET /api/colab/auth`` no ``colab-manager`` para diagnóstico.
+
+    Args:
+        transport: Transporte ``httpx`` opcional para testes unitários.
+
+    Returns:
+        Dicionário com ``status``, ``auth_mode``, ``ssh_key_found`` e ``detail``,
+        ou ``None`` se ``COLAB_MANAGER_URL`` não estiver configurado ou falhar.
+    """
+    manager_url = config.COLAB_MANAGER_URL.strip().rstrip("/")
+    if not manager_url:
+        return None
+    headers = _build_auth_headers(config.COLAB_MANAGER_API_KEY)
+    try:
+        with httpx.Client(timeout=10.0, transport=transport) as client:
+            resp = client.get(f"{manager_url}/api/colab/auth", headers=headers)
+            resp.raise_for_status()
+            parsed = resp.json()
+            return parsed if isinstance(parsed, dict) else None
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Falha ao consultar /api/colab/auth: %s", exc)
+        return None
 
 
 def _gemini_generate(

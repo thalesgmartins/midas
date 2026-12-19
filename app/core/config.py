@@ -48,7 +48,7 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 # Provedor de IA local/batch via colab-manager (Ollama / OpenAI-compatible)
 COLAB_MANAGER_URL = os.getenv("COLAB_MANAGER_URL", "").strip().rstrip("/")
 COLAB_MANAGER_API_KEY = os.getenv("COLAB_MANAGER_API_KEY", "").strip()
-COLAB_MANAGER_PRESET = os.getenv("COLAB_MANAGER_PRESET", "midas-batch-l4").strip()
+COLAB_MANAGER_PRESET = os.getenv("COLAB_MANAGER_PRESET", "ollama-l4-batch").strip()
 COLAB_MANAGER_MODEL = os.getenv("COLAB_MANAGER_MODEL", "qwen3:14b").strip()
 COLAB_MANAGER_LLM_BASE_URL = (
     os.getenv("COLAB_MANAGER_LLM_BASE_URL", "").strip().rstrip("/")
