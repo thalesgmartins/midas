@@ -174,6 +174,8 @@ def test_colab_v030_reused_nao_encerra_sessao_e_nao_vaza_api_key(
         if request.url.path == "/v1/chat/completions":
             # Não deve vazar COLAB_MANAGER_API_KEY para o proxy Ollama
             assert request.headers.get("Authorization") == "Bearer ollama"
+            # Deve enviar Host local para evitar 403 DNS-rebinding do Ollama no Swarm
+            assert request.headers.get("Host") == "127.0.0.1:11434"
             return httpx.Response(
                 200,
                 content=orjson.dumps(
