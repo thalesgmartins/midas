@@ -200,9 +200,14 @@ class ColabSession:
         self.model = model
         self.reused = reused
         self._client = client
+        parsed_llm = urlparse(self.llm_base_url)
+        llm_port = parsed_llm.port or (443 if parsed_llm.scheme == "https" else 80)
         self._headers = {
             "Content-Type": "application/json",
             "Authorization": "Bearer ollama",
+            # Ollama rejeita Host != localhost/127.0.0.1 com 403 Forbidden
+            # (proteção DNS rebinding mesmo com OLLAMA_ORIGINS='*').
+            "Host": f"127.0.0.1:{llm_port}",
         }
 
     def chat_text(
